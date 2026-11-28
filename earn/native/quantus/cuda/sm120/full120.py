@@ -403,6 +403,56 @@ def probe_ref(probe, s):
     return s
 
 
+I2_RE = re.compile(r"IADD3\.X (R\d+), (P\d|PT), PT, (R\d+|RZ), (R\d+|RZ), RZ, (P\d|!PT), !PT$")
+
+
+def to_iadd(t):
+    """i2=1: an add of two registers with at most one carry in and one carry out, as CUDA 13 writes it for sm_120
+    (IADD / IADD.X, two sources) in place of the three-input IADD3.X; None when it is not of that shape."""
+    m = I2_RE.match(t)
+    if not m:
+        return None
+    d, co, a, b, ci = m.groups()
+    outs = "" if co == "PT" else co + ", "
+    if ci == "!PT":
+        return "IADD %s, %s%s, %s" % (d, outs, a, b)
+    return "IADD.X %s, %s%s, %s, %s" % (d, outs, a, b, ci)
+
+
+def from_iadd(t):
+    """The IADD3.X that to_iadd turned into t (for the simulator); t itself when it is not an IADD."""
+    m = re.fullmatch(r"(IADD(?:\.X)?) (R\d+), (?:(P\d), )?(R\d+|RZ), (R\d+|RZ)(?:, (P\d))?", t)
+    if not m or m[2] is None:
+        return t
+    op, d, co, a, b, ci = m.groups()
+    if op == "IADD" and ci is not None:
+        return t
+    return "IADD3.X %s, %s, PT, %s, %s, RZ, %s, !PT" % (d, co or "PT", a, b, ci or "!PT")
+
+
+def iadd_shape(t):
+    m = re.fullmatch(r"(IADD(?:\.X)?) R\d+, (?:(P\d), )?(R\d+|RZ), (R\d+|RZ)(?:, (P\d))?", t)
+    return None if m is None else (m[1], m[2] is not None, m[5] is not None)
+
+
+def iadd_words(text, rows):
+    """IADD / IADD.X from one of the kernel's own of the same shape: destination at bit 16, sources at 24 and 32,
+    carry out at 81, carry in at 87 (sm89/enc.py's IADD3 fields; the read back checks them)."""
+    sh = iadd_shape(text)
+    tm = next(r for r in rows if iadd_shape(r["text"]) == sh)
+    m = re.fullmatch(r"IADD(?:\.X)? R(\d+), (?:P(\d), )?(R\d+|RZ), (R\d+|RZ)(?:, P(\d))?", text)
+    reg = lambda x: 255 if x == "RZ" else int(x[1:])
+    w = tm["lo"] | (tm["hi"] & ~enc.CTRL_MASK) << 64
+    w = enc.setf(w, 16, 8, int(m[1]))
+    w = enc.setf(w, 24, 8, reg(m[3]))
+    w = enc.setf(w, 32, 8, reg(m[4]))
+    if m[2] is not None:
+        w = enc.setf(w, 81, 3, int(m[2]))
+    if m[5] is not None:
+        w = enc.setf(w, 87, 3, int(m[5]))
+    return w & ((1 << 64) - 1), w >> 64
+
+
 def bra_words(text, here, labs, tmpl):
     """[@[!]Pn] BRA <label> from one of the cubin's own branches: the guard at bit 12 (15 = not), the distance
     as fuse.bra_words writes it."""
@@ -609,6 +659,16 @@ def run(cubin, out, **opt):
             struct.pack_into("<Q", b, coff + o, v)
     off, _size = P89.text_section(b)
     base = rows[0]["addr"]
+    if OPT.get("i2", 0):
+        # i2=1: two-input adds as IADD / IADD.X, where the kernel's own code has the form to take the encoding from
+        n2 = 0
+        for x in code:
+            y = to_iadd(x[0])
+            if y is None or not any(iadd_shape(r["text"]) == iadd_shape(y) for r in rows):
+                continue
+            x[0] = y
+            n2 += 1
+        print("i2: %d adds as IADD / IADD.X" % n2)
     want, special = {}, {}
     for i in range(room):
         a = entry + 16 * i
@@ -628,6 +688,8 @@ def run(cubin, out, **opt):
                 special[a] = x
             elif x.startswith("MOV "):
                 lo, hi = mov_words(x, T)
+            elif x.startswith("IADD ") or x.startswith("IADD.X "):
+                lo, hi = iadd_words(x, rows)
             else:
                 lo, hi = T.get(x)
                 if x.startswith("IMAD.WIDE.U32.X"):
@@ -698,7 +760,7 @@ def run(cubin, out, **opt):
         const = IF.const_bank3(out)
     # simulate the patched function from the cubin
     body = [r for r in rows2 if entry <= r["addr"] <= ret]
-    sops = [F.mkop(clean(r["text"])) for r in body]
+    sops = [F.mkop(from_iadd(clean(r["text"]))) for r in body]
     at = {r["addr"]: i for i, r in enumerate(body)}
     rnd = random.Random(11)
     steps = 0
