@@ -520,6 +520,8 @@ def run(cubin, out, **opt):
     assert info["cpreds"] == list(range(len(info["cpreds"]))), info["cpreds"]
     if not fr:
         blocks["ent"].append(gen.V("BRA " + {1: ".EXIT", 3: ".E", 4: ".P"}.get(OPT.get("probe", 0), ".S"), "ent"))
+    elif OPT.get("frp", 0) == 3:
+        blocks["ent"].append(gen.V("BRA .EXIT", "ent"))     # a card diagnostic: the last layer and the return only
     code = [[canon(hand.lower(o.text, loc)), o.unit, b] for b in F.ORDER[:-1] for o in blocks[b]]
     moves = []
     for i in range(0 if fr else 12):
