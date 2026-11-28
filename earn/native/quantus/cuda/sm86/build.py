@@ -121,6 +121,9 @@ def main():
     ap.add_argument("--ref", default=None)
     ap.add_argument("--defs", default="")
     a = ap.parse_args()
+    # QC_TRIAL_DEFS (environment, for a trial on a box through qrace.sh, which passes no --defs): more nvcc flags
+    if os.environ.get("QC_TRIAL_DEFS"):
+        a.defs = (a.defs + " " + os.environ["QC_TRIAL_DEFS"]).strip()
     flags, cards = ARCHS[a.arch]
     tag = a.arch.replace("_", "")
     ref = a.ref or os.path.join(HERE, "qc_%s.ref" % tag)
