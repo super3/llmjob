@@ -406,10 +406,19 @@ def probe_ref(probe, s):
 I2_RE = re.compile(r"IADD3\.X (R\d+), (P\d|PT), PT, (R\d+|RZ), (R\d+|RZ), RZ, (P\d|!PT), !PT$")
 
 
+I3_RE = re.compile(r"IADD3\.X (R\d+), (P\d|PT), PT, (R\d+), ~(R\d+), RZ, PT, !PT$")
+
+
 def to_iadd(t):
     """i2=1: an add of two registers with at most one carry in and one carry out, as CUDA 13 writes it for sm_120
     (IADD / IADD.X, two sources) in place of the three-input IADD3.X; None when it is not of that shape."""
     m = I2_RE.match(t)
+    if not m and OPT.get("i3", 0):
+        # i3=1: a - b (canon's IADD3.X a, ~b with the 1 as a carry in) as the two-source IADD a, -b, carry out kept
+        m3 = I3_RE.match(t)
+        if m3:
+            d, co, a, b = m3.groups()
+            return "IADD %s, %s%s, -%s" % (d, "" if co == "PT" else co + ", ", a, b)
     if not m:
         return None
     d, co, a, b, ci = m.groups()
@@ -421,6 +430,10 @@ def to_iadd(t):
 
 def from_iadd(t):
     """The IADD3.X that to_iadd turned into t (for the simulator); t itself when it is not an IADD."""
+    mn = re.fullmatch(r"IADD (R\d+), (?:(P\d), )?(R\d+), -(R\d+)", t)
+    if mn:
+        d, co, a, b = mn.groups()
+        return "IADD3.X %s, %s, PT, %s, ~%s, RZ, PT, !PT" % (d, co or "PT", a, b)
     m = re.fullmatch(r"(IADD(?:\.X)?) (R\d+), (?:(P\d), )?(R\d+|RZ), (R\d+|RZ)(?:, (P\d))?", t)
     if not m or m[2] is None:
         return t
@@ -431,16 +444,16 @@ def from_iadd(t):
 
 
 def iadd_shape(t):
-    m = re.fullmatch(r"(IADD(?:\.X)?) R\d+, (?:(P\d), )?(R\d+|RZ), (R\d+|RZ)(?:, (P\d))?", t)
-    return None if m is None else (m[1], m[2] is not None, m[5] is not None)
+    m = re.fullmatch(r"(IADD(?:\.X)?) R\d+, (?:(P\d), )?(R\d+|RZ), (-?)(R\d+|RZ)(?:, (P\d))?", t)
+    return None if m is None else (m[1], m[2] is not None, m[4] == "-", m[6] is not None)
 
 
 def iadd_words(text, rows):
     """IADD / IADD.X from one of the kernel's own of the same shape: destination at bit 16, sources at 24 and 32,
     carry out at 81, carry in at 87 (sm89/enc.py's IADD3 fields; the read back checks them)."""
     sh = iadd_shape(text)
-    tm = next(r for r in rows if iadd_shape(r["text"]) == sh)
-    m = re.fullmatch(r"IADD(?:\.X)? R(\d+), (?:P(\d), )?(R\d+|RZ), (R\d+|RZ)(?:, P(\d))?", text)
+    tm = next(r for r in rows if iadd_shape(clean(r["text"])) == sh)
+    m = re.fullmatch(r"IADD(?:\.X)? R(\d+), (?:P(\d), )?(R\d+|RZ), -?(R\d+|RZ)(?:, P(\d))?", text)
     reg = lambda x: 255 if x == "RZ" else int(x[1:])
     w = tm["lo"] | (tm["hi"] & ~enc.CTRL_MASK) << 64
     w = enc.setf(w, 16, 8, int(m[1]))
@@ -664,7 +677,7 @@ def run(cubin, out, **opt):
         n2 = 0
         for x in code:
             y = to_iadd(x[0])
-            if y is None or not any(iadd_shape(r["text"]) == iadd_shape(y) for r in rows):
+            if y is None or not any(iadd_shape(clean(r["text"])) == iadd_shape(y) for r in rows):
                 continue
             x[0] = y
             n2 += 1
