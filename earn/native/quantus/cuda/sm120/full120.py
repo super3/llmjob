@@ -318,9 +318,12 @@ def build(c, cbase=None):
     if OPT.get("fr", 0):
         # fr=1 (full75.py's): the first round (block F) and element 0 of the last layer (block Z) by hand too
         g.block = "F"
+        frp = OPT.get("frp", 0)         # card diagnostics (wrong hashes): 1 F then Z, 2 straight to Z
+        if frp == 2:
+            g.emit("BRA .EXIT")
         g.first(("%xa0", "%xa1"), ("%xb0", "%xb1"), S, cbase)
         g.sub = 9
-        g.emit("BRA .S")
+        g.emit("BRA .EXIT" if frp == 1 else "BRA .S")
         g.sub = 0
         g.block = "Z"
         g.ext0(S, None, ("%hlo", "%hhi"))
@@ -711,7 +714,7 @@ def run(cubin, out, **opt):
             steps += 1
             assert steps < 400000
         w = [F.ref_ext0(F.ref_all(F.ref_first(s[0], s[1], lc)))] if fr else probe_ref(OPT.get("probe", 0), s)
-        if OPT.get("fc", 0) == 4:
+        if OPT.get("fc", 0) == 4 or OPT.get("frp", 0):
             break                           # its hashes are wrong on purpose
         for i in range(len(w)):
             for lo in info["out"][i][0]:
