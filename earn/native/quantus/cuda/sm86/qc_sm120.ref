@@ -69,3 +69,8 @@ V13.3.73 e661779b7a9db71c1a4ad334b073821439178805937e23b49589bf4f897f094f RTX 50
 # against 1bde1eee's kernel in turns 537.07 / 536.36 against 519.23 / 519.40 MH/s (+3.4%, same 2,812 MHz).
 V13.3.73 0acbb232a2d37941e4343f749e9a7e326a185078d5b97fe4b2ca22deee89ce62 RTX 50 (Linux), 28 Nov
 V13.3.73 62affa4230b99bed32b6a8d41057ef3fea9a21445922d3d608f4b5f6736c7482 RTX 50 (Windows, same code), 28 Nov
+# q7-nv, 28 Nov 2026: i3:1 too (the layer outputs' low words as IADD a, -b), code alone e2d6b42c13a6c37c. qrace.sh CU13=1 CUBIN_TRY=1
+# at 431e7347 on an RTX 5070 (Salad t5-q7nv-5070-3): startup check passed in a separate process, verify-core all five PASS
+# (538.22 MH/s); against 783c3892's kernel in turns 537.35 / 537.80 against 534.90 / 535.41 MH/s (+0.5%).
+V13.3.73 9572890623358b03eddb87639f673ed6e502f0073702703b421a244e89f89798 RTX 50 (Linux), 28 Nov
+V13.3.73 35c94d6822b234c9a2421c38071cd92bbc0d9bc85a9face226e4de72e3b86a6a RTX 50 (Windows, same code), 28 Nov
