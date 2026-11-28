@@ -14,7 +14,7 @@ const full = read('sm120', 'full120.py');
 
 describe('RTX 50 hand body: the build', () => {
   test('build.py builds it for sm_120 with CUDA 13 by default, and keeps the older kernels behind flags', () => {
-    expect(build).toContain('HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+fr:1"');
+    expect(build).toContain('HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1"');
     expect(build).toContain('hand120 = a.arch == "sm_120" and (explicit or (cu13 and "-DQC_HAND120=0" not in a.defs');
     // fr:1 (since 28 Nov 2026) builds qc_hand_all, QC_HAND75 3
     expect(build).toContain('flags = [f for f in flags if not f.startswith("-DQC_RED=")] + ["-DQC_HAND75=%d" % (3 if fr else 2), "-DQC_COMPACT=2"]');
@@ -59,7 +59,9 @@ describe('RTX 50 hand body: what the card needed', () => {
 
   test('the return address stays in the instruction ptxas wrote, where ptxas put it', () => {
     expect(full).toContain('labs[".RA"] = info["ret_mov"]');
-    expect(full).toContain('elif i == xi:\n            continue');
+    // and with fr=1, CUDA 13's copy of it into the RET's register (MOV R2, R4) stays where ptxas put it too
+    expect(full).toContain('elif i == xi or (info["ret_copy"] and a == info["ret_copy"]):\n            continue');
+    expect(full).toContain('labs[".RC"] = info["ret_copy"]');
   });
 
   test('every instruction is read back through nvdisasm and the function simulated against the reference', () => {

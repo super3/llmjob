@@ -13,6 +13,10 @@ needs done differently:
   * Branches are encoded from one of the cubin's own (sm120/fuse.py's bra_words).
   * .nv.capmerc.text is rebuilt for the new code (sm120/capmerc.py): which instructions have records, and the
     records of the constant loads.
+  * fr=1 (full75.py's; a kernel built with -DQC_HAND75=3): the line's constants by an LDC.64 each from the parameter
+    block in bank 0, and CUDA 13's return, which copies the address (MOV R2, R4) after its in-place MOV: both MOVs
+    stay where ptxas put them, and the tail zeroes R3 and branches to the copy. fc=4 and frp=1..3 are card
+    diagnostics with wrong hashes.
 
 On an RTX 50 a nonce's time is its instruction count, an IMAD.WIDE counting about 3.5 and anything else 1
 (quantus-ledger.md, 28 Nov), so the options that move work to the multiplier pipe (imx, anch, sq2) stay off.

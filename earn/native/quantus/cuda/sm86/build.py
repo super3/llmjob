@@ -71,9 +71,10 @@ HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1
 # RTX 50's body: the diagonal products' carry on IMAD.WIDE.U32.X (dmx) and q5-nv40's 18-instruction sum (sum2); since
 # 28 Nov 2026 also bank, nsq and nmul as above (5.4% fewer instructions a nonce), and x1 + pt on the ALU (xpa); and
 # kf and kt, the round and terminal constants folded into the tables as on RTX 20-40 (1.7% fewer again).
-# Since 28 Nov 2026 (q7-nv) also fr: qc_hand_all (QC_HAND75 3), the first round and the last layer's element 0 by hand
-# too, as on RTX 40.
-HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+fr:1"
+# Not fr (q7-nv, 28 Nov 2026): the first round and the last layer's element 0 by hand too (fr:1, QC_HAND75 3) passed
+# verify-core on an RTX 5070 but ran 0.6% slower there (508.3 / 508.4 against 511.7 / 511.2 MH/s), where RTX 40 gained
+# 1.2 to 1.5%.
+HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1"
 ARCHS = {"sm_75": (FLAGS_SM75, "RTX 20"), "sm_86": (FLAGS, "RTX 30"), "sm_89": (FLAGS_SM89, "RTX 40"), "sm_120": (FLAGS_SM120, "RTX 50")}
 
 
