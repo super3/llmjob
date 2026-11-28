@@ -64,3 +64,8 @@ V13.3.73 7b5df1085d570f1e225c22fe87952b9f4bde79bf52e7f6bef8c73307a4864746 RTX 50
 # on the 5060, in turns: 318.23 / 311.01 / 306.88 against 317.12 / 308.72 / 303.77 MH/s (+0.7%, +1.8% a clock).
 V13.3.73 e62c4dbcea9c77e8d7fec9402f8484f863dc4639c186494af20ce4df55aeaf4c RTX 50 (Linux), 28 Nov
 V13.3.73 e661779b7a9db71c1a4ad334b073821439178805937e23b49589bf4f897f094f RTX 50 (Windows, same code), 28 Nov
+# q7-nv, 28 Nov 2026: i2:1 (two-input adds as IADD / IADD.X), code alone 89dac9b90a45d776. qrace.sh CU13=1 CUBIN_TRY=1 at 558f6022
+# on an RTX 5070 (Salad t5-q7nv-5070-2): startup check passed in a separate process, verify-core all five PASS (539.30 MH/s);
+# against 1bde1eee's kernel in turns 537.07 / 536.36 against 519.23 / 519.40 MH/s (+3.4%, same 2,812 MHz).
+V13.3.73 0acbb232a2d37941e4343f749e9a7e326a185078d5b97fe4b2ca22deee89ce62 RTX 50 (Linux), 28 Nov
+V13.3.73 62affa4230b99bed32b6a8d41057ef3fea9a21445922d3d608f4b5f6736c7482 RTX 50 (Windows, same code), 28 Nov

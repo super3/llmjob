@@ -74,7 +74,9 @@ HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1
 # Not fr (q7-nv, 28 Nov 2026): the first round and the last layer's element 0 by hand too (fr:1, QC_HAND75 3) passed
 # verify-core on an RTX 5070 but ran 0.6% slower there (508.3 / 508.4 against 511.7 / 511.2 MH/s), where RTX 40 gained
 # 1.2 to 1.5%.
-HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1"
+# Since 28 Nov 2026 (q7-nv) also i2: two-input adds as sm_120's own IADD / IADD.X, as CUDA 13 writes them, in place of
+# three-input IADD3.X (81 adds of the body): +3.4% on an RTX 5070.
+HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1"
 ARCHS = {"sm_75": (FLAGS_SM75, "RTX 20"), "sm_86": (FLAGS, "RTX 30"), "sm_89": (FLAGS_SM89, "RTX 40"), "sm_120": (FLAGS_SM120, "RTX 50")}
 
 
