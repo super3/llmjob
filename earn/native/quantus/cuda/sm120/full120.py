@@ -173,7 +173,7 @@ def find_iface(cubin):
         mc = re.match(r"MOV R%d, R(\d+)$" % rr, t)
         if mc and rr == retreg:
             src = int(mc[1])
-            ret_copy = t
+            ret_copy = [r["addr"] for r, x in zip(body, texts) if x == t][-1]
             t = [x for x in texts if src in dest_regs(x)][-1]
             rr = src
         m = re.match(r"MOV R%d, (0x[0-9a-f]+)$" % rr, t)
@@ -562,8 +562,10 @@ def run(cubin, out, **opt):
     room = (ret - entry) // 16
     xi = (info["ret_mov"] - entry) // 16
     if info["ret_copy"]:
-        tail = {xi + 1: (info["ret_copy"], 9), xi + 2: (info["retfix"][1], 9), xi + 3: ("BRA .RET", 5)}
-        assert xi + 3 < room
+        # the copy stays where ptxas put it, bit for bit, as the immediate's MOV does: R3 is zeroed and the tail
+        # branches to it, and it falls into the RET (an RTX 5070 broke its context with the copy written new)
+        tail = {xi + 1: (info["retfix"][1], 9), xi + 2: ("BRA .RC", 5)}
+        assert xi + 2 < room and info["ret_copy"] + 16 == ret
     else:
         tail = {xi + 1: (info["retfix"][1], 9), xi + 2: ("BRA .RET", 5)}
         assert xi + 2 < room and info["retfix"][0].startswith("MOV R%d," % info["retreg"])
@@ -571,6 +573,8 @@ def run(cubin, out, **opt):
     labs = {k: entry + 16 * idx[v][0] for k, v in F.LABEL.items()}
     labs[".RET"] = ret
     labs[".RA"] = info["ret_mov"]
+    if info["ret_copy"]:
+        labs[".RC"] = info["ret_copy"]
     # nvdisasm prints sm_120's control fields after each instruction: taken off before anything reads the text
     rows = [dict(r, text=clean(r["text"])) for r in IF.listing(cubin)[0]]
     extra = [[dict(r, text=clean(r["text"])) for r in IF.listing(p)[0]]
@@ -632,7 +636,7 @@ def run(cubin, out, **opt):
             ct = (s & 15) | ((1 if s <= OPT["ybit"] else 0) << 4) | (wsb[i] << 5) | (7 << 8) | (wait[i] << 11)
             hi = (hi & ~enc.CTRL_MASK) | (ct << 41)
             want[a] = x
-        elif i == xi:
+        elif i == xi or (info["ret_copy"] and a == info["ret_copy"]):
             continue
         elif i in tail:
             x, st = tail[i]
