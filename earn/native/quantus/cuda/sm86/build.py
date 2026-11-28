@@ -206,7 +206,9 @@ def main():
         import full120  # noqa: E402
         mo = re.search(r"-DQC_HANDO=(\S+)", a.defs)
         # options joined by "+" (nvcc sees the flag too, and splits a -D at commas)
-        opts = dict(x.split(":") for x in re.split("[+,]", mo[1] if mo else HAND120))
+        # QC_HAND120_EXTRA (environment, for trials on a box): more key:value options after HAND120's
+        extra = os.environ.get("QC_HAND120_EXTRA", "")
+        opts = dict(x.split(":") for x in re.split("[+,]", (mo[1] if mo else HAND120) + ("+" + extra if extra else "")))
         try:
             code, _stalls, per, steps = full120.run(out + ".unverified", out + ".unverified",
                                                     **{k: int(v) for k, v in opts.items()})

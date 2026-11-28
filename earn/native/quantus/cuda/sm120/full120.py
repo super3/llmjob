@@ -221,6 +221,8 @@ class Prog120(F.ProgAll):
 
     def line_const(self, off):
         # fr=1: no IADD3 with a bank-0 operand to take the form from in a CUDA 13 cubin; an LDC.64 per constant
+        if OPT.get("fc", 0) == 4:
+            return ("x", "RZ", "RZ")        # fc=4, a card diagnostic: no constant loaded (wrong hashes)
         name = self.tmp("lc")
         self.pairs.add(name)
         self.emit("LDC.64 %%%s, c[0x0][0x%x]" % (name, off))
@@ -709,6 +711,8 @@ def run(cubin, out, **opt):
             steps += 1
             assert steps < 400000
         w = [F.ref_ext0(F.ref_all(F.ref_first(s[0], s[1], lc)))] if fr else probe_ref(OPT.get("probe", 0), s)
+        if OPT.get("fc", 0) == 4:
+            break                           # its hashes are wrong on purpose
         for i in range(len(w)):
             for lo in info["out"][i][0]:
                 for hi in info["out"][i][1]:
