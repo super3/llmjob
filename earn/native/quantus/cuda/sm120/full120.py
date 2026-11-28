@@ -106,7 +106,9 @@ def find_iface(cubin):
     body, labels, entry, ret, retreg = IF.function(cubin)
     texts = [clean(r["text"]) for r in body]
     mark = re.compile(r"IMAD R(\d+), R(\d+), 0x([0-9a-f]+), R(\d+)$")
-    inp = [[None, None] for _ in range(12)]
+    fr = OPT.get("fr", 0)
+    inp = [[None, None] for _ in range(2 if fr else 12)]
+    zreg = None
     origin = {}
     lab_addrs = set(labels.values())
     for r, t in zip(body, texts):
@@ -116,6 +118,7 @@ def find_iface(cubin):
         if m and 0x1001 <= int(m[3], 16) < 0x1200:
             k = int(m[3], 16) - 0x1001
             inp[(k % 0x100) // 2][k // 0x100] = origin.get(int(m[4]), int(m[4]))
+            zreg = int(m[2])
             origin[int(m[1])] = int(m[1])
             continue
         m2 = re.match(r"MOV R(\d+), R(\d+)$", t)
@@ -148,16 +151,31 @@ def find_iface(cubin):
         else:
             for d in dest_regs(t):
                 tok.pop(d, None)
-    out = [[[], []] for _ in range(12)]
+    out = [[[], []] for _ in range(1 if fr else 12)]
     for r, (i, h) in tok.items():
         out[i][h].append(r)
     assert all(o[0] and o[1] for o in out), out
-    # the return address: the RET's pair as the compiled exit leaves it (an immediate and a zero)
-    retfix = []
+    cbase = None
+    if fr:
+        # fr=1: z (QcLaunch.zero, offset 0x88 in the parameter block) is loaded from constant bank 0 here, and the
+        # line's constants are QcLaunch.c at the block's start
+        zl = [t for t in texts if re.fullmatch(r"LDC R%d, c\[0x0\]\[0x[0-9a-f]+\]" % zreg, t)]
+        assert zl, "fr=1: z is not loaded from the parameter block"
+        cbase = int(re.search(r"0x([0-9a-f]+)\]$", zl[0])[1], 16) - 0x88
+    # the return address: the RET's pair as the compiled exit leaves it (an immediate and a zero). With fr=1 CUDA 13
+    # sets another register to the immediate and copies it to the RET's register at the end (MOV R2, R4): the
+    # immediate's MOV stays in place and the copy follows it in the tail.
+    retfix, ret_copy = [], None
     for rr in (retreg, retreg + 1):
         defs = [t for t in texts if rr in dest_regs(t)]
         assert defs, "R%d, which the return needs, is not set in the function" % rr
         t = defs[-1]
+        mc = re.match(r"MOV R%d, R(\d+)$" % rr, t)
+        if mc and rr == retreg:
+            src = int(mc[1])
+            ret_copy = t
+            t = [x for x in texts if src in dest_regs(x)][-1]
+            rr = src
         m = re.match(r"MOV R%d, (0x[0-9a-f]+)$" % rr, t)
         if m:
             retfix.append("MOV R%d, %s" % (rr, m[1]))
@@ -178,7 +196,7 @@ def find_iface(cubin):
             preds_w.add(int(a[0][1]))
     return dict(inp=inp, out=out, entry=entry, ret=ret, retreg=retreg, retfix=retfix, keep=[],
                 clob=sorted(regs_w), cpreds=sorted(preds_w), n=len(body), exit_at=body[start]["addr"],
-                ret_mov=ret_mov)
+                ret_mov=ret_mov, ret_copy=ret_copy, cbase=cbase)
 
 
 GLOBAL1 = ["cnt", "rcp", "k", "pp", "zr"]
@@ -200,6 +218,13 @@ class Prog120(F.ProgAll):
         if T is None and plus is None and OPT.get("zt", 0):
             T = "%zr"
         return super().fold(L0, L1, M0, u, T, pa, pb, out=out, plus=plus)
+
+    def line_const(self, off):
+        # fr=1: no IADD3 with a bank-0 operand to take the form from in a CUDA 13 cubin; an LDC.64 per constant
+        name = self.tmp("lc")
+        self.pairs.add(name)
+        self.emit("LDC.64 %%%s, c[0x0][0x%x]" % (name, off))
+        return ("x", "%%%s.0" % name, "%%%s.1" % name)
 
     def _out(self, v, out):
         if out is None:
@@ -252,7 +277,7 @@ class Prog120(F.ProgAll):
         return S
 
 
-def build(c):
+def build(c, cbase=None):
     """full75.build with the partial rounds' constants through LDC.64 [%pp] and the last round's as immediates."""
     g = Prog120()
     S = [("%%s%dl" % i, "%%s%dh" % i) for i in range(12)]
@@ -288,6 +313,15 @@ def build(c):
     g.emit("IADD3 %zr, RZ, 0x0, RZ")
     if OPT["sum2"]:
         g.emit("IADD3 %L.1, RZ, RZ, RZ")      # sums2 never writes the low sum's high word
+    if OPT.get("fr", 0):
+        # fr=1 (full75.py's): the first round (block F) and element 0 of the last layer (block Z) by hand too
+        g.block = "F"
+        g.first(("%xa0", "%xa1"), ("%xb0", "%xb1"), S, cbase)
+        g.sub = 9
+        g.emit("BRA .S")
+        g.sub = 0
+        g.block = "Z"
+        g.ext0(S, None, ("%hlo", "%hhi"))
     g.block = "Ppro"
     g.emit("IADD3 %%pp, RZ, 0x%x, RZ" % c["p22"])
     y = g.sbox(S[0])
@@ -433,6 +467,7 @@ def run(cubin, out, **opt):
     OPT.update(opt)
     IF.NVDISASM[0] = os.environ.get("NVDISASM", "nvdisasm")
     F.GLOBAL1[:] = GLOBAL1
+    F.layout()
     info = find_iface(cubin)
     const = IF.const_bank3(cubin)
     c = dict(seq=patch75.find_u64(const, [v for row in F.RC_SEQ for v in row]), p22=patch75.find_u64(const, F.RC_P22))
@@ -443,7 +478,7 @@ def run(cubin, out, **opt):
     hand.LIMIT[0] = OPT["limit"]
     hand.PLIMIT[0] = OPT["plimit"]
     hand.LATW = WriteAfterWrite()
-    g, S = build(c)
+    g, S = build(c, info["cbase"])
     F.g_pairs[0] = g.pairs
     avail = [r for r in info["clob"] if r != 1]
     top = sorted(avail)[-24:]
@@ -451,7 +486,16 @@ def run(cubin, out, **opt):
     pre = {}
     for i in range(12):
         pre[S[i][0][1:]], pre[S[i][1][1:]] = home[i]
-    mv = [(home[i][h], info["inp"][i][h]) for i in range(12) for h in range(2) if home[i][h] != info["inp"][i][h]]
+    F.IO_CELLS.clear()
+    fr = OPT.get("fr", 0)
+    if fr:
+        io = {"xa0": info["inp"][0][0], "xa1": info["inp"][0][1], "xb0": info["inp"][1][0], "xb1": info["inp"][1][1],
+              "hlo": info["out"][0][0][0], "hhi": info["out"][0][1][0]}
+        assert not set(io.values()) & set(r for h in home for r in h), "fr=1: an input or the result is in a home"
+        pre.update(io)
+        F.IO_CELLS.update(io)
+    mv = [] if fr else \
+        [(home[i][h], info["inp"][i][h]) for i in range(12) for h in range(2) if home[i][h] != info["inp"][i][h]]
     busy_mv = set(d for d, _ in mv) | set(s_ for _, s_ in mv)
     ent = [gen.V("MOV R%d, R%d" % m, "ent") for m in hand.parallel_moves(mv, [r for r in avail if r not in busy_mv])]
     for o in ent:
@@ -469,14 +513,19 @@ def run(cubin, out, **opt):
                 blocks[b] += hand.schedule_block([o for o in ops if o.sub == sub], carried)
     loc = F.allocate(blocks, pre, avail, npred=len(info["cpreds"]))
     assert info["cpreds"] == list(range(len(info["cpreds"]))), info["cpreds"]
-    blocks["ent"].append(gen.V("BRA " + {1: ".EXIT", 3: ".E", 4: ".P"}.get(OPT.get("probe", 0), ".S"), "ent"))
+    if not fr:
+        blocks["ent"].append(gen.V("BRA " + {1: ".EXIT", 3: ".E", 4: ".P"}.get(OPT.get("probe", 0), ".S"), "ent"))
     code = [[canon(hand.lower(o.text, loc)), o.unit, b] for b in F.ORDER[:-1] for o in blocks[b]]
     moves = []
-    for i in range(12):
+    for i in range(0 if fr else 12):
         for h in range(2):
             for dst in info["out"][i][h]:
                 if dst != home[i][h]:
                     moves.append((dst, home[i][h]))
+    if fr:
+        for h in range(2):
+            for dst in info["out"][0][h][1:]:
+                moves.append((dst, info["out"][0][h][0]))
     used = set(d for d, _ in moves) | set(s for _, s in moves)
     for d, s in hand.parallel_moves(moves, [r for r in avail if r not in used]):
         code.append(["MOV R%d, R%d" % (d, s), "A", "exit"])
@@ -505,8 +554,12 @@ def run(cubin, out, **opt):
     entry, ret = info["entry"], info["ret"]
     room = (ret - entry) // 16
     xi = (info["ret_mov"] - entry) // 16
-    tail = {xi + 1: (info["retfix"][1], 9), xi + 2: ("BRA .RET", 5)}
-    assert xi + 2 < room and info["retfix"][0].startswith("MOV R%d," % info["retreg"])
+    if info["ret_copy"]:
+        tail = {xi + 1: (info["ret_copy"], 9), xi + 2: (info["retfix"][1], 9), xi + 3: ("BRA .RET", 5)}
+        assert xi + 3 < room
+    else:
+        tail = {xi + 1: (info["retfix"][1], 9), xi + 2: ("BRA .RET", 5)}
+        assert xi + 2 < room and info["retfix"][0].startswith("MOV R%d," % info["retreg"])
     assert len(code) <= xi, "the hand code has %d instructions, the function has room for %d" % (len(code), xi)
     labs = {k: entry + 16 * idx[v][0] for k, v in F.LABEL.items()}
     labs[".RET"] = ret
@@ -522,6 +575,8 @@ def run(cubin, out, **opt):
         if re.match(r"(@!?P\d )?BRA ", r["text"]):
             T.t.setdefault("BRA", (r["lo"], r["hi"] & ~enc.CTRL_MASK, r["text"]))
     ldc_t = T.raw("LDC.64 R,[R]")
+    ldc0_t = next(((r["lo"], r["hi"] & ~enc.CTRL_MASK) for r in rows
+                   if re.fullmatch(r"LDC\.64 R\d+, c\[0x0\]\[0x[0-9a-f]+\]", r["text"])), None)
     bra_t = dict(zip(("lo", "hi"), T.raw("BRA")))
     b = bytearray(open(cubin, "rb").read())
     if OPT.get("kf", 0):
@@ -546,6 +601,13 @@ def run(cubin, out, **opt):
             x = code[i][0]
             if "BRA" in x:
                 lo, hi = bra_words(x, a, labs, bra_t)
+            elif x.startswith("LDC.64 ") and "c[0x0]" in x:
+                # fr=1: a line constant from bank 0, encoded from the kernel's own LDC.64 of a parameter
+                op = F.Ldc(x)
+                w = ldc0_t[0] | ldc0_t[1] << 64
+                w = enc.setf(enc.setf(w, 16, 8, op.d), 40, 14, op.off >> 2)
+                lo, hi = w & ((1 << 64) - 1), w >> 64
+                special[a] = x
             elif x.startswith("LDC.64"):
                 lo, hi = F.encode_ldc(x, ldc_t)
                 special[a] = x
@@ -627,10 +689,16 @@ def run(cubin, out, **opt):
     steps = 0
     for _trial in range(3):
         s = [rnd.randrange(P) for _ in range(12)]
-        m = F.Machine(const)
+        cc = dict(const)
+        if fr:
+            lc = [rnd.randrange(P) for _ in range(12)]
+            for i in range(12):
+                cc[(0, info["cbase"] + 8 * i)], cc[(0, info["cbase"] + 8 * i + 4)] = lc[i] & 0xFFFFFFFF, lc[i] >> 32
+            s = s[:2]
+        m = F.Machine(cc)
         for r in range(256):
             m.r[r] = 0xA000 + r
-        for i in range(12):
+        for i in range(len(s)):
             m.r[info["inp"][i][0]], m.r[info["inp"][i][1]] = s[i] & 0xFFFFFFFF, s[i] >> 32
         i, steps = 0, 0
         while not sops[i].op.startswith("RET"):
@@ -640,8 +708,8 @@ def run(cubin, out, **opt):
                 i += 1
             steps += 1
             assert steps < 400000
-        w = probe_ref(OPT.get("probe", 0), s)
-        for i in range(12):
+        w = [F.ref_ext0(F.ref_all(F.ref_first(s[0], s[1], lc)))] if fr else probe_ref(OPT.get("probe", 0), s)
+        for i in range(len(w)):
             for lo in info["out"][i][0]:
                 for hi in info["out"][i][1]:
                     assert (m.r[lo] | m.r[hi] << 32) % P == w[i], "simulation: element %d is wrong" % i

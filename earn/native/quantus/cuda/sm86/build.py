@@ -71,7 +71,9 @@ HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1
 # RTX 50's body: the diagonal products' carry on IMAD.WIDE.U32.X (dmx) and q5-nv40's 18-instruction sum (sum2); since
 # 28 Nov 2026 also bank, nsq and nmul as above (5.4% fewer instructions a nonce), and x1 + pt on the ALU (xpa); and
 # kf and kt, the round and terminal constants folded into the tables as on RTX 20-40 (1.7% fewer again).
-HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1"
+# Since 28 Nov 2026 (q7-nv) also fr: qc_hand_all (QC_HAND75 3), the first round and the last layer's element 0 by hand
+# too, as on RTX 40.
+HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+fr:1"
 ARCHS = {"sm_75": (FLAGS_SM75, "RTX 20"), "sm_86": (FLAGS, "RTX 30"), "sm_89": (FLAGS_SM89, "RTX 40"), "sm_120": (FLAGS_SM120, "RTX 50")}
 
 
@@ -147,7 +149,10 @@ def main():
                                                    and re.search(r"-DQC_FUSE=\d", a.defs) is None))
     if hand120:
         fusing = False
-        flags = [f for f in flags if not f.startswith("-DQC_RED=")] + ["-DQC_HAND75=2", "-DQC_COMPACT=2"]
+        # fr:1 (q7-nv, 28 Nov 2026): the first round and the last layer's element 0 by hand too, in qc_hand_all
+        mo = re.search(r"-DQC_HANDO=(\S+)", a.defs)
+        fr = re.search(r"(^|[+,])fr:1($|[+,])", mo[1] if mo else HAND120) is not None
+        flags = [f for f in flags if not f.startswith("-DQC_RED=")] + ["-DQC_HAND75=%d" % (3 if fr else 2), "-DQC_COMPACT=2"]
     if fusing and a.arch != "sm_120":
         sys.exit("-DQC_FUSE is for --arch sm_120 only (sm120/fuse.py knows sm_120's forms)")
     if not fusing and "-DQC_RED=4" in a.defs:

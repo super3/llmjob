@@ -116,10 +116,16 @@ def ref_all(s):
 
 # ------------------------------------------------------------------ instructions sass.py does not parse
 class Ldc:
-    """LDC.64 Rd, c[0x3][Rb+off]."""
+    """LDC.64 Rd, c[0x3][Rb+off], or LDC.64 Rd, c[0x0][off] (b None: an address in bank 0, sm120/full120.py fr=1)."""
     def __init__(self, text):
         m = re.fullmatch(r'LDC\.64 R(\d+), c\[0x3\]\[R(\d+)(?:\+0x([0-9a-f]+))?\]', text)
         self.text, self.op, self.pred, self.target = text, 'LDC.64', None, None
+        if m is None:
+            m = re.fullmatch(r'LDC\.64 R(\d+), c\[0x0\]\[0x([0-9a-f]+)\]', text)
+            self.d, self.b, self.off = int(m[1]), None, int(m[2], 16)
+            self.dregs, self.dpreds, self.uregs, self.upreds = [self.d, self.d + 1], [], [], []
+            self.srcs = []
+            return
         self.d, self.b, self.off = int(m[1]), int(m[2]), int(m[3] or '0', 16)
         self.dregs, self.dpreds, self.uregs, self.upreds = [self.d, self.d + 1], [], [self.b], []
         self.srcs = []
@@ -135,6 +141,9 @@ def mkop(text):
 class Machine(sass.Machine):
     def run(self, op):
         if isinstance(op, Ldc):
+            if op.b is None:
+                self.r[op.d], self.r[op.d + 1] = self.const[(0, op.off)], self.const[(0, op.off + 4)]
+                return None
             a = self.r[op.b] + op.off
             self.r[op.d], self.r[op.d + 1] = self.const[(3, a)], self.const[(3, a + 4)]
             return None
@@ -556,6 +565,10 @@ class ProgAll(gen75.Prog75):
         self.emit('IADD3 %s, %s, %s, -%s, RZ' % (dst[0], pb, o[1], o[3]))
         self.emit('IADD3.X %s, %s, -0x%x, %s, %s, !PT' % (dst[1], o[2], 1 + off, o[3], pb))
 
+    def line_const(self, off):
+        """A line constant as an operand pair: read straight from constant bank 0 (sm120/full120.py loads it)."""
+        return ('x', 'c[0x0][0x%x]' % off, 'c[0x0][0x%x]' % (off + 4))
+
     def first(self, xa, xb, S, cbase):
         """fr=1: the first round's two S-boxes (elements 0 and 4) and its layer (qc_first_layer), into the homes."""
         self.sub = 0
@@ -563,7 +576,7 @@ class ProgAll(gen75.Prog75):
         b = ('x',) + tuple(self.sbox(xb))
 
         def cst(i):
-            return ('x', 'c[0x0][0x%x]' % (cbase + 8 * i), 'c[0x0][0x%x]' % (cbase + 8 * i + 4))
+            return self.line_const(cbase + 8 * i)
         self.sub = 1
         v2 = self.step(a, b)
         v = [self.step(v2, a), self.step(v2, b), v2]
@@ -896,6 +909,9 @@ HOMEPAIR = re.compile(r's(\d+)l\.([01])$')
 def cells(text):
     if text.startswith('LDC.64'):
         m = re.match(r'LDC\.64 %(\w+), c\[0x3\]\[%(\w+)', text)
+        if m is None:
+            m = re.match(r'LDC\.64 %(\w+), c\[0x0\]', text)
+            return 'LDC.64', [m[1] + '.0', m[1] + '.1'], []
         return 'LDC.64', [m[1] + '.0', m[1] + '.1'], [m[2]]
     op, d, u = _cells(text)
     if op.startswith('IMAD.WIDE') and d and HOMEPAIR.match(d[0]):
