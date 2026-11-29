@@ -226,7 +226,7 @@ build() {
   nvcc -O3 -std=c++17 $G -I $Q -o $B/partbench $Q/tools/partbench.cu > $B/b7.log 2>&1 || { tail -8 $B/b7.log | emit; fail "build partbench"; }
   # lab: probes for new arithmetic (tools/lab.cu), built only when its stage is asked for.
   case " ${STAGES:-} " in *" lab "*)
-    nvcc -O3 -std=c++17 $G -I $Q ${LAB_DEFS:-} -o $B/lab $Q/tools/lab.cu > $B/b8.log 2>&1 || { tail -8 $B/b8.log | emit; fail "build lab"; } ;;
+    "$(tc "${LAB_DEFS:-}")/bin/nvcc" -O3 -std=c++17 $G -I $Q $(fl "${LAB_DEFS:-}") -o $B/lab $Q/tools/lab.cu > $B/b8.log 2>&1 || { tail -8 $B/b8.log | emit; fail "build lab"; } ;;
   esac
   for k in 1 2 3; do
     v=PARTS_ALT$k

@@ -116,6 +116,25 @@ LAB(s_w0_im4, VDECL, SLOOP { SW0(k); SIM(k, k + 3); SIM(k + 1, k + 5); SIM(k + 2
 LAB(s_w0_33, SDECL, SLOOP { SW0(k); S3(k, k + 3, k + 1); S3(k + 1, k + 5, k + 2); S3(k + 2, k + 6, k + 3); }, SEND)
 
 
+// q8-nv: two-source adds (IADD on sm_120 with CUDA 13) beside three-input ones (IADD3) and beside a WIDE: do they
+// share the ALU with IADD3, or run on the other side with the WIDE's multiplier work? Built with LAB_DEFS="@13".
+// Each add's result is read by the next group's three-input add before it is written again, so ptxas cannot fuse two
+// two-source adds into one IADD3.
+#define RDECL SDECL u32 r[CH]; _Pragma("unroll") for (int k = 0; k < CH; k++) r[k] = x[k] ^ 0x3c;
+#define REND SEND _Pragma("unroll") for (int k = 0; k < CH; k++) x[k] += r[k];
+#define T3(d, e, f) asm volatile("{.reg .u32 t; add.u32 t, %0, %1; add.u32 %0, t, %2;}" : "+r"(p[(d) % CH]) : "r"(q[(e) % CH]), "r"(r[(f) % CH]))
+#define TQ(d, e) asm volatile("add.u32 %0, %0, %1;" : "+r"(q[(d) % CH]) : "r"(p[(e) % CH]))
+#define TR(d, e) asm volatile("add.u32 %0, %0, %1;" : "+r"(r[(d) % CH]) : "r"(p[(e) % CH]))
+LAB(s_p2, RDECL, SLOOP { TQ(k, k + 3); TR(k, k + 5); T3(k + 2, k + 4, k + 6); }, REND)
+LAB(s_t3, RDECL, SLOOP { T3(k, k + 3, k + 5); }, REND)
+LAB(s_31_p1, RDECL, SLOOP { T3(k, k + 3, k + 5); TQ(k + 1, k + 6); }, REND)
+LAB(s_31_p2, RDECL, SLOOP { T3(k, k + 3, k + 5); TQ(k + 1, k + 6); TR(k + 2, k + 7); }, REND)
+LAB(s_32_p2, RDECL, SLOOP { T3(k, k + 3, k + 5); T3(k + 4, k + 7, k + 1); TQ(k + 1, k + 6); TR(k + 2, k + 7); }, REND)
+LAB(s_w0_31_p1, RDECL, SLOOP { SW0(k); T3(k, k + 3, k + 5); TQ(k + 1, k + 6); }, REND)
+LAB(s_w0_31_p2, RDECL, SLOOP { SW0(k); T3(k, k + 3, k + 5); TQ(k + 1, k + 6); TR(k + 2, k + 7); }, REND)
+LAB(s_w0_32_p2, RDECL, SLOOP { SW0(k); T3(k, k + 3, k + 5); T3(k + 4, k + 7, k + 1); TQ(k + 1, k + 6); TR(k + 2, k + 7); }, REND)
+LAB(s_wa_31_p2, RDECL, SLOOP { SWA(k); T3(k, k + 3, k + 5); TQ(k + 1, k + 6); TR(k + 2, k + 7); }, REND)
+
 #define FLOOP _Pragma("unroll") for (int i = 0; i < 12; i++)
 LAB(f_mul, , FLOOP { s[i] = qc_mul(s[i], s[(i + 5) % 12]); }, )
 LAB(f_sqr, , FLOOP { s[i] = qc_sqr(s[i]); }, )
@@ -147,6 +166,7 @@ int main(int argc, char **argv) {
   std::vector<u64> ho((size_t)blocks * threads);
   Probe probes[] = {{"s_w0", s_w0, 64}, {"s_wa", s_wa, 64}, {"s_p1", s_p1, 64}, {"s_c1", s_c1, 64}, {"s_31", s_31, 64}, {"s_w0_p1", s_w0_p1, 64}, {"s_w0_p2", s_w0_p2, 64}, {"s_w0_p3", s_w0_p3, 64}, {"s_w0_p4", s_w0_p4, 64}, {"s_w0_p6", s_w0_p6, 64}, {"s_w0_c1", s_w0_c1, 64}, {"s_w0_c2", s_w0_c2, 64}, {"s_w0_c3", s_w0_c3, 64}, {"s_w0_31", s_w0_31, 64}, {"s_w0_32", s_w0_32, 64}, {"s_wa_p2", s_wa_p2, 64}, {"s_wa_p4", s_wa_p4, 64}, {"s_wa_c2", s_wa_c2, 64},
                     {"s_64", s_64, 64}, {"s_128", s_128, 64}, {"s_64c", s_64c, 64}, {"s_w0_641", s_w0_641, 64}, {"s_w0_642", s_w0_642, 64}, {"s_w0_644", s_w0_644, 64}, {"s_w0_128", s_w0_128, 64}, {"s_w0_64c", s_w0_64c, 64}, {"s_w0_im2", s_w0_im2, 64}, {"s_w0_im4", s_w0_im4, 64}, {"s_w0_33", s_w0_33, 64},
+                    {"s_p2", s_p2, 64}, {"s_t3", s_t3, 64}, {"s_31_p1", s_31_p1, 64}, {"s_31_p2", s_31_p2, 64}, {"s_32_p2", s_32_p2, 64}, {"s_w0_31_p1", s_w0_31_p1, 64}, {"s_w0_31_p2", s_w0_31_p2, 64}, {"s_w0_32_p2", s_w0_32_p2, 64}, {"s_wa_31_p2", s_wa_31_p2, 64},
                     {"f_mul", f_mul, 12}, {"f_sqr", f_sqr, 12}, {"f_sbox", f_sbox, 12} LAB_EXTRA_LIST};
   for (auto &t : probes) {
     if (strncmp(t.name, pre, strlen(pre))) continue;
