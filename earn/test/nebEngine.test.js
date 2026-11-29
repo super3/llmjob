@@ -379,16 +379,29 @@ describe('models and jobs', () => {
     t.engine.stop();
   });
 
-  test('only the newest models are kept', async () => {
+  test('only the newest models of each slot are kept: many of one slot never push out the other slot', async () => {
     const t = setup();
     await loggedIn(t);
-    for (let i = 0; i < E.MODELS_KEPT; i++) {
+    const hashes = [];
+    for (let i = 0; i < 5; i++) {
       const packed = Buffer.from(PACKED);
       packed[0] = i + 1;
-      t.sock().say({ id: null, method: 'mining.set_model', params: [1, nh.weightsHash(packed).toString('hex'), packed.toString('hex')] });
+      hashes.push(nh.weightsHash(packed).toString('hex'));
+      t.sock().say({ id: null, method: 'mining.set_model', params: [1, hashes[i], packed.toString('hex')] });
     }
-    expect(t.engine.models.size).toBe(E.MODELS_KEPT);
-    expect(t.engine.models.has(WH)).toBe(false);
+    expect(E.MODELS_KEPT).toBe(2);
+    expect([...t.engine.models.keys()].sort()).toEqual([WH, hashes[3], hashes[4]].sort());
+    // Slot 0's model, after five of slot 1's: its next job still mines.
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j9', parent: '99'.repeat(32) })] });
+    expect(t.engine.job.jobId).toBe('j9');
+    // Two more of slot 0: the oldest of slot 0 goes.
+    for (let i = 5; i < 7; i++) {
+      const packed = Buffer.from(PACKED);
+      packed[0] = i + 1;
+      hashes.push(nh.weightsHash(packed).toString('hex'));
+      t.sock().say({ id: null, method: 'mining.set_model', params: [0, hashes[i], packed.toString('hex')] });
+    }
+    expect([...t.engine.models.keys()].sort()).toEqual([hashes[3], hashes[4], hashes[5], hashes[6]].sort());
     t.engine.stop();
   });
 

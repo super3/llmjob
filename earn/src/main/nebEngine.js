@@ -63,8 +63,10 @@ const MAX_BATCH = 2 ** 32;
 const MAX_HITS = 256;
 const BAD_HIT_LIMIT = 3;
 const POOL_GRACE_MS = 30 * 1000;
-// Models kept: the two slots' current ones and the two before.
-const MODELS_KEPT = 4;
+// Models kept for each slot: its current one and the one before. Kept per slot, not four in all: a Kepler model
+// often outlives several TESS blocks, and with four in all the fourth TESS model pushed the Kepler one out, so the
+// next Kepler job was ignored ("the pool has not sent its model") and the card sat idle until a new model came.
+const MODELS_KEPT = 2;
 const LANE_BYTES = 6;
 // The triple table (triplePlan). A core covers at most 2,000 rows.
 const TRIPLE_MAX_ROWS = 2000;
@@ -514,8 +516,10 @@ class NebEngine extends EventEmitter {
     if (m.weights.length * 2 !== nh.archOf(ds.arch).nweights) return this._log('error', 'ignoring a model of ' + m.weights.length + ' bytes');
     if (nh.weightsHash(m.weights).toString('hex') !== m.weightsHash) return this._log('error', 'ignoring a model whose hash is not the one the pool names');
     const model = nh.modelFromPacked(ds.arch, m.weights);
+    this.models.delete(m.weightsHash);
     this.models.set(m.weightsHash, { slot: m.slot, m: model, weights: Buffer.from(model.w.buffer, model.w.byteOffset, model.w.length) });
-    while (this.models.size > MODELS_KEPT) this.models.delete(this.models.keys().next().value);
+    const same = [...this.models].filter(([, v]) => v.slot === m.slot);
+    for (const [hash] of same.slice(0, Math.max(0, same.length - MODELS_KEPT))) this.models.delete(hash);
     return undefined;
   }
 
