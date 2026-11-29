@@ -197,10 +197,19 @@ function serve() {
       say('serve: a share above the target (slot ' + s + ', ' + badShares[s] + ' of ' + checked[s] + ' checked)');
     }
   };
+  let shown = 0;
+  // A miner that never logs in still ends the run.
+  setTimeout(() => {
+    if (started == null) {
+      say('serve: no miner logged in');
+      finish();
+    }
+  }, Number(arg('--wait', 180)) * 1000);
   const server = net.createServer((sock) => {
     const extranonce1 = crypto.randomBytes(4).toString('hex');
     const client = { send: (o) => sock.write(JSON.stringify(o) + '\n') };
     let buf = '';
+    say('serve: a miner connected');
     sock.on('data', (chunk) => {
       buf += String(chunk);
       let i;
@@ -208,6 +217,10 @@ function serve() {
         const line = buf.slice(0, i).trim();
         buf = buf.slice(i + 1);
         if (!line) continue;
+        if (shown < 6) {
+          shown++;
+          say('serve: got ' + line.slice(0, 200));
+        }
         let msg;
         try {
           msg = JSON.parse(line);
