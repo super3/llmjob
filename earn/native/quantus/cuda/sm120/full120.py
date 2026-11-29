@@ -816,8 +816,15 @@ def run(cubin, out, **opt):
         OPT["i4"] = 1       # the IADD.X half needs i4's forms (a negated carry in, an immediate)
         code, nxc = split_xc(code, OPT.get("xcb", 0))
         print("xc: %d two-carry adds with one carry in an IMAD.X" % nxc)
+    if OPT.get("rpair", 0):
+        code = F.reuse_pairs(code, OPT["rpair"])
     idx = {b: [i for i, x in enumerate(code) if x[2] == b] for b in F.ORDER}
     stalls, wait, wsb = F.timing(code, idx)
+    # reuse=1 (full75.py's, q8-nv on sm_120): operand reuse flags where the next instruction reads the same register
+    # in the same slot (the IADD3.X forms here keep their slots when i2 / i4 write them as IADD)
+    rbits = F.reuse_bits(code, idx) if OPT.get("reuse", 0) else [0] * len(code)
+    # sm_120: slots a and b only, and only on IADD3 and IMAD.WIDE (a WIDE's c flag and a MOV's do not read back)
+    rbits = [r & 3 if x[0].startswith(("IADD3", "IMAD.WIDE")) else 0 for r, x in zip(rbits, code)]
     stalls[-1] = max(stalls[-1], 9)
     # A constant load reads its pointer when it runs, not when it is issued: the partial rounds' pointer was
     # stepped a few instructions after its LDC.64, and on an RTX 5070 some warps then loaded a later round's
@@ -935,7 +942,7 @@ def run(cubin, out, **opt):
             if OPT["slow"] & ((1 if bn[0] == "P" else 2 if bn == "S" else 4 if bn == "E" else 8)
                               | {"Ppro": 16, "Ploop": 32, "Pepi": 64}.get(bn, 0)):
                 s = 15
-            ct = (s & 15) | ((1 if s <= OPT["ybit"] else 0) << 4) | (wsb[i] << 5) | (7 << 8) | (wait[i] << 11)
+            ct = (s & 15) | ((1 if s <= OPT["ybit"] else 0) << 4) | (wsb[i] << 5) | (7 << 8) | (wait[i] << 11) | (rbits[i] << 17)
             hi = (hi & ~enc.CTRL_MASK) | (ct << 41)
             want[a] = x
         elif i == xi or (info["ret_copy"] and a == info["ret_copy"]):
