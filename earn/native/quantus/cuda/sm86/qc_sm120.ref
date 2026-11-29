@@ -77,6 +77,7 @@ V13.3.73 35c94d6822b234c9a2421c38071cd92bbc0d9bc85a9face226e4de72e3b86a6a RTX 50
 # q8-nv, 29 Nov 2026: i4:1 and reuse:1 too (11 more two-source adds as IADD / IADD.X, operand reuse flags), code alone
 # 87a772787c65231b. qbox CUDA 13 cubins (QUANTUS_CUDA_CUBIN_FILE) on an RTX 5070 and an RTX 5060 (Salad t6-q8nv-5070-1,
 # t6-q8nv-5060-1): startup check passed in a separate process, verify-core all five PASS; three rounds against the
-# kernel above: 530.53 / 530.59 against 528.25 / 528.75 MH/s (+0.39%) and 343.28 / 343.49 against 342.08 / 342.19 (+0.37%).
+# kernel above: 530.53 / 530.59 / 531.32 against 528.25 / 528.75 / 529.69 MH/s (+0.36%) and 343.28 / 343.49 / 343.45
+# against 342.08 / 342.19 / 342.28 (+0.36%).
 V13.3.73 4ac22e99915fe434e74eef5c09ea91e8073a0441de8bc1d3fd7d88ab0339ffeb RTX 50 (Linux), 29 Nov
 V13.3.73 ea4628d70a8ab7d533e0eeaa2fc2af6eba732cc2142bf0d63e873027a2d24f2b RTX 50 (Windows, same code), 29 Nov
