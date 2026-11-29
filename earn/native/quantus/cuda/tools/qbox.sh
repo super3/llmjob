@@ -29,7 +29,8 @@
 # made with it, e.g. OURS_ALT2="@13 -DQC_SQRF=1" or DEFS="@13"). A CUDA 13 build needs driver 580 or newer.
 # CUBIN1 .. CUBIN9 (on an RTX 30 or 40 card: patched kernels made by sm86/build.py with these extra flags, "-"
 # for none; each runs through QUANTUS_CUDA_CUBIN_FILE in verify, whose startup check must pass, and is raced as cub1,
-# cub2 .. cub9). A flag -DQC_ALUFIX=<mask> also runs sm86/alufix.py on the result.
+# cub2 .. cub9). A flag -DQC_ALUFIX=<mask> also runs sm86/alufix.py on the result. On an RTX 50 card, "@13" first
+# builds it with CUDA 13.3 (needs CUDA13=1; run with DEFS="@13" so the core that loads it is a CUDA 13 build too).
 # REF_SHA: another commit of the repo, fetched to /opt/llmjob-ref and raced as "ref" from its own qcbench.cu and
 # qc_host.cu (REF_DEFS are its flags, "@13" first for CUDA 13.3; REF_ALT, when set, is a second build of it, "ref2").
 # On an RTX 30 or 40 card ref runs that commit's own patched kernel when its sm86/build.py builds one whose hash its
@@ -204,7 +205,8 @@ build() {
       [ "${xo#*//}" != "$xo" ] && { xd=${xo#*//}; xo=${xo%%//*}; }
       python3 $Q/sm75/build75.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $d --arch sm_$cc --opts="$xo" --defs="$xd" > $B/cub$k.log 2>&1
     else
-      python3 $Q/sm86/build.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $d --arch sm_$cc --defs="$x" > $B/cub$k.log 2>&1
+      # "@13" first: built with CUDA 13.3 (CUDA13=1), e.g. the RTX 50 hand body as the CUDA 13 core runs it
+      python3 $Q/sm86/build.py "$(tc "$x")/bin/nvcc" $CUDA/bin/nvdisasm $d --arch sm_$cc --defs="$(fl "$x")" > $B/cub$k.log 2>&1
     fi
     tail -2 $B/cub$k.log | emit
     f=$(ls $d/qc_sm$cc.cubin $d/qc_sm$cc.cubin.unverified 2> /dev/null | head -1)

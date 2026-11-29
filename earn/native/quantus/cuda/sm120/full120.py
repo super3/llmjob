@@ -428,8 +428,132 @@ def to_iadd(t):
     return "IADD.X %s, %s%s, %s, %s" % (d, outs, a, b, ci)
 
 
+X3_RE = re.compile(r"IADD3\.X (R\d+), (PT|P\d), (PT|P\d), ([^,]+), ([^,]+), ([^,]+), (!?P[0-9T]), (!?P[0-9T])$")
+SP_BLOCKS = {1: "S", 2: "E", 4: "P"}
+
+
+def split_adds(code, mask, blocks=0):
+    """sp=mask (q8-nv): three-input adds as two two-input ones (IADD / IADD.X, one carry in and one out each).
+    On sm_120 an IADD3 holds the ALU two cycles, as an IMAD.WIDE does, while a two-source IADD runs where the WIDE's
+    multiplier work does, one cycle. The body is ALU-bound, so trading one IADD3 for two IADDs moves load to the other
+    side. x + y + z + c1 + c2 with carry outs P, Q becomes t = x + y + c1 (out P'), d = t + z + c2 (out Q'): the two
+    outs count the same overflow as the IADD3's two, and every reader takes both, so only their sum matters.
+    mask 1: three registers (two carry outs or none); 2: two sources (a register and a register, RZ or an
+    immediate), two carry ins, no carry out (the folds' corrections); 4: one source and two carry ins.
+    blocks (spb): blocks to leave alone (1 S, 2 E, 4 partial rounds)."""
+    out, n = [], 0
+    for x in code:
+        t, unit, b = x
+        m = X3_RE.match(t)
+        skip = any(blocks & k and (b == v or (v == "P" and b.startswith("P"))) for k, v in SP_BLOCKS.items())
+        if not m or skip:
+            out.append(x)
+            continue
+        d, co1, co2, a, bb, c, ci1, ci2 = m.groups()
+        srcs = [s for s in (a, bb, c) if s != "RZ"]
+        cins = [p for p in (ci1, ci2) if p != "!PT"]
+        couts = [p for p in (co1, co2) if p != "PT"]
+        kind = 1 if len(srcs) == 3 else 2 if len(srcs) == 2 else 4 if len(srcs) == 1 else 0
+        if not (mask & kind) or len(couts) == 1 or (kind != 1 and (len(cins) != 2 or couts)):
+            out.append(x)
+            continue
+        isneg = lambda s: s.startswith(("~", "-")) and not s.startswith("-0x")
+        isimm = lambda s: s.startswith(("0x", "-0x"))
+        if sum(1 for s in srcs if isneg(s) or isimm(s)) > 1:
+            out.append(x)
+            continue
+        while len(srcs) < 3:
+            srcs.append("RZ")
+        while len(cins) < 2:
+            cins.append("!PT")
+        # the first add takes the source that is also the destination (so the second never reads a clobbered one)
+        # and the negated or immediate source, which an IADD takes only second
+        must = [i for i, s in enumerate(srcs) if s.lstrip("~-") == d or isneg(s) or isimm(s)]
+        if len(must) > 2:
+            out.append(x)
+            continue
+        order = must + [i for i in range(3) if i not in must]
+        p1, r = [srcs[order[0]], srcs[order[1]]], srcs[order[2]]
+        if isneg(p1[0]) or isimm(p1[0]):
+            p1 = [p1[1], p1[0]]
+        if p1[1] == "RZ" and r != "RZ":
+            p1[1], r = r, "RZ"
+        # carries: the first add's out must not be the second add's in
+        ciA, ciB = cins
+        if couts:
+            pick = lambda ci: (couts[0], couts[1]) if couts[0] != ci.lstrip("!") else (couts[1], couts[0])
+            coA, coB = pick(ciB)
+            if coA == ciB.lstrip("!"):
+                ciA, ciB = ciB, ciA
+                coA, coB = pick(ciB)
+                if coA == ciB.lstrip("!"):
+                    out.append(x)
+                    continue
+        else:
+            coA = coB = "PT"
+        out.append(["IADD3.X %s, %s, PT, %s, %s, RZ, %s, !PT" % (d, coA, p1[0], p1[1], ciA), unit, b])
+        out.append(["IADD3.X %s, %s, PT, %s, %s, RZ, %s, !PT" % (d, coB, d, r, ciB), unit, b])
+        n += 1
+    return out, n
+
+
+I4_RE = re.compile(r"IADD3\.X (R\d+), (P\d|PT), PT, (R\d+|RZ), (~R\d+|R\d+|RZ|-?0x[0-9a-f]+), RZ, (!?P[0-9T]), !PT$")
+
+
+def to_iadd4(t):
+    """sp: any two-source IADD3.X with one carry in and one out as IADD / IADD.X (encoded by enc_iadd)."""
+    m = I4_RE.match(t)
+    if not m:
+        return None
+    d, co, a, b, ci = m.groups()
+    outs = "" if co == "PT" else co + ", "
+    if ci == "!PT" and not b.startswith("~"):
+        return "IADD %s, %s%s, %s" % (d, outs, a, b)
+    if ci == "PT" and b.startswith("~"):
+        return "IADD %s, %s%s, -%s" % (d, outs, a, b[1:])
+    return "IADD.X %s, %s%s, %s, %s" % (d, outs, a, b, ci)
+
+
+IADD_ANY = re.compile(r"(IADD(?:\.X)?) (R\d+), (?:(P\d), )?(R\d+|RZ), ([-~]?R\d+|RZ|-?0x[0-9a-f]+)(?:, (!?P[0-9T]))?$")
+
+
+def enc_iadd(t):
+    """IADD / IADD.X words for sm_120 from the fields read off CUDA 13's own (q8-nv, 28 Nov): opcode 0x235 (0x835
+    with an immediate source at 32..63), destination 16, sources 24 and 32, b negated 63 (a register), .X 74, carry
+    out 81 (7 = none), carry in 87 with its negation at 90 (7 and 1 = none). Control bits are left zero."""
+    m = IADD_ANY.fullmatch(t)
+    assert m, t
+    op, d, co, a, b, ci = m.groups()
+    reg = lambda s: 255 if s == "RZ" else int(s[1:])
+    if b.startswith(("0x", "-0x")):
+        lo = 0x835 | int(b, 16) % (1 << 32) << 32
+    else:
+        lo = 0x235 | reg(b.lstrip("-~")) << 32 | (1 << 63 if b[0] in "-~" else 0)
+    lo |= 7 << 12 | int(d[1:]) << 16 | reg(a) << 24      # guard PT at 12
+    cin, cneg = (7, 1) if ci is None else (7 if ci.endswith("T") else int(ci[-1]), 1 if ci.startswith("!") else 0)
+    hi = (1 << 10 if op == "IADD.X" else 0) | (7 if co is None else int(co[1:])) << 17 | cin << 23 | cneg << 26
+    return lo, hi
+
+
+def from_iadd4(t):
+    """The IADD3.X an IADD / IADD.X of any form stands for (the simulator's reading)."""
+    m = IADD_ANY.fullmatch(t)
+    if not m:
+        return t
+    op, d, co, a, b, ci = m.groups()
+    if op == "IADD":
+        assert ci is None, t
+        if b.startswith("-R"):
+            b, ci = "~" + b[1:], "PT"
+        else:
+            ci = "!PT"
+    return "IADD3.X %s, %s, PT, %s, %s, RZ, %s, !PT" % (d, co or "PT", a, b, ci)
+
+
 def from_iadd(t):
     """The IADD3.X that to_iadd turned into t (for the simulator); t itself when it is not an IADD."""
+    if OPT.get("sp", 0) and t.startswith("IADD") and not t.startswith(("IADD3", "IADD.64")):
+        return from_iadd4(t)
     mn = re.fullmatch(r"IADD (R\d+), (?:(P\d), )?(R\d+), -(R\d+)", t)
     if mn:
         d, co, a, b = mn.groups()
@@ -608,6 +732,9 @@ def run(cubin, out, **opt):
     # where ptxas put it, bit for bit, and the section stays as compiled; the hand code branches to it. (With the
     # MOV written elsewhere and the section rebuilt, every hand kernel gave wrong hits on an RTX 5070, 28 Nov.)
     code.append(["BRA .RA", "B", "exit"])
+    if OPT.get("sp", 0):
+        code, nsp = split_adds(code, OPT["sp"], OPT.get("spb", 0))
+        print("sp: %d three-input adds split into two-input pairs" % nsp)
     idx = {b: [i for i, x in enumerate(code) if x[2] == b] for b in F.ORDER}
     stalls, wait, wsb = F.timing(code, idx)
     stalls[-1] = max(stalls[-1], 9)
@@ -676,6 +803,13 @@ def run(cubin, out, **opt):
         # i2=1: two-input adds as IADD / IADD.X, where the kernel's own code has the form to take the encoding from
         n2 = 0
         for x in code:
+            if OPT.get("sp", 0):
+                y = to_iadd4(x[0])
+                if y is None:
+                    continue
+                x[0] = y
+                n2 += 1
+                continue
             y = to_iadd(x[0])
             if y is None or not any(iadd_shape(clean(r["text"])) == iadd_shape(y) for r in rows):
                 continue
@@ -701,6 +835,10 @@ def run(cubin, out, **opt):
                 special[a] = x
             elif x.startswith("MOV "):
                 lo, hi = mov_words(x, T)
+            elif (x.startswith("IADD ") or x.startswith("IADD.X ")) and OPT.get("sp", 0):
+                lo, hi = enc_iadd(x)
+                if iadd_shape(x) and any(iadd_shape(clean(r["text"])) == iadd_shape(x) for r in rows):
+                    assert (lo, hi & ~enc.CTRL_MASK) == iadd_words(x, rows), "enc_iadd: " + x
             elif x.startswith("IADD ") or x.startswith("IADD.X "):
                 lo, hi = iadd_words(x, rows)
             else:
