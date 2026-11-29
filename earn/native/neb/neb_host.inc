@@ -330,6 +330,11 @@ __global__ void nbk_g2(NebRows R, nu32 first, nu32 count, const nu32 *mask, cons
 #ifndef NB_CONV_PART
 #define NB_CONV_PART 88u
 #endif
+// Shorts from one row's part to the next in shared memory. A warp's threads read 32 rows a at the same place, so
+// rows NB_CONV_PART apart (44 words) put four threads on each bank; an odd number of words puts each on its own.
+#ifndef NB_CONV_STRIDE
+#define NB_CONV_STRIDE (NB_CONV_PART + 2u)
+#endif
 // A launch takes several slabs of the same number of tiles: `each` blocks a slab, the first slab row `first`. A
 // card runs one of these blocks an SM at a time, so with a slab a launch the SMs that finished their blocks
 // first stood idle until the last was done, 1,600 times a table. `out2` holds each slab's table, `per` words
@@ -347,10 +352,10 @@ __global__ void nbk_triple(NebRows R, nu32 first, nu32 each, nu32 per, const sho
   nu32 D[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 #if NB_TRIPLE_NEAR
   // The tile's 32 rows a, then each of its 32 rows b summed with the slab's row c: this part of them.
-  __shared__ short part[2u * NB_TILE * NB_CONV_PART];
+  __shared__ short part[2u * NB_TILE * NB_CONV_STRIDE];
   __shared__ nu32 tags[NB_CONV_PART];
   const nu32 warp = threadIdx.x / NB_TILE;
-  short *mine = part + lane * NB_CONV_PART, *sum = part + (NB_TILE + warp) * NB_CONV_PART;
+  short *mine = part + lane * NB_CONV_STRIDE, *sum = part + (NB_TILE + warp) * NB_CONV_STRIDE;
   for (nu32 first = 0; first < R.nc; first += NB_CONV_PART) {
     const nu32 count = R.nc - first < NB_CONV_PART ? R.nc - first : NB_CONV_PART;
     // Row a of this thread's lane: one entry in NB_TILE of it, so the block's warps copy it between them. Row b
@@ -371,7 +376,8 @@ __global__ void nbk_triple(NebRows R, nu32 first, nu32 each, nu32 per, const sho
 #else
   if (on) nebk_triple_conv(conv + (nu64)a * R.nc, conv + (nu64)b * R.nc, conv + (nu64)c * R.nc, tag, R.nc, R.nclip, D);
 #endif
-  if (on) nebk_triple(a, b, c, &R, mask, d5, x5, zero5, out1, out2, off2, g2, D, slab);
+  const signed char *xa = x5 + (nu64)a * R.cin;
+  if (on) nebk_triple(a, b, c, &R, mask, d5, x5, zero5, out1, out2, off2, g2, D, slab, xa);
 }
 
 __global__ void nbk_full(NebRows R, nu32 count, const nu32 *keys, const unsigned short *live, const short *conv,

@@ -467,6 +467,14 @@ NEB_HD int nebk_clip(int g) { return g < -NEBK_CLIP ? -NEBK_CLIP : (g > NEBK_CLI
 #define NEBK_X(w, k) ((int)(signed char)((w) >> (8 * (k))))
 #define NEBK_X8(lo, hi, k) ((k) < 4 ? NEBK_X(lo, (k) & 3) : NEBK_X(hi, (k) & 3))
 #define NEBK_LOAD4(p) (*(const nu32 *)(p))
+// Byte k of a, of b and of c in one word (byte 3 is c's again), and the dot product of two words' four signed bytes.
+// A vendor file may define either as its own instruction.
+#ifndef NEBK_ABC
+#define NEBK_ABC(a, b, c, k) (((a) >> (8 * (k)) & 0xffu) | (((b) >> (8 * (k)) & 0xffu) << 8) | (((c) >> (8 * (k)) & 0xffu) * 0x01010000u))
+#endif
+#ifndef NEB_DP4A
+#define NEB_DP4A(x, y) (NEBK_X(x, 0) * NEBK_X(y, 0) + NEBK_X(x, 1) * NEBK_X(y, 1) + NEBK_X(x, 2) * NEBK_X(y, 2) + NEBK_X(x, 3) * NEBK_X(y, 3))
+#endif
 
 // One pair-table entry: the digest of rows p and q summed. With pairs == 0 the table holds single rows
 // and entry e is row e alone.
@@ -648,7 +656,7 @@ NEB_DEV void nebk_triple_conv2(const short *ca, const short *bc, const nu32 *tag
 // where the slab starts in the table.
 NEB_DEV void nebk_triple(nu32 a, nu32 b, nu32 c, const NebRows *R, const nu32 *mask, const signed char *d5,
                          const signed char *x5, const nu32 *zero5, const nu32 *out1, const nu32 *out2, const nu32 *off2,
-                         const nu32 *g2, const nu32 *D, nu32 *slab) {
+                         const nu32 *g2, const nu32 *D, nu32 *slab, const signed char *xa) {
   const nu32 e = nebk_entry(a - 1u, b - 1u);
   nu32 D0 = D[0], D1 = D[1], D2 = D[2], D3 = D[3], D4 = D[4], D5 = D[5], D6 = D[6], D7 = D[7];
   // The outputs a shared digest answers.
@@ -666,8 +674,22 @@ NEB_DEV void nebk_triple(nu32 a, nu32 b, nu32 c, const NebRows *R, const nu32 *m
   // The outputs where b and c both have an error, summed entry by entry. The inputs are walked once, 8 at a
   // time, and each 8 go to every such output before the next 8 are read: walked once an output, the rows were
   // read from the card's memory again each time, and a build was as fast as the memory, not the card.
-  const signed char *xa = x5 + (nu64)a * R->cin, *xb = x5 + (nu64)b * R->cin, *xc = x5 + (nu64)c * R->cin;
-#if NEBK_ERRS_ON_STACK
+  // xa is row a's inputs (the caller has them).
+  const signed char *xb = x5 + (nu64)b * R->cin, *xc = x5 + (nu64)c * R->cin;
+#if NEBK_ERRS_ON_STACK == 3
+  // A dot product of four signed bytes (NEB_DP4A) does an entry's three products and their sum at once: the three
+  // errors of each such output in one word (byte 3 zero), and each input's three values in one word, made once for 8
+  // inputs and used by every output.
+  nu32 errs[32], tag0[32], n = 0;
+  for (nu32 m = direct; m; m &= m - 1u, n++) {
+    const nu32 o = NEB_CTZ(m);
+    errs[n] = (nu32)(unsigned char)d5[(nu64)a * R->cout + o] | ((nu32)(unsigned char)d5[(nu64)b * R->cout + o] << 8)
+              | ((nu32)(unsigned char)d5[(nu64)c * R->cout + o] << 16);
+    tag0[n] = o * R->cin + R->base;
+  }
+#define NEBK_EACH_ for (nu32 i = 0; i < n; i++)
+#define NEBK_ERRS_ const nu32 E_ = errs[i]; const nu32 t0 = tag0[i];
+#elif NEBK_ERRS_ON_STACK
   // Each such output's three errors and first tag, read once: in the loop below they are a look-up on the
   // thread's stack, where reading them from the rows each time was three loads and three 64-bit addresses.
   signed char ea[32], eb[32], ec[32];
@@ -685,7 +707,13 @@ NEB_DEV void nebk_triple(nu32 a, nu32 b, nu32 c, const NebRows *R, const nu32 *m
 #define NEBK_EACH_ for (nu32 m = direct; m; m &= m - 1u)
 #define NEBK_ERRS_                                                                                                const nu32 o = NEB_CTZ(m);                                                                                      const int da = d5[(nu64)a * R->cout + o], db = d5[(nu64)b * R->cout + o], dc = d5[(nu64)c * R->cout + o];       const nu32 t0 = o * R->cin + R->base;
 #endif
+#if NEBK_ERRS_ON_STACK == 3
+#define NEBK_G_(k) NEB_DP4A(E_, X##k)
+#define NEBK_XS_                                                                                                     const nu32 X0 = NEBK_ABC(a0, b0, c0, 0), X1 = NEBK_ABC(a0, b0, c0, 1), X2 = NEBK_ABC(a0, b0, c0, 2),                          X3 = NEBK_ABC(a0, b0, c0, 3), X4 = NEBK_ABC(a1, b1, c1, 0), X5 = NEBK_ABC(a1, b1, c1, 1),                          X6 = NEBK_ABC(a1, b1, c1, 2), X7 = NEBK_ABC(a1, b1, c1, 3);
+#else
 #define NEBK_G_(k) (da * NEBK_X8(a0, a1, k) + db * NEBK_X8(b0, b1, k) + dc * NEBK_X8(c0, c1, k))
+#define NEBK_XS_
+#endif
   if ((R->base & 7u) == 3u) {
     // The tags of 8 entries in a row are t, t + 1, ... t + 7 with t = 3 mod 8 (KEP1's factored layer: its base
     // is 7919 * 5 and its rows are 768 long). So with h = t - 3 they are h ^ 3 .. h ^ 7, then h + 8, (h + 8) ^ 1,
@@ -693,6 +721,7 @@ NEB_DEV void nebk_triple(nu32 a, nu32 b, nu32 c, const NebRows *R, const nu32 *m
     for (nu32 j = 0; direct && j < R->cin; j += 8u) {
       const nu32 a0 = NEBK_LOAD4(xa + j), a1 = NEBK_LOAD4(xa + j + 4u), b0 = NEBK_LOAD4(xb + j), b1 = NEBK_LOAD4(xb + j + 4u);
       const nu32 c0 = NEBK_LOAD4(xc + j), c1 = NEBK_LOAD4(xc + j + 4u);
+      NEBK_XS_
       NEBK_EACH_ {
         NEBK_ERRS_
         const nu32 h = t0 + j - 3u, h8 = h + 8u;
@@ -705,6 +734,7 @@ NEB_DEV void nebk_triple(nu32 a, nu32 b, nu32 c, const NebRows *R, const nu32 *m
     for (nu32 j = 0; direct && j < R->cin; j += 8u) {
       const nu32 a0 = NEBK_LOAD4(xa + j), a1 = NEBK_LOAD4(xa + j + 4u), b0 = NEBK_LOAD4(xb + j), b1 = NEBK_LOAD4(xb + j + 4u);
       const nu32 c0 = NEBK_LOAD4(xc + j), c1 = NEBK_LOAD4(xc + j + 4u);
+      NEBK_XS_
       NEBK_EACH_ {
         NEBK_ERRS_
 #define NEBK_T_(k) (t0 + j + k)
@@ -714,6 +744,7 @@ NEB_DEV void nebk_triple(nu32 a, nu32 b, nu32 c, const NebRows *R, const nu32 *m
     }
   }
 #undef NEBK_G_
+#undef NEBK_XS_
 #undef NEBK_EACH_
 #undef NEBK_ERRS_
   nu32 *out = slab + (nu64)e * 8u;

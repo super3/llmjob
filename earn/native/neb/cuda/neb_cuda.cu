@@ -29,9 +29,17 @@
 #ifndef NB_TRIPLE_NEAR
 #define NB_TRIPLE_NEAR 1
 #endif
-// And each entry's errors on the thread's stack (neb_kernel.h, nebk_triple).
+// And each entry's errors on the thread's stack, packed for the dot-product instruction (neb_kernel.h, nebk_triple):
+// on an RTX 4090 (29 Nov 2026, with the padded rows of NB_CONV_STRIDE) a TESS table of 17 GB in 1.46 s against 1.74
+// with the errors a byte each, and a Kepler table in 1.11 s against 1.23. Tried and not taken: the tile's rows a of
+// the factored layer's inputs in shared memory (Kepler 0.95 s, TESS 1.70 s), and db x_b + dc x_c made once a warp in
+// shared memory (TESS 1.98 s against 1.86).
 #ifndef NEBK_ERRS_ON_STACK
-#define NEBK_ERRS_ON_STACK 1
+#define NEBK_ERRS_ON_STACK 3
+#endif
+#if defined(__CUDA_ARCH__)
+#define NEB_DP4A(x, y) __dp4a((int)(x), (int)(y), 0)
+#define NEBK_ABC(a, b, c, k) __byte_perm(__byte_perm((a), (b), 0x0040u + (k) * 0x0011u), (c), 0x4410u + (k) * 0x1100u)
 #endif
 #define NEB_DEV __device__ __forceinline__
 #define NEB_HD __host__ __device__ __forceinline__
