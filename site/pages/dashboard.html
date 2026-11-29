@@ -272,6 +272,9 @@ function NodesTable({ nodes, loading }) {
   );
 }
 
+// The server logs a hosted-model request against this name instead of a node.
+const HOSTED_NODE = 'openrouter';
+
 function LogsTable({ logs, loading }) {
   return (
     <div className="card">
@@ -295,9 +298,10 @@ function LogsTable({ logs, loading }) {
                 <td>
                   <span className="cell-ic">
                     <span className="nm">{r.model}</span>
+                    {r.node === HOSTED_NODE && <span className="pill q" title="Served by LLMJob's hosted backend, not a node. Public keys only.">hosted</span>}
                   </span>
                 </td>
-                <td className="mono" style={{ color: "var(--ink-2)" }}>{r.node}</td>
+                <td className="mono" style={{ color: "var(--ink-2)" }}>{r.node === HOSTED_NODE ? 'LLMJob hosted' : r.node}</td>
                 <td className="num mononum">{fmtTokens(r.in)}</td>
                 <td className="num mononum">{fmtTokens(r.out)}</td>
                 <td className="mononum">{(r.speed || 0).toFixed(1)}<span className="unit">tok/s</span></td>
