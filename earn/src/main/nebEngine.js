@@ -286,7 +286,7 @@ class NebEngine extends EventEmitter {
   }
 
   async _run(card) {
-    while (this.running) {
+    while (this.running && !card.dead) {
       const job = this._liveJob();
       if (!job) {
         await this._waitForWork();
@@ -328,10 +328,10 @@ class NebEngine extends EventEmitter {
         // A share is good for its parent block: a job that replaced this one
         // on the same parent does not make its hits stale. A new block does.
         if (!this.job || !this.job.parent.equals(job.parent)) continue;
-        for (const nonce of hitList(res)) {
-          this._check(card, job, header, extranonce2, nonce);
-          if (card.dead) return;
-        }
+        // The reference takes about 16 ms a hit on the CPU. Done here, the card would wait for it; queued, it runs
+        // while the next batch scans.
+        const hits = hitList(res);
+        if (hits.length) setImmediate(() => this._checkAll(card, job, header, extranonce2, hits));
       } catch (e) {
         if (!this.running) return;
         this._cardFailed(card, 'its core failed: ' + errText(e));
@@ -410,6 +410,14 @@ class NebEngine extends EventEmitter {
     card.rate = card.rate ? card.rate * 0.8 + rate * 0.2 : rate;
     card.screened = card.screened ? card.screened * 0.8 + screened * 0.2 : screened;
     card.batch = Math.max(2 ** 16, Math.min(MAX_BATCH, count * 8, Math.round(count * this.t.batchMs / ms)));
+  }
+
+  // A batch's hits, while the share is still good for the pool's block.
+  _checkAll(card, job, header, extranonce2, hits) {
+    for (const nonce of hits) {
+      if (card.dead || !this.running || !this.job || !this.job.parent.equals(job.parent)) return;
+      this._check(card, job, header, extranonce2, nonce);
+    }
   }
 
   // A hit, evaluated in full on the reference before anything is sent.

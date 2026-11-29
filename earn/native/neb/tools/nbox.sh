@@ -264,17 +264,23 @@ models() {
   ( cd $R/earn && node native/neb/tools/nebwatch.js --dataset $DATASET --pool "$POOL" --address "$NEB_ADDRESS" --worker "${WORKER:-n1}watch" --secs "$1" 2>&1       | sed -u 's/^/watch /' | emit ) &
 }
 
-srb() {
-  [ -n "${NEB_ADDRESS:-}" ] || { say "srb: no NEB_ADDRESS"; return; }
-  local d=/opt/srb srbx t0 api pid
+# srb_get: SRBMiner SRB_VER in /opt/srb, its archive checked against SRB_MD5.
+srb_get() {
+  local d=/opt/srb
   mkdir -p $d && cd $d || fail "no $d"
   if [ ! -d "$d/SRBMiner-Multi-${SRB_VER//./-}" ]; then
     curl -fsSL --retry 3 -o srb.tgz \
       "https://github.com/doktor83/SRBMiner-Multi/releases/download/$SRB_VER/SRBMiner-Multi-${SRB_VER//./-}-Linux.tar.gz" \
-      || { say "srb download failed"; return; }
-    echo "$SRB_MD5  srb.tgz" | md5sum -c --quiet - > /dev/null 2>&1 || { say "srb checksum failed"; return; }
-    tar xzf srb.tgz || { say "srb unpack failed"; return; }
+      || { say "srb download failed"; return 1; }
+    echo "$SRB_MD5  srb.tgz" | md5sum -c --quiet - > /dev/null 2>&1 || { say "srb checksum failed"; return 1; }
+    tar xzf srb.tgz || { say "srb unpack failed"; return 1; }
   fi
+}
+
+srb() {
+  [ -n "${NEB_ADDRESS:-}" ] || { say "srb: no NEB_ADDRESS"; return; }
+  local d=/opt/srb srbx t0 api pid
+  srb_get || return
   srbx=$d/SRBMiner-Multi-${SRB_VER//./-}/SRBMiner-MULTI
   models "${SECS:-300}"
   (cd "$(dirname "$srbx")" && exec "$srbx" --algorithm neb --pool "$POOL" --wallet "$NEB_ADDRESS.${WORKER:-n1}srb" \
@@ -326,6 +332,62 @@ race() {
   for r in $(seq 1 "${ROUNDS:-2}"); do mine; srb; done
 }
 
+# The pool on tape (tools/nebreplay.js): tape_start records the pool's messages for TAPE_SECS (1200) from boot, into
+# $B/tape.jsonl; steady and replay play it to ours and SRBMiner in turn on 127.0.0.1, with a share target of 2^-BITS
+# (30), so each miner's shares measure its rate on exactly the same work.
+#   steady   ROUNDS rounds of ours then srb on one TESS job of the tape (block STEADY_PICK, 0), STEADY_SECS (300) each
+#   replay   ROUNDS rounds of ours then srb on the whole tape, at its times
+tape_start() {
+  [ "${TAPE_SECS:-0}" -gt 0 ] && [ -n "${NEB_ADDRESS:-}" ] || return
+  mkdir -p $B
+  ( cd $R/earn && node native/neb/tools/nebreplay.js record --pool "$POOL" --address "$NEB_ADDRESS" --worker "${WORKER:-n1}tape" \
+      --secs "$TAPE_SECS" --out $B/tape.jsonl > $B/record.log 2>&1; echo done >> $B/record.log ) &
+  say "tape: recording ${TAPE_SECS}s"
+}
+
+# rleg MINER MODE: one leg on the tape. MODE is "steady" or "replay".
+rleg() {
+  local who=$1 mode=$2 spid mpid secs args d=/opt/srb srbx t0 api
+  args="--tape $B/tape.jsonl --port 3471 --bits ${BITS:-30} --dataset $DATASET --check ${CHECK:-10}"
+  if [ "$mode" = steady ]; then secs=${STEADY_SECS:-300}; args="$args --steady 1 --pick ${STEADY_PICK:-0} --secs $secs"
+  else secs=$(( $(tail -1 $B/tape.jsonl | jq -r .t) / 1000 + 10 )); args="$args --secs $secs"; fi
+  cd $R/earn || fail "no earn"
+  # shellcheck disable=SC2086
+  node native/neb/tools/nebreplay.js serve $args > $B/serve.log 2>&1 & spid=$!
+  sleep 2
+  if [ "$who" = ours ]; then
+    UV_THREADPOOL_SIZE=8 node native/neb/tools/nebmine.js --addon $ADDON --dataset $DATASET --pool 127.0.0.1:3471 \
+      --address "$NEB_ADDRESS" --worker "${WORKER:-n1}" --secs $((secs + 30)) --every "${EVERY:-10}" > $B/rmine.log 2>&1 & mpid=$!
+    ( tail -n +1 -f --pid=$spid $B/rmine.log 2> /dev/null | grep --line-buffered -E 'status|table|error' | sed -u "s/^/r$mode ours /" | emit ) &
+  else
+    srbx=$d/SRBMiner-Multi-${SRB_VER//./-}/SRBMiner-MULTI
+    srb_get || return
+    (cd "$(dirname "$srbx")" && exec "$srbx" --algorithm neb --pool 127.0.0.1:3471 --wallet "$NEB_ADDRESS.${WORKER:-n1}srb" \
+       --disable-cpu --api-enable --api-port 21550 ${SRB_ARGS:-} > $d/srb.log 2>&1) & mpid=$!
+    t0=$(date +%s)
+    while kill -0 $spid 2> /dev/null; do
+      sleep 2
+      api=$(curl -s -m 1 http://127.0.0.1:21550 | jq -r '[.algorithms[0].hashrate.gpu.total, .algorithms[0].shares.accepted] | @tsv' 2>/dev/null | tr '\t' ' ')
+      say "r$mode srb t=$(( $(date +%s) - t0 )) hs/accepted=${api:-?} gpu=$(smi)"
+    done
+  fi
+  wait $spid
+  kill $mpid 2> /dev/null; pkill -f SRBMiner-MULTI; sleep 3; kill -9 $mpid 2> /dev/null
+  grep -a -E 'block |total|above|left|listening|logged' $B/serve.log | sed "s/^/r$mode $who /" | emit
+  say "end r$mode $who"
+}
+
+tape_wait() {
+  local n=0
+  while [ $n -lt 3000 ]; do
+    [ "$1" = steady ] && grep -q 'mining.notify.*\\"slot\\":1,' $B/tape.jsonl 2> /dev/null && return
+    grep -q '^done' $B/record.log 2> /dev/null && return
+    sleep 5; n=$((n + 5))
+  done
+}
+steady() { tape_wait steady; sleep 20; local r; for r in $(seq 1 "${ROUNDS:-2}"); do rleg ours steady; rleg srb steady; done; }
+replay() { tape_wait replay; local r; for r in $(seq 1 "${ROUNDS:-1}"); do rleg ours replay; rleg srb replay; done; }
+
 say "boot nbox sha ${BASE_SHA:-none}, stages ${STAGES:-default}"
 [ -n "${BASE_SHA:-}" ] || idle "no BASE_SHA"
 if [ $AMD = 1 ]; then
@@ -335,6 +397,7 @@ else
   say "card $(nvidia-smi -i 0 --query-gpu=name,driver_version,compute_cap,power.limit,clocks.max.sm,memory.total --format=csv,noheader 2>&1 | head -1)"
   setup
   fetch
+  tape_start
 fi
 dataset
 build
@@ -346,6 +409,8 @@ for st in ${STAGES:-verify live mine}; do
     mine) mine ;;
     srb) srb ;;
     race) race ;;
+    steady) steady ;;
+    replay) replay ;;
     bench) bench ;;
     supr) supr ;;
     cli) cli ;;
