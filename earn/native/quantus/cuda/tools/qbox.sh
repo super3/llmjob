@@ -432,6 +432,42 @@ srb() {
   grep -a -E 'rejected|login|method' $d/pool.log | head -5 | emit
 }
 
+# ncu: Nsight Compute (CUDA 13.3.1's redist, checked by SHA-256) on our hand kernel (cub1, so set CUBIN1) and on
+# SRBMiner run unmodified against the mock pool: instruction counts by opcode, pipe use, registers, occupancy.
+# Metrics only, as QBRIEF5 allows ("ncu, only if a miner runs under it unmodified"): no source or SASS pages.
+NCU_PART="nsight_compute/linux-x86_64/nsight_compute-linux-x86_64-2026.2.1.5-archive.tar.xz|6d1e789b66b963b2b1d5380cb22efa9d94e2ba9f9c1324280c53fced7cf3e385"
+ncu_stage() {
+  local d=/opt/ncu n f h x
+  if [ ! -x $d/ncu ]; then
+    mkdir -p $d && cd $d || fail "no $d"
+    f=${NCU_PART%%|*}; h=${NCU_PART##*|}
+    curl -fsSL --retry 3 -o ncu.txz "$RD/$f" || { say "ncu download failed"; return; }
+    echo "$h  ncu.txz" | sha256sum -c --quiet - > /dev/null 2>&1 || { say "ncu checksum failed"; return; }
+    tar xJf ncu.txz --strip-components=1 || { say "ncu unpack failed"; return; }
+    rm -f ncu.txz
+  fi
+  n="$d/ncu --section LaunchStats --section Occupancy --section ComputeWorkloadAnalysis --section InstructionStats --metrics sass__inst_executed_per_opcode,smsp__inst_executed.sum,sm__cycles_elapsed.max --print-metric-instances values --print-details all"
+  if [ -x $B/cub1 ]; then
+    timeout 300 $n -k regex:qc_scan --launch-skip 3 --launch-count 1 $B/cub1 5 > $B/ncu_ours.log 2>&1
+    say "ncu ours rc=$?"; grep -a -vE '^\s*$|==PROF==' $B/ncu_ours.log | tail -80 | emit
+  fi
+  local sd=/opt/srb srbx addr p
+  srbx=$sd/SRBMiner-Multi-${SRB_VER//./-}/SRBMiner-MULTI
+  if [ ! -x "$srbx" ]; then
+    mkdir -p $sd && cd $sd
+    curl -fsSL --retry 3 -o srb.tgz "https://github.com/doktor83/SRBMiner-Multi/releases/download/$SRB_VER/SRBMiner-Multi-${SRB_VER//./-}-Linux.tar.gz" \
+      && echo "$SRB_MD5  srb.tgz" | md5sum -c --quiet - > /dev/null 2>&1 && tar xzf srb.tgz || { say "srb fetch failed"; return; }
+  fi
+  addr=$(node $R/earn/native/quantus/cuda/tools/qzaddr.js)
+  node $R/earn/native/quantus/cuda/tools/mockpool.js --port 3334 --difficulty 4000000000 > $sd/pool.log 2>&1 & p=$!
+  sleep 2
+  (cd "$(dirname "$srbx")" && timeout 600 $n --target-processes all --launch-skip ${NCU_SKIP:-40} --launch-count 1 \
+     "$srbx" --algorithm quantus --pool 127.0.0.1:3334 --wallet "$addr" --disable-cpu > $B/ncu_srb.log 2>&1)
+  say "ncu srb rc=$?"
+  pkill -f SRBMiner-MULTI; kill $p 2> /dev/null
+  grep -a -vE '^\s*$' $B/ncu_srb.log | grep -a -E '==PROF==|==ERROR==|==WARNING==|Section|---|[A-Za-z]' | grep -a -vE 'Speed|hashrate|Pool|pool' | tail -90 | emit
+}
+
 say "boot qbox sha ${BASE_SHA:-none}, stages ${STAGES:-default}"
 [ -n "${BASE_SHA:-}" ] || idle "no BASE_SHA"
 say "card $(nvidia-smi -i 0 --query-gpu=name,driver_version,compute_cap,power.limit,clocks.max.sm --format=csv,noheader 2>&1 | head -1)"
@@ -450,6 +486,7 @@ for st in ${STAGES:-verify ubench race srb}; do
     srb) srb ;;
     drv) drv ;;
     ub) ub ;;
+    ncu) ncu_stage ;;
     probe) probe ;;
     *) say "unknown stage $st" ;;
   esac
