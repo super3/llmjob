@@ -29,31 +29,49 @@ function main() {
   const [host, port] = String(arg('--pool', 'neb.rabidmining.com:3470')).split(':');
   const secs = Number(arg('--secs', 300));
   const seen = new Map();
-  const sock = net.connect({ host, port: Number(port) });
+  let sock = null;
   let buf = '';
   let block = null;
+  let ending = false;
+  let lastRx = Date.now();
   const stop = (code) => {
-    sock.destroy();
+    ending = true;
+    if (sock) sock.destroy();
     process.exit(code);
   };
   setTimeout(() => stop(0), secs * 1000);
-  sock.on('connect', () => sock.write(stratum.encode(stratum.buildSubscribe('llmjob-earn-tools'))));
-  sock.on('error', (e) => {
-    say('watch: ' + e.message);
-    stop(1);
-  });
-  sock.on('close', () => stop(0));
-  sock.on('data', (chunk) => {
+  // The pool drops a login now and then (on 29 Nov one went quiet 10-25 min into each 30 min leg, and the blocks
+  // after it were missing from the race): say so and log in again, so a race's block times have no holes.
+  const open = () => {
+    buf = '';
+    sock = net.connect({ host, port: Number(port) });
+    sock.on('connect', () => sock.write(stratum.encode(stratum.buildSubscribe('llmjob-earn-tools'))));
+    sock.on('error', (e) => say('watch: ' + e.message));
+    sock.on('close', () => {
+      if (ending) return;
+      say('watch: connection closed; logging in again');
+      setTimeout(open, 2000);
+    });
+    sock.on('data', onData);
+  };
+  setInterval(() => {
+    // A login the pool has stopped sending to, without closing it: drop it and log in again.
+    if (Date.now() - lastRx > 120000 && sock) {
+      say('watch: nothing from the pool for 120 s');
+      lastRx = Date.now();
+      sock.destroy();
+    }
+    say('watch: alive · block ' + (block ? block.slice(0, 8) : '?'));
+  }, 60000);
+  function onData(chunk) {
+    lastRx = Date.now();
     buf += String(chunk);
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const m = stratum.parseMessage(buf.slice(0, i));
       buf = buf.slice(i + 1);
-      if (m.kind === 'subscribed') sock.write(stratum.encode(stratum.buildAuthorize(stratum.loginOf(arg('--address', ''), 'watch'))));
-      if (m.kind === 'login-fail' || m.kind === 'subscribe-fail') {
-        say('watch: ' + stratum.errorText(m.error));
-        stop(1);
-      }
+      if (m.kind === 'subscribed') sock.write(stratum.encode(stratum.buildAuthorize(stratum.loginOf(arg('--address', ''), arg('--worker', 'watch')))));
+      if (m.kind === 'login-fail' || m.kind === 'subscribe-fail') say('watch: ' + stratum.errorText(m.error));
       if (m.kind === 'model' && datasets[m.slot] && !seen.has(m.weightsHash)) {
         const ds = datasets[m.slot];
         const live = nh.liveSamples(nh.modelFromPacked(ds.arch, m.weights), ds).reduce((a, b) => a + b, 0);
@@ -67,7 +85,8 @@ function main() {
         say('block ' + m.height + ' slot ' + m.slot + ' model ' + m.weightsHash.slice(0, 8));
       }
     }
-  });
+  }
+  open();
 }
 
 main();

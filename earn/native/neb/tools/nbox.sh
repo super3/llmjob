@@ -261,7 +261,7 @@ mine() {
 # models SECS: the pool's models and blocks for SECS seconds, as "watch ..." lines (tools/nebwatch.js), so another
 # miner's rate can be read against the model it was on. A second login, as worker "watch"; it mines nothing.
 models() {
-  ( cd $R/earn && node native/neb/tools/nebwatch.js --dataset $DATASET --pool "$POOL" --address "$NEB_ADDRESS" --secs "$1" 2>&1       | sed -u 's/^/watch /' | emit ) &
+  ( cd $R/earn && node native/neb/tools/nebwatch.js --dataset $DATASET --pool "$POOL" --address "$NEB_ADDRESS" --worker "${WORKER:-n1}watch" --secs "$1" 2>&1       | sed -u 's/^/watch /' | emit ) &
 }
 
 srb() {
