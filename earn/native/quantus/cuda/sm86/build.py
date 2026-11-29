@@ -77,7 +77,10 @@ HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1
 # Since 28 Nov 2026 (q7-nv) also i2: two-input adds as sm_120's own IADD / IADD.X, as CUDA 13 writes them, in place of
 # three-input IADD3.X (81 adds of the body): +3.4% on an RTX 5070. And i3: the layer outputs' low words, a - b, as
 # IADD a, -b (12 more): +0.5% on an RTX 5070.
-HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1+i3:1"
+# Since 29 Nov 2026 (q8-nv) also i4, the other two-source forms (a negated carry in, an immediate) as IADD / IADD.X
+# (11 more), and reuse, the operand reuse flags: +0.3-0.4% on two RTX 5070s and two RTX 5060s. On sm_120 an IADD
+# holds the ALU one cycle against two for any IADD3 or IMAD.WIDE, and the body is ALU-bound (quantus-ledger.md).
+HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1+i3:1+i4:1+reuse:1"
 ARCHS = {"sm_75": (FLAGS_SM75, "RTX 20"), "sm_86": (FLAGS, "RTX 30"), "sm_89": (FLAGS_SM89, "RTX 40"), "sm_120": (FLAGS_SM120, "RTX 50")}
 
 
