@@ -1051,6 +1051,22 @@ describe('balance handlers', () => {
       'https://oldpearl.herominers.com/api/stats_address?address=' + VALID_ADDR + '&longpoll=false');
   });
 
+  // The payout threshold comes from the current pool, whatever the old pool
+  // or the chain add to the totals.
+  it('balance:get keeps the payout threshold of the current pool', async () => {
+    const ctx = loadMain();
+    const P = ctx.config.ECON.PRL_USD;
+    ctx.io.getJson.mockImplementation((url) => {
+      if (url.startsWith('https://api.prlscan.com/')) return Promise.resolve({ external_received_grains: 16 * 1e8 });
+      if (url.startsWith('https://oldpearl.herominers.com/')) {
+        return Promise.resolve({ stats: { balance: String(0.5 * 1e8), minPayoutEffective: String(9 * 1e8) } });
+      }
+      return Promise.resolve({ stats: { balance: String(1e8), minPayoutEffective: String(2 * 1e8) } });
+    });
+    expect(await ctx.invoke('balance:get', VALID_ADDR))
+      .toEqual({ pending: 1.5, paid: 16, earned: 17.5, usd: 17.5 * P, minPayout: 2 });
+  });
+
   // Kryptex answers in whole coins, from its own API.
   it('balance:get reads Kryptex when Settings picks it for Pearl', async () => {
     const ctx = loadMain();

@@ -89,6 +89,8 @@ body {
 input.field-box { user-select: text; }
 /* The read-only address shown while mining stays selectable so it can be copied. */
 #addr-static { user-select: text; cursor: text; }
+.payout-note { margin: -20px 0 14px; font-size: 12px; color: var(--muted-2); }
+.payout-note[hidden] { display: none; }
 
 /* The Mine card: a reading per earner and what they make a day, in one row,
    the Pearl hashrate under them, then the shares, the uptime and the GPU. */

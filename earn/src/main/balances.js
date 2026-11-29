@@ -45,7 +45,11 @@ async function fetchBalance(address, priceUsd, pool) {
       return null; // parse threw
     }
   };
-  return withChainPaid(sumBalances(parse(json), parse(oldJson), priceUsd), parseChainReceived(chain), priceUsd);
+  const cur = parse(json);
+  const bal = withChainPaid(sumBalances(cur, parse(oldJson), priceUsd), parseChainReceived(chain), priceUsd);
+  // The payout threshold is the current pool's: the old pool only drains.
+  if (bal && cur && cur.minPayout != null) return Object.assign({}, bal, { minPayout: cur.minPayout });
+  return bal;
 }
 
 // HeroMiners' XMR price, read at most every 10 minutes, as often as the PRL
