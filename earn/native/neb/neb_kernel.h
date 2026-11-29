@@ -412,13 +412,30 @@ NEB_DEV nu32 nebk_ticket_top(const nu32 *blk) {
 // hits[0] counts the hits; the nonces follow.
 // top: the top word first (nebk_ticket_top), and the whole compression only when it equals the bound's. nbk_lean
 // takes that way on NVIDIA (NB_LEAN_TOP: 24.3 G nonces/s on the recorded Kepler model against 23.8); nbk_scan does not, as the rare path's
-// registers cost it a block an SM (14.6 G/s on the TESS model with its table against 15.2).
-NEB_DEV void nebk_ticket(const NebScan *S, nu32 nonce, const nu32 *key, const nu32 *dg, nu32 *hits, bool top) {
+// registers cost it a block an SM (14.6 G/s on the TESS model with its table against 15.2); with the tie list below it does.
+// ties: with top, a ticket whose top word equals the bound's is not finished here: its nonce and table entry go to
+// this list (ties[0] counts them, NB_TIES at most), and nbk_ties finishes it after the scan. One ticket in 2^32 is
+// one (about one a second on a TESS model), and without the rare path the scan keeps its registers. NULL: finish it.
+#define NEBK_TIES 4096u
+// 1: every hit goes the tie way too (verify-core checks that way with it).
+#ifndef NEBK_TIE_ALL
+#define NEBK_TIE_ALL 0
+#endif
+NEB_DEV void nebk_ticket(const NebScan *S, nu32 nonce, const nu32 *key, const nu32 *dg, nu32 *hits, bool top,
+                         nu32 *ties = 0, nu32 entry = 0) {
   nu32 blk[16], iv[8], t[8];
   for (int i = 0; i < 8; i++) { blk[i] = dg[i]; blk[8 + i] = key[i]; }
   if (top) {
     const nu32 w = nebk_ticket_top(blk);
     if (w > S->bound[7]) return;
+    if (ties && (w == S->bound[7] || NEBK_TIE_ALL)) {
+      const nu32 at = NEB_ATOMIC_INC(ties);
+      if (at < NEBK_TIES) {
+        ties[1u + 2u * at] = nonce;
+        ties[2u + 2u * at] = entry;
+      }
+      return;
+    }
     t[7] = w;
   }
   if (!top || t[7] == S->bound[7]) {
@@ -436,10 +453,10 @@ NEB_DEV void nebk_ticket(const NebScan *S, nu32 nonce, const nu32 *key, const nu
 }
 
 NEB_DEV void nebk_finish(const NebScan *S, const NebCand *at, const nu32 *pairs, const nu32 *triples, nu32 *hits,
-                         bool top) {
+                         bool top, nu32 *ties = 0) {
   const nu32 e = at->entry;
   nebk_ticket(S, at->nonce, at->key, (e & NEBK_TRIPLE) ? triples + (nu64)(e & ~NEBK_TRIPLE) * 8u : pairs + (nu64)e * 8u, hits,
-              top);
+              top, ties, e);
 }
 
 NEB_HD int nebk_clip(int g) { return g < -NEBK_CLIP ? -NEBK_CLIP : (g > NEBK_CLIP ? NEBK_CLIP : g); }

@@ -43,6 +43,10 @@ extern "C" {
 // candidates in a thousand nonces nbk_lean, from there up nbk_scan. 0 is never nbk_lean. Timed on the recorded
 // models (4.1% and 25% candidates): an RTX 4090 screens 23.2 G nonces/s with nbk_lean against 20.7 on the first
 // and 16.9 against 17.4 on the second; an RX 7900 XTX 11.8 against 10.1, and 8.5 against 9.0.
+// true: nbk_scan's tickets look at the top word first and leave the rare tie to nbk_ties. Set by a vendor file.
+#ifndef NB_SCAN_TOP
+#define NB_SCAN_TOP false
+#endif
 #ifndef NB_LEAN_BELOW
 #define NB_LEAN_BELOW 150
 #endif
@@ -151,10 +155,23 @@ __global__ void nbk_scan(NebScan S, const unsigned short *live, const unsigned c
     }
     __syncthreads();
     const nu32 now = n;
-    for (nu32 at = seen + threadIdx.x; at - seen < now - seen; at += NB_THREADS) nebk_finish(&S, list + (at & mask), pairs, triples, hits, false);
+    for (nu32 at = seen + threadIdx.x; at - seen < now - seen; at += NB_THREADS)
+      nebk_finish(&S, list + (at & mask), pairs, triples, hits, NB_SCAN_TOP, NB_SCAN_TOP ? hits + NB_MAX_HITS + 1u : (nu32 *)0);
     seen = now;
   }
   if (threadIdx.x == 0 && seen) NB_ATOMIC_ADD64(total, (nu64)seen);
+}
+
+// The tickets nbk_scan left with a top word equal to the bound's (neb_kernel.h, nebk_ticket), finished.
+__global__ void nbk_ties(NebScan S, const nu32 *pairs, const nu32 *triples, nu32 *hits) {
+  const nu32 *ties = hits + NB_MAX_HITS + 1u;
+  const nu32 n = ties[0] < NEBK_TIES ? ties[0] : NEBK_TIES;
+  for (nu32 i = NB_GID; i < n; i += gridDim.x * blockDim.x) {
+    const nu32 nonce = ties[1u + 2u * i], e = ties[2u + 2u * i];
+    nu32 key[8];
+    nebk_key(S.pre, S.tail, nonce, S.one, key);
+    nebk_ticket(&S, nonce, key, (e & NEBK_TRIPLE) ? triples + (nu64)(e & ~NEBK_TRIPLE) * 8u : pairs + (nu64)e * 8u, hits, false);
+  }
 }
 
 // The scan for a model with few candidates: one list a block, in the card's memory. Each thread screens all its
@@ -516,7 +533,8 @@ extern "C" void nb_close(nb_core *c) {
 static int nb_open_buffers(nb_core *c, char *err, int errlen) {
   NB_TRY(G(SetDevice)(c->index), "selecting the card");
   NB_TRY(G(Malloc)((void **)&c->d_total, 8), "memory for the candidate count");
-  NB_TRY(G(Malloc)((void **)&c->d_hits, ((size_t)NB_MAX_HITS + 1) * 4), "memory for the hits");
+  // The hits, then nbk_scan's ties (a count, then a nonce and an entry each).
+  NB_TRY(G(Malloc)((void **)&c->d_hits, ((size_t)NB_MAX_HITS + 2 + 2 * NEBK_TIES) * 4), "memory for the hits");
   NB_TRY(G(Malloc)((void **)&c->d_keys, (size_t)NB_EVAL_CHUNK * 32), "memory for the keys");
   NB_TRY(G(Malloc)((void **)&c->d_out, (size_t)NB_EVAL_CHUNK * 64), "memory for the tickets");
   return 0;
@@ -1205,6 +1223,7 @@ extern "C" int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *s
   S.max_hits = w->max_hits > NB_MAX_HITS ? NB_MAX_HITS : w->max_hits;
   NB_TRY(G(SetDevice)(c->index), "selecting the card");
   NB_TRY(G(Memset)(c->d_hits, 0, 4), "clearing the hits");
+  NB_TRY(G(Memset)(c->d_hits + NB_MAX_HITS + 1, 0, 4), "clearing the ties");
   NB_TRY(G(Memset)(c->d_total, 0, 8), "clearing the candidate count");
   // The live bytes say which live samples the triple table covers, so they follow the table.
   if (s->alive_rows != s->t_rows) {
@@ -1302,6 +1321,7 @@ extern "C" int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *s
     NB_TRY(G(GetLastError)(), "the scan kernels");
   }
   if (s->nsparse && since) third();
+  if (NB_SCAN_TOP && !lean) nbk_ties<<<16, NB_THREADS>>>(S, s->d_table, c->d_tri, c->d_hits);
   NB_TRY(G(GetLastError)(), "the scan kernels");
 #ifdef NB_TIME_THIRD
   G(DeviceSynchronize)();
