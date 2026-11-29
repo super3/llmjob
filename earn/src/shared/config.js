@@ -46,10 +46,11 @@ const KRYPTEX_REGIONS = {
 // The pools the app can mine on, each with its servers. Settings → Connection
 // picks one pool and server for both coins: Pearl on the GPU and Monero on the
 // CPU. HeroMiners is the default. Fees are each pool's own: HeroMiners'
-// /api/stats (Pearl 0, Monero 0.9) and Kryptex's /{prl,xmr}/api/v1/pool/info
-// (Pearl 3, Monero 1, both pay-per-share), read on 2026-10-20.
+// /api/stats (Pearl 1, Monero 0.9; Pearl was 0 until late November 2026) and
+// Kryptex's /{prl,xmr}/api/v1/pool/info (Pearl 3, Monero 1, both
+// pay-per-share), read on 2026-10-20.
 const POOLS = {
-  herominers: { name: 'HeroMiners', prlFeePct: 0, xmrFeePct: 0.9, regions: REGIONS },
+  herominers: { name: 'HeroMiners', prlFeePct: 1, xmrFeePct: 0.9, regions: REGIONS },
   kryptex: { name: 'Kryptex', prlFeePct: 3, xmrFeePct: 1, regions: KRYPTEX_REGIONS },
 };
 const DEFAULT_POOL = 'herominers';
