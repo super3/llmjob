@@ -374,9 +374,7 @@ rleg() {
   wait $spid
   kill $mpid 2> /dev/null; pkill -f SRBMiner-MULTI; sleep 3; kill -9 $mpid 2> /dev/null
   grep -a -E 'block |total|above|left|listening|logged|connected|got|no miner' $B/serve.log | sed "s/^/r$mode $who /" | emit
-  [ "$who" = srb ] && tr '' '
-' < $d/srb.log | LC_ALL=C tr -cd ' -~
-' | grep -a -v '^\s*$' | tail -15 | sed "s/^/r$mode srb log /" | emit
+  [ "$who" = srb ] && tr '\r' '\n' < $d/srb.log | LC_ALL=C tr -cd ' -~\n' | grep -a -v '^\s*$' | tail -15 | sed "s/^/r$mode srb log /" | emit
   say "end r$mode $who"
 }
 
