@@ -810,6 +810,89 @@ describe('the triple table', () => {
     t.engine.stop();
   });
 
+  test('a slot\'s model that comes back after the other slot\'s table gets its table again, once', async () => {
+    const t = setup({ triples: true });
+    await loggedIn(t);
+    t.cores[0].loaded({ freeBytes: 16 * 2 ** 30 });
+    await flush();
+    t.cores[0].built();
+    await flush();
+    expect(t.cores[0].scan).toHaveBeenCalledTimes(1);
+    // A block of slot 1, which builds its own table in the buffer.
+    const packed = Buffer.from(PACKED);
+    packed[1] ^= 0x11;
+    const wh = nh.weightsHash(packed).toString('hex');
+    t.sock().say({ id: null, method: 'mining.set_model', params: [1, wh, packed.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j2', slot: 1, weights_hash: wh, parent: '33'.repeat(32) })] });
+    t.cores[0].answer([]);
+    await flush();
+    t.cores[0].loaded({ live: 700, freeBytes: 0, tripleBytes: E.tripleBytes(768) + E.TRIPLE_RESERVE });
+    await flush();
+    expect(t.cores[0].triples[0]).toMatchObject({ slot: 1, rows: 700 });
+    t.cores[0].built();
+    await flush();
+    expect(t.engine.cards[0].tableSlot).toBe(1);
+    // Slot 0's block again, on the model the card still holds: no new model, but its table again, then a scan.
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j3', parent: '44'.repeat(32) })] });
+    t.cores[0].answer([]);
+    await flush();
+    expect(t.cores[0].setModel).toHaveBeenCalledTimes(2);
+    expect(t.cores[0].triples[0]).toMatchObject({ slot: 0, rows: 768 });
+    const scans = t.cores[0].scan.mock.calls.length;
+    t.cores[0].built();
+    await flush();
+    expect(t.logs.filter((l) => l.includes('triple table (slot 0)') && l.endsWith(' · built again'))).toHaveLength(1);
+    expect(t.engine.cards[0].tableSlot).toBe(0);
+    expect(t.cores[0].scan.mock.calls.length).toBe(scans + 1);
+    expect(t.cores[0].scan.mock.calls[scans][0].slot).toBe(0);
+    // Its scans go on without another build.
+    t.cores[0].answer([]);
+    await flush();
+    expect(t.cores[0].buildTriples).toHaveBeenCalledTimes(3);
+    t.engine.stop();
+  });
+
+  test('a slot whose model got no table, or a core that gave up its buffer, builds none on its return', async () => {
+    const t = setup({ triples: true });
+    await loggedIn(t);
+    // Slot 0: the core finds no room and builds nothing.
+    t.cores[0].loaded({ freeBytes: 16 * 2 ** 30 });
+    await flush();
+    t.cores[0].built({ rows: 0, entries: 0, tableBytes: 0, ms: 0 });
+    await flush();
+    expect(t.engine.cards[0].tabled[0]).toBe(false);
+    t.cores[0].answer([]);
+    await flush();
+    expect(t.cores[0].buildTriples).toHaveBeenCalledTimes(1);
+    expect(t.cores[0].scan).toHaveBeenCalledTimes(2);
+    // Slot 1 builds a table; then its next model's pair table needs the buffer's room, and the core frees it.
+    const packed = Buffer.from(PACKED);
+    packed[1] ^= 0x11;
+    const wh = nh.weightsHash(packed).toString('hex');
+    t.sock().say({ id: null, method: 'mining.set_model', params: [1, wh, packed.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j2', slot: 1, weights_hash: wh, parent: '33'.repeat(32) })] });
+    t.cores[0].answer([]);
+    await flush();
+    t.cores[0].loaded({ freeBytes: 16 * 2 ** 30 });
+    await flush();
+    t.cores[0].built();
+    await flush();
+    expect(t.engine.cards[0].tableSlot).toBe(1);
+    const packed2 = Buffer.from(PACKED);
+    packed2[2] ^= 0x11;
+    const wh2 = nh.weightsHash(packed2).toString('hex');
+    t.sock().say({ id: null, method: 'mining.set_model', params: [1, wh2, packed2.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j3', slot: 1, weights_hash: wh2, parent: '44'.repeat(32) })] });
+    t.cores[0].answer([]);
+    await flush();
+    t.cores[0].loaded({ maxLive: 1, tripleBytes: 0 });
+    await flush();
+    expect(t.engine.cards[0].tableSlot).toBe(null);
+    expect(t.engine.cards[0].tabled[1]).toBe(false);
+    expect(t.cores[0].buildTriples).toHaveBeenCalledTimes(2);
+    t.engine.stop();
+  });
+
   test('a stop while the table is built: nothing after it', async () => {
     const t = setup({ triples: true });
     await loggedIn(t);

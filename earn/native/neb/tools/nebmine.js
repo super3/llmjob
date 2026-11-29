@@ -4,9 +4,9 @@
 // Mine NEB on a pool with the engine alone, for a set time, and print what happened. For test boxes.
 //
 //   node earn/native/neb/tools/nebmine.js --address neb1… --dataset neb-datasets.bin [--pool neb.rabidmining.com:3470]
-//       [--worker n1] [--secs 300] [--addon <file.node>] [--cards 0,1]
+//       [--worker n1] [--secs 300] [--addon <file.node>] [--cards 0,1] [--every 10]
 //
-// A status line every 10 s: the rate (attempts evaluated a second), nonces looked at a second, shares.
+// A status line every 10 s (--every): the rate (attempts evaluated a second), nonces looked at a second, shares.
 // The last line is "end ..." with the run's means. Exit 0 when at least one share was accepted and none was bad.
 
 const net = require('net');
@@ -33,6 +33,7 @@ function main() {
   const engine = new NebEngine({ factory, connect: (host, port) => net.connect({ host, port }), agent: 'llmjob-earn/dev' });
   const cards = arg('--cards', null);
   const secs = Number(arg('--secs', 300));
+  const every = Number(arg('--every', 10));
   const last = new Map();
   let bad = 0;
   const samples = [];
@@ -49,7 +50,7 @@ function main() {
       if (sum('hashrate') > 0) samples.push([sum('hashrate'), sum('screened')]);
       say('status ' + formatHs(sum('hashrate')) + ' · ' + formatHs(sum('screened')) + ' screened · ' + sum('accepted')
         + ' accepted · ' + sum('rejected') + ' rejected');
-    }, 10000);
+    }, every * 1000);
     const finish = () => {
       clearInterval(report);
       const s = engine.snapshot();

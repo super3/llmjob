@@ -37,7 +37,8 @@
 # (verify's big count, default 2^30), BENCH_SECS (4) and BENCH_TRIPLES (0) for bench, TRIPLES and
 # LIVE_TRIPLES (rows of the triple table in verify and live, default 768; 0 for none), TRIPLE_GB (its size limit, 4),
 # LIVE_SLOT (the dataset live checks, default 0), WATCH_LOG (1: every reading of the card while ours runs, not only
-# the means).
+# the means), EVERY (ours' status lines, seconds apart; 10), WATCH_MINE (1: the pool's models and blocks during ours
+# too), SRB_EVERY (seconds between SRBMiner's API readings; 15), SRB_RAW (1: its API's hashrate object once).
 set -u
 R=/opt/llmjob
 CUDA=/opt/cuda
@@ -249,7 +250,8 @@ mine() {
   [ -n "${NEB_ADDRESS:-}" ] || { say "mine: no NEB_ADDRESS"; return; }
   local pid
   UV_THREADPOOL_SIZE=8 node native/neb/tools/nebmine.js --addon $ADDON --dataset $DATASET --pool "$POOL" \
-    --address "$NEB_ADDRESS" --worker "${WORKER:-n1}" --secs "${SECS:-300}" > $B/mine.log 2>&1 & pid=$!
+    --address "$NEB_ADDRESS" --worker "${WORKER:-n1}" --secs "${SECS:-300}" --every "${EVERY:-10}" > $B/mine.log 2>&1 & pid=$!
+  [ "${WATCH_MINE:-0}" = 1 ] && models "${SECS:-300}"
   ( tail -n +1 -f --pid=$pid $B/mine.log 2> /dev/null | grep --line-buffered -v 'share accepted' | sed -u 's/^/ours /' | emit ) &
   watch $pid ours
   wait $pid
@@ -279,7 +281,8 @@ srb() {
      --disable-cpu --api-enable --api-port 21550 ${SRB_ARGS:-} > $d/srb.log 2>&1) & pid=$!
   t0=$(date +%s)
   while [ $(( $(date +%s) - t0 )) -lt "${SECS:-300}" ] && kill -0 $pid 2> /dev/null; do
-    sleep 15
+    sleep "${SRB_EVERY:-15}"
+    [ "${SRB_RAW:-0}" = 1 ] && [ $(( $(date +%s) - t0 )) -ge 40 ] && { say "srb api $(curl -s -m 3 http://127.0.0.1:21550 | jq -c '.algorithms[0].hashrate' 2>/dev/null | cut -c1-300)"; SRB_RAW=0; }
     api=$(curl -s -m 3 http://127.0.0.1:21550 | jq -r '[.algorithms[0].hashrate.gpu.total, .algorithms[0].shares.accepted, .algorithms[0].shares.rejected] | @tsv' 2>/dev/null | tr '\t' ' ')
     say "sample srb t=$(( $(date +%s) - t0 )) hs/accepted/rejected=${api:-?} gpu(MHz,W,C,%,MiB)=$(smi)"
   done

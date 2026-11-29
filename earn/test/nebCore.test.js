@@ -349,7 +349,7 @@ describe('verifyCore', () => {
   test('the CPU core passes every check', async () => {
     let clock = 0;
     const r = await nc.verifyCore(cpuCore(), { ds: DS, weights: WEIGHTS, vectors: TWO_STEPS, exactCount: 64, bigCount: 2048, scanCount: 1500, fullCount: 8, tripleRows: 768, tripleBytes: 2 ** 30, now: () => (clock += 500) });
-    expect(r.checks.map((c) => c.name)).toEqual(['vectors', 'full', 'exact', 'top', 'overflow', 'big', 'triples', 'big3']);
+    expect(r.checks.map((c) => c.name)).toEqual(['vectors', 'full', 'exact', 'top', 'overflow', 'big', 'triples', 'big3', 'rebuilt']);
     expect(r.checks.filter((c) => !c.ok)).toEqual([]);
     expect(r.ok).toBe(true);
     expect(r.checks[0].detail).toBe('33 of 33 shares');

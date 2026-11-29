@@ -485,6 +485,15 @@ async function verifyCore(core, opts) {
     await exact('triples', 2 ** 25 - (exactCount >> 1));
     const withTriples = await big('big3');
     Object.assign(out, { triples, tripleScreenRate: withTriples.screenRate, tripleHashrate: withTriples.hashrate });
+    // rebuilt: another slot's table takes the card's buffer, then this slot's is built again (nebEngine.js does
+    // that when a slot's model comes back after a block of the other slot), and an exact stretch again.
+    const other = slot + 1;
+    core.setDataset(other, ds.arch, ds.values, ds.labels);
+    await core.setModel(other, Buffer.from(m.w.buffer, m.w.byteOffset, m.w.length));
+    await core.buildTriples(other, tripleRows, opts.tripleBytes);
+    const again = await core.buildTriples(slot, tripleRows, opts.tripleBytes);
+    model.cover.tripleRows = again.rows;
+    await exact('rebuilt', 2 ** 26 - (exactCount >> 1));
   }
 
   return Object.assign({ ok: checks.every((c) => c.ok), checks }, out);

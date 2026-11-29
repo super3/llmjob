@@ -44,8 +44,12 @@ const { hitList } = require('./nebCore');
 // engine picks how many rows the table covers (triplePlan): as many as the
 // card's memory holds, cut back until the build pays for itself within the
 // time a block of that slot has been lasting. A card has one buffer for the
-// table and the slots take turns in it: a slot's table is good for one block,
-// since its next block is on a new model.
+// table and the slots take turns in it. A slot's model can outlive a block of
+// the other slot (on 28 Nov 2026 a Kepler model often lasted several Kepler
+// blocks while every TESS block had a new one), so when a slot's model comes
+// back and the other slot's table has taken the buffer, the card builds the
+// returning slot's table again. Two buffers do not fit: a Kepler table of
+// 21 GB and a TESS one of 17.5 GB on a 24 GB card.
 
 const RECONNECT_MS = 5000;
 const LOGIN_TIMEOUT_MS = 20 * 1000;
@@ -237,6 +241,9 @@ class NebEngine extends EventEmitter {
         index, core, name, lane: Buffer.concat([runLane, Buffer.from([index & 0xff])]), counter: this.random(4).readUInt32LE(0), loaded: [],
         batch: this.t.firstBatch, rate: 0, screened: 0, accepted: 0, rejected: 0, bad: 0, dead: false,
         tripleRate: 0, tripleBuilt: false,
+        // Each slot's model info (from setModel), whether its model got a table, and the slot whose table is in the
+        // card's buffer now (null: none).
+        info: [], tabled: [], tableSlot: null,
       });
       this._log('info', 'card ' + index + ': ' + name);
     }
@@ -288,9 +295,17 @@ class NebEngine extends EventEmitter {
           const info = await card.core.setModel(job.slot, job.model.weights);
           if (!this.running) return;
           card.loaded[job.slot] = job.weightsHash;
+          card.info[job.slot] = info;
+          // A new model drops the slot's table; a core that had to free the buffer for the pair table drops both.
+          if (card.tableSlot === job.slot || !info.tripleBytes) card.tableSlot = null;
           this._modelLoaded(card, job, info);
-          await this._triples(card, job.slot, info);
+          await this._triples(card, job.slot, info, false);
           continue;  // the pool may have moved on while the tables were built
+        }
+        if (card.tabled[job.slot] && card.tableSlot !== job.slot) {
+          // The slot's model is back after a block of the other slot, whose table took the buffer.
+          await this._triples(card, job.slot, card.info[job.slot], true);
+          continue;
         }
         const count = card.batch;
         const extranonce2 = this._extranonce2(card);
@@ -340,7 +355,8 @@ class NebEngine extends EventEmitter {
   }
 
   // The model's triple table, when one is worth building on this card now.
-  async _triples(card, slot, info) {
+  async _triples(card, slot, info, again) {
+    card.tabled[slot] = false;
     if (info.maxLive < 2 || typeof card.core.buildTriples !== 'function') return;
     // The card's free memory and its triple buffer, which the last table (this slot's or the other's) leaves.
     const bytes = info.freeBytes + info.tripleBytes - TRIPLE_RESERVE;
@@ -352,6 +368,9 @@ class NebEngine extends EventEmitter {
     });
     if (!plan) return;
     const t = await card.core.buildTriples(slot, plan.rows, plan.bytes);
+    // A build drops the table another slot had in the buffer, and one of no rows drops this slot's own.
+    card.tableSlot = t.rows ? slot : card.tableSlot === slot ? null : card.tableSlot;
+    card.tabled[slot] = t.rows > 0;
     if (!this.running || !t.rows) return;
     if (t.entries > 0 && t.ms > 0) {
       // A card's first build may wait for its buffer (12 s for 22 GB on an RX 7900 XTX), once: its figure
@@ -361,7 +380,7 @@ class NebEngine extends EventEmitter {
       card.tripleBuilt = true;
     }
     this._log('info', 'card ' + card.index + ' triple table (slot ' + slot + '): ' + t.rows + ' of ' + info.live + ' live rows · '
-      + Math.round(t.tableBytes / 1048576) + ' MB in ' + Math.round(t.ms) + ' ms');
+      + Math.round(t.tableBytes / 1048576) + ' MB in ' + Math.round(t.ms) + ' ms' + (again ? ' · built again' : ''));
   }
 
   // A batch's speed: the card's rate (attempts evaluated a second), and the
