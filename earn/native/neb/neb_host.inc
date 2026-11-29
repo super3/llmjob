@@ -303,6 +303,15 @@ __global__ void nbk_third(NebScan S, NebRows R, const nu32 *pairs, const short *
   if (threadIdx.x == 0) NB_ATOMIC_ADD64(total, (nu64)((have - first) < NB_THREADS ? have - first : NB_THREADS));
 }
 
+// 1 or 2: the sparse rows' buckets are done a warp a record (cuda/neb_third_w.inc, NVIDIA only), 1 reading p's and
+// q's values from the rows themselves, 2 from the gathered rows. 0: nbk_third, a thread a record.
+#ifndef NB_THIRD_WARP
+#define NB_THIRD_WARP 0
+#endif
+#if NB_THIRD_WARP
+#include "cuda/neb_third_w.inc"
+#endif
+
 // The gathered rows: a thread a row x of a sparse row k (k = gid / m1).
 __global__ void nbk_gather(NebRows R, nu32 count, const nu32 *meta, const nu32 *moff, const short *conv,
                            const signed char *x5, unsigned char *gt) {
@@ -766,7 +775,7 @@ static nu32 nb_sparse_pick(const std::vector<std::unique_ptr<NbRow>> &rows, cons
     const NbRow &r = *rows[order[k]];
     const NbShape &sh = shape[order[k]];
     if (r.entries > NB_SPARSE_MAX || sh.words > NB_META_MAX) break;
-    gt += (uint64_t)m1 * sh.stride;
+    if (NB_THIRD_WARP != 1) gt += (uint64_t)m1 * sh.stride;
     if (gt > budget || gt > NB_GT_MAX) break;
     work += sh.work;
     if (k + 1 < order.size() && rows[order[k + 1]]->entries == r.entries) continue;
@@ -929,9 +938,14 @@ extern "C" int nb_set_model(nb_core *c, int slot, const int8_t *weights, uint32_
   uint32_t dense = 0;
   for (uint32_t i = 0; i < s->n; i++)
     if (rows[i] && (!sparse_max || rows[i]->entries > sparse_max)) live[i] = (unsigned short)(++dense);
-  uint32_t numbered = dense;
+  // The sparse rows by their entries, fewest first: an attempt with two of them goes to the bucket of the cheaper
+  // (neb_kernel.h, nebk_third_rec).
+  std::vector<uint32_t> sp;
   for (uint32_t i = 0; i < s->n; i++)
-    if (rows[i] && sparse_max && rows[i]->entries <= sparse_max) live[i] = (unsigned short)(++numbered);
+    if (rows[i] && sparse_max && rows[i]->entries <= sparse_max) sp.push_back(i);
+  std::stable_sort(sp.begin(), sp.end(), [&](uint32_t a, uint32_t b) { return rows[a]->entries < rows[b]->entries; });
+  uint32_t numbered = dense;
+  for (uint32_t i : sp) live[i] = (unsigned short)(++numbered);
   uint32_t nsparse = nlive - dense;
   // The sparse rows' descriptions, and where each one's gathered rows go.
   std::vector<nu32> meta, moff(1, 0);
@@ -942,7 +956,7 @@ extern "C" int nb_set_model(nb_core *c, int slot, const int8_t *weights, uint32_
     while (live[i] != dense + 1 + k) i++;
     const uint32_t at = (uint32_t)meta.size();
     nb_describe(*rows[i], shape[i], take, most, nc, (uint32_t)F.cin, (uint32_t)F.cout, tag, gt_bytes, &meta);
-    gt_bytes += (uint64_t)m1 * shape[i].stride;
+    if (NB_THIRD_WARP != 1) gt_bytes += (uint64_t)m1 * shape[i].stride;
     moff.push_back((nu32)meta.size());
     if (meta.size() - at > meta_max) meta_max = (uint32_t)(meta.size() - at);
     if (shape[i].ne > ne_max) ne_max = shape[i].ne;
@@ -1034,7 +1048,7 @@ extern "C" int nb_set_model(nb_core *c, int slot, const int8_t *weights, uint32_
       nb_free_model(s);
       return -1;
     }
-    nb_err e = G(Malloc)((void **)&s->d_gt, (size_t)gt_bytes);
+    nb_err e = NB_THIRD_WARP == 1 ? G(Success) : G(Malloc)((void **)&s->d_gt, (size_t)gt_bytes);
     if (e == G(Success)) e = G(Malloc)((void **)&s->d_recs, (size_t)rec_bytes);
     if (e == G(Success)) e = G(Malloc)((void **)&s->d_bcount, (size_t)nsparse * 4);
     if (e == G(Success)) e = G(Memset)(s->d_bcount, 0, (size_t)nsparse * 4);
@@ -1043,7 +1057,8 @@ extern "C" int nb_set_model(nb_core *c, int slot, const int8_t *weights, uint32_
       return nb_fail(err, errlen, "memory for the sparse rows", e);
     }
     const nu32 count = nsparse * m1;
-    nbk_gather<<<nb_blocks(count), NB_THREADS>>>(R, count, s->d_meta, s->d_moff, s->d_conv, s->d_x5, s->d_gt);
+    if (NB_THIRD_WARP != 1)
+      nbk_gather<<<nb_blocks(count), NB_THREADS>>>(R, count, s->d_meta, s->d_moff, s->d_conv, s->d_x5, s->d_gt);
     e = G(GetLastError)();
     if (e != G(Success)) {
       nb_free_model(s);
@@ -1339,8 +1354,13 @@ extern "C" int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *s
 #ifdef NB_TIME_THIRD
     G(EventRecord)(ev[0]);
 #endif
+#if NB_THIRD_WARP
+    nbk_third_w<<<s->nsparse * (s->bcap / NB_THREADS), NB_THREADS, ((s->meta_max + 3u) & ~3u) * 4u>>>(
+        S, s->R, s->d_table, s->d_conv, s->d_d5, s->d_x5, s->d_gt, s->d_meta, s->d_moff, s->d_recs, s->d_bcount, c->d_hits, c->d_total);
+#else
     nbk_third<<<s->nsparse * (s->bcap / NB_THREADS), NB_THREADS, ((s->meta_max + 3u) & ~3u) * 4u + s->ne_max * NB_THREADS * 2u>>>(
         S, s->R, s->d_table, s->d_conv, s->d_d5, s->d_meta, s->d_moff, s->d_gt, s->d_recs, s->d_bcount, c->d_hits, c->d_total);
+#endif
     G(MemsetAsync)(s->d_bcount, 0, (size_t)s->nsparse * 4);
 #ifdef NB_TIME_THIRD
     G(EventRecord)(ev[1]);

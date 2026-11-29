@@ -349,7 +349,7 @@ NEB_DEV nu32 nebk_cand(nu32 nonce, const nu32 *key, const nu32 *u, const NebScan
   return 1;
 }
 
-// An attempt with three live rows, the highest sparse: its record for that row's bucket. Returns the bucket (the
+// An attempt with three live rows, a sparse one among them: its record for that row's bucket. Returns the bucket (the
 // sparse row less dense + 1) and fills *out, or returns ~0u when the attempt is not one.
 NEB_DEV nu32 nebk_third_rec(nu32 nonce, const nu32 *key, const nu32 *u, const NebScan *S, const unsigned short *live,
                             NebRec *out) {
@@ -366,6 +366,13 @@ NEB_DEV nu32 nebk_third_rec(nu32 nonce, const nu32 *key, const nu32 *u, const Ne
   if (b > c) { t = b; b = c; c = t; }
   if (a > b) { t = a; a = b; b = t; }
   if (cnt != 3u || c <= S->dense) return ~0u;
+  // The sparse row with the fewest entries (the lowest numbered) is the one walked; the pair table has the other two.
+  if (b > S->dense) {
+    t = a > S->dense ? a : b;
+    if (a > S->dense) { a = b; }
+    b = c;
+    c = t;
+  }
   out->nonce = nonce;
   out->pq = a | (b << 16);
   for (int i = 0; i < 8; i++) out->key[i] = key[i];

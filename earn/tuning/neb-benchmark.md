@@ -225,6 +225,13 @@ made once a warp, and the tile's input rows in shared memory (Kepler faster, TES
   1,120 instructions a nonce on the card's adder, which is 91% busy; the hashes' xors and rotations are 676 of them.
   SRBMiner screens about 31 G nonces/s to our 24.5 at the same clock and power, so it needs ~15% fewer adder
   instructions a nonce, or keeps both pipes fuller than our compiler output does. Not tried: hand-written SASS.
+- **29 Nov evening (n7), rig01:** the screen's loop is 1,105 instructions a nonce, 699 of them on the adder (342
+  xors, 334 rotations). At two cycles a warp instruction that is a floor of ~1,400 cycles a warp-nonce, and the loop
+  runs at ~1,480. "31 G nonces/s at 2,550 MHz" would be ~1,350, below that floor, so SRBMiner most likely evaluates
+  more attempts per nonce (some with three live rows, as our sparse rows would), not hashes faster. Moving rotations
+  to the multiply-adder lost (IMAD.HI takes two of its slots). Sparse rows done a warp a record
+  (`cuda/neb_third_w.inc`) verify and cut the buckets' time from 63 to 28 ms a 2^30-nonce scan at 2,000 entries,
+  but that is still a loss (891 against 1,018 MH/s); they stay off.
 - **TESS on the RTX 4090.** 92.6% to 102.1% at one job, 89.4% to 94.0% over a tape. A block of 2 to 38 s spends
   about 1.4 s on the table first, and SRBMiner's faster screen shows here too.
 - **RX 7900 XTX.** 110% to 113% of suprminer on one PC with the Kepler table; the faster card of the two PCs

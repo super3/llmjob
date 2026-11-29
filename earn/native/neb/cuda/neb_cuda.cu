@@ -102,4 +102,16 @@
 // ChaCha8's adds as multiply-adds too (NEB_MAD 3): level. The screen is the adder's: about 676 of its 1,120 instructions
 // a nonce are the hashes' xors and rotations.
 
+// Sparse rows (off by default, NB_SPARSE_MAX in neb_host.inc) are done a warp a record from the gathered rows
+// (cuda/neb_third_w.inc). On the recorded Kepler model with sparse rows of at most 2,000 entries (rig01, 29 Nov 2026):
+// the buckets took 28 ms of a 2^30-nonce scan against 63 ms with nbk_third (31 ms without the vector loads of the
+// slots, 48 ms with every lane's runs padded alike), and reading the rows themselves instead of the gathered rows took
+// 8.0 ms against 4.3 at 700 entries. Still a loss: 891 MH/s evaluated against 1,018 without sparse rows.
+#ifndef NB_THIRD_WARP
+#define NB_THIRD_WARP 2
+#endif
+// Tried and not taken (rig01, 29 Nov 2026): rotations as two multiply-adds, mad.lo(x, 2^n, mul.hi(x, 2^n)), with 2^n
+// where the compiler cannot see it. Each moves an instruction off the adder for two on the multiply-adder, but
+// IMAD.HI takes two of its slots and the issue stayed at 0.75 a clock: 24.28 G nonces/s on Kepler against 23.67 with
+// BLAKE3's rotations by 16 done so, 23.14 with ChaCha8's too, and 21.9-22.2 with more.
 #include "../neb_host.inc"
