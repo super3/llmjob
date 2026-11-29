@@ -49,6 +49,14 @@
 #ifndef NEBK_ERRS_ON_STACK
 #define NEBK_ERRS_ON_STACK 3
 #endif
+// The conv sums read 8 entries a load from shared memory, and row a of the factored layer 16 bytes a load (each
+// thread's row is its own, so a load is 32 sectors however wide): TESS 1.36 s against 1.47, Kepler 0.79 against 1.11.
+#ifndef NB_CONV_WIDE
+#define NB_CONV_WIDE 1
+#endif
+#ifndef NEBK_LOAD16
+#define NEBK_LOAD16 1
+#endif
 #if defined(__CUDA_ARCH__)
 #define NEB_DP4A(x, y) __dp4a((int)(x), (int)(y), 0)
 #define NEBK_ABC(a, b, c, k) __byte_perm(__byte_perm((a), (b), 0x0040u + (k) * 0x0011u), (c), 0x4410u + (k) * 0x1100u)

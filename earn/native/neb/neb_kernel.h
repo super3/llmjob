@@ -527,6 +527,13 @@ NEB_HD int nebk_clip(int g) { return g < -NEBK_CLIP ? -NEBK_CLIP : (g > NEBK_CLI
 #define NEBK_X(w, k) ((int)(signed char)((w) >> (8 * (k))))
 #define NEBK_X8(lo, hi, k) ((k) < 4 ? NEBK_X(lo, (k) & 3) : NEBK_X(hi, (k) & 3))
 #define NEBK_LOAD4(p) (*(const nu32 *)(p))
+// 8 input values, from an 8-byte aligned place, as two words lo and hi: one load where two were (nebk_triple, whose
+// row a is a row of each thread's own, so every load of it is 32 of the card's sectors).
+// 1: nebk_triple reads row a 16 bytes at a time (a vendor file sets it where it was timed).
+#ifndef NEBK_LOAD16
+#define NEBK_LOAD16 0
+#endif
+#define NEBK_LOAD8(p, lo, hi) const uint2 lo##hi##_ = *(const uint2 *)(p); const nu32 lo = lo##hi##_.x, hi = lo##hi##_.y;
 // Byte k of a, of b and of c in one word (byte 3 is c's again), and the dot product of two words' four signed bytes.
 // A vendor file may define either as its own instruction.
 #ifndef NEBK_ABC
@@ -778,22 +785,42 @@ NEB_DEV void nebk_triple(nu32 a, nu32 b, nu32 c, const NebRows *R, const nu32 *m
     // The tags of 8 entries in a row are t, t + 1, ... t + 7 with t = 3 mod 8 (KEP1's factored layer: its base
     // is 7919 * 5 and its rows are 768 long). So with h = t - 3 they are h ^ 3 .. h ^ 7, then h + 8, (h + 8) ^ 1,
     // (h + 8) ^ 2: an xor with a constant in place of an add an entry.
-    for (nu32 j = 0; direct && j < R->cin; j += 8u) {
-      const nu32 a0 = NEBK_LOAD4(xa + j), a1 = NEBK_LOAD4(xa + j + 4u), b0 = NEBK_LOAD4(xb + j), b1 = NEBK_LOAD4(xb + j + 4u);
-      const nu32 c0 = NEBK_LOAD4(xc + j), c1 = NEBK_LOAD4(xc + j + 4u);
-      NEBK_XS_
-      NEBK_EACH_ {
-        NEBK_ERRS_
-        const nu32 h = t0 + j - 3u, h8 = h + 8u;
-        D0 += (nu32)NEBK_G_(0) ^ h ^ 3u; D1 += (nu32)NEBK_G_(1) ^ h ^ 4u; D2 += (nu32)NEBK_G_(2) ^ h ^ 5u;
-        D3 += (nu32)NEBK_G_(3) ^ h ^ 6u; D4 += (nu32)NEBK_G_(4) ^ h ^ 7u; D5 += (nu32)NEBK_G_(5) ^ h8;
-        D6 += (nu32)NEBK_G_(6) ^ h8 ^ 1u; D7 += (nu32)NEBK_G_(7) ^ h8 ^ 2u;
+#define NEBK_STEP_(J)                                                                                              \
+  {                                                                                                                \
+    NEBK_LOAD8(xb + (J), b0, b1) NEBK_LOAD8(xc + (J), c0, c1)                                                      \
+    NEBK_XS_                                                                                                       \
+    NEBK_EACH_ {                                                                                                   \
+      NEBK_ERRS_                                                                                                   \
+      const nu32 h = t0 + (J) - 3u, h8 = h + 8u;                                                                   \
+      D0 += (nu32)NEBK_G_(0) ^ h ^ 3u; D1 += (nu32)NEBK_G_(1) ^ h ^ 4u; D2 += (nu32)NEBK_G_(2) ^ h ^ 5u;           \
+      D3 += (nu32)NEBK_G_(3) ^ h ^ 6u; D4 += (nu32)NEBK_G_(4) ^ h ^ 7u; D5 += (nu32)NEBK_G_(5) ^ h8;               \
+      D6 += (nu32)NEBK_G_(6) ^ h8 ^ 1u; D7 += (nu32)NEBK_G_(7) ^ h8 ^ 2u;                                         \
+    }                                                                                                              \
+  }
+#if NEBK_LOAD16
+    // Row a 16 bytes a load (KEP1's rows are 768 long, so every 16 inputs start 16-byte aligned).
+    if (R->cin % 16u == 0u) {
+      for (nu32 j = 0; direct && j < R->cin; j += 16u) {
+        const uint4 av_ = *(const uint4 *)(xa + j);
+        {
+          const nu32 a0 = av_.x, a1 = av_.y;
+          NEBK_STEP_(j)
+        }
+        {
+          const nu32 a0 = av_.z, a1 = av_.w;
+          NEBK_STEP_(j + 8u)
+        }
       }
+    } else
+#endif
+    for (nu32 j = 0; direct && j < R->cin; j += 8u) {
+      NEBK_LOAD8(xa + j, a0, a1)
+      NEBK_STEP_(j)
     }
+#undef NEBK_STEP_
   } else {
     for (nu32 j = 0; direct && j < R->cin; j += 8u) {
-      const nu32 a0 = NEBK_LOAD4(xa + j), a1 = NEBK_LOAD4(xa + j + 4u), b0 = NEBK_LOAD4(xb + j), b1 = NEBK_LOAD4(xb + j + 4u);
-      const nu32 c0 = NEBK_LOAD4(xc + j), c1 = NEBK_LOAD4(xc + j + 4u);
+      NEBK_LOAD8(xa + j, a0, a1) NEBK_LOAD8(xb + j, b0, b1) NEBK_LOAD8(xc + j, c0, c1)
       NEBK_XS_
       NEBK_EACH_ {
         NEBK_ERRS_

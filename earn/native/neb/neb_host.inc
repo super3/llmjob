@@ -357,9 +357,39 @@ __global__ void nbk_g2(NebRows R, nu32 first, nu32 count, const nu32 *mask, cons
 #endif
 // Shorts from one row's part to the next in shared memory. A warp's threads read 32 rows a at the same place, so
 // rows NB_CONV_PART apart (44 words) put four threads on each bank; an odd number of words puts each on its own.
-#ifndef NB_CONV_STRIDE
-#define NB_CONV_STRIDE (NB_CONV_PART + 2u)
+// NB_CONV_WIDE 1: the sums read 8 entries of a row at a time, 16 bytes, so rows are 136 shorts apart (68 words, 4 mod
+// 32: the 8 threads a 16-byte load serves at once take 4 banks each, all different).
+#ifndef NB_CONV_WIDE
+#define NB_CONV_WIDE 0
 #endif
+#ifndef NB_CONV_STRIDE
+#define NB_CONV_STRIDE (NB_CONV_WIDE ? 136u : NB_CONV_PART + 2u)
+#endif
+#if NB_CONV_WIDE
+// nebk_triple_conv2 with each 8 entries of the row and of the sum read as one 16-byte load (both 16-byte aligned).
+__device__ __forceinline__ void nb_conv_wide(const short *ca, const short *bc, const nu32 *tag, nu32 count, nu32 clip, nu32 *D) {
+  nu32 D0 = D[0], D1 = D[1], D2 = D[2], D3 = D[3], D4 = D[4], D5 = D[5], D6 = D[6], D7 = D[7];
+#define NB_H_(w, k) ((k) & 1 ? (int)(w) >> 16 : (int)(short)((w) & 0xffffu))
+#define NB_W_(v, k) ((k) < 4 ? ((k) < 2 ? (v).x : (v).y) : ((k) < 6 ? (v).z : (v).w))
+#define NEBK_G_(k) (NB_H_(NB_W_(va, k), k) + NB_H_(NB_W_(vb, k), k))
+#define NEBK_T_(k) tag[i + k]
+  nu32 i = 0;
+  for (; i < count && i < clip; i += 8u) {
+    const uint4 va = *(const uint4 *)(ca + i), vb = *(const uint4 *)(bc + i);
+    NEBK_ACC8(NEBK_G_, NEBK_T_)
+  }
+  for (; i < count; i += 8u) {
+    const uint4 va = *(const uint4 *)(ca + i), vb = *(const uint4 *)(bc + i);
+    NEBK_ACC8N(NEBK_G_, NEBK_T_)
+  }
+#undef NEBK_G_
+#undef NEBK_T_
+#undef NB_H_
+#undef NB_W_
+  NEBK_PUT8(D)
+}
+#endif
+
 // A launch takes several slabs of the same number of tiles: `each` blocks a slab, the first slab row `first`. A
 // card runs one of these blocks an SM at a time, so with a slab a launch the SMs that finished their blocks
 // first stood idle until the last was done, 1,600 times a table. `out2` holds each slab's table, `per` words
@@ -377,7 +407,7 @@ __global__ void nbk_triple(NebRows R, nu32 first, nu32 each, nu32 per, const sho
   nu32 D[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 #if NB_TRIPLE_NEAR
   // The tile's 32 rows a, then each of its 32 rows b summed with the slab's row c: this part of them.
-  __shared__ short part[2u * NB_TILE * NB_CONV_STRIDE];
+  __shared__ __align__(16) short part[2u * NB_TILE * NB_CONV_STRIDE];
   __shared__ nu32 tags[NB_CONV_PART];
   const nu32 warp = threadIdx.x / NB_TILE;
   short *mine = part + lane * NB_CONV_STRIDE, *sum = part + (NB_TILE + warp) * NB_CONV_STRIDE;
@@ -395,7 +425,11 @@ __global__ void nbk_triple(NebRows R, nu32 first, nu32 each, nu32 per, const sho
     }
     if (threadIdx.x < count) tags[threadIdx.x] = tag[first + threadIdx.x];
     __syncthreads();
+#if NB_CONV_WIDE
+    if (on) nb_conv_wide(mine, sum, tags, count, R.nclip > first ? R.nclip - first : 0u, D);
+#else
     if (on) nebk_triple_conv2(mine, sum, tags, count, R.nclip > first ? R.nclip - first : 0u, D);
+#endif
     __syncthreads();
   }
 #else
