@@ -135,6 +135,20 @@ LAB(s_w0_31_p2, RDECL, SLOOP { SW0(k); T3(k, k + 3, k + 5); TQ(k + 1, k + 6); TR
 LAB(s_w0_32_p2, RDECL, SLOOP { SW0(k); T3(k, k + 3, k + 5); T3(k + 4, k + 7, k + 1); TQ(k + 1, k + 6); TR(k + 2, k + 7); }, REND)
 LAB(s_wa_31_p2, RDECL, SLOOP { SWA(k); T3(k, k + 3, k + 5); TQ(k + 1, k + 6); TR(k + 2, k + 7); }, REND)
 
+// q8-nv: does IMAD.HI (or a plain IMAD) hold the ALU the way IMAD.WIDE does (2 cycles beside 4 on the multiplier)?
+// If not, a WIDE without an addend as IMAD + IMAD.HI moves two ALU cycles to the multiplier.
+#define SHI(k) asm volatile("mul.hi.u32 %0, %0, %1;" : "+r"(q[(k) % CH]) : "r"(y[(k) % CH]))
+#define SLO(k) asm volatile("mul.lo.u32 %0, %0, %1;" : "+r"(r[(k) % CH]) : "r"(x[(k) % CH]))
+LAB(s_hi, RDECL, SLOOP { SHI(k); }, REND)
+LAB(s_lo, RDECL, SLOOP { SLO(k); }, REND)
+LAB(s_hi_t3, RDECL, SLOOP { SHI(k); T3(k + 2, k + 4, k + 6); }, REND)
+LAB(s_hi_2t3, RDECL, SLOOP { SHI(k); T3(k + 2, k + 4, k + 6); T3(k + 5, k + 1, k + 3); }, REND)
+LAB(s_lo_t3, RDECL, SLOOP { SLO(k); T3(k + 2, k + 4, k + 6); }, REND)
+LAB(s_lohi_2t3, RDECL, SLOOP { SLO(k); SHI(k + 1); T3(k + 2, k + 4, k + 6); T3(k + 5, k + 1, k + 3); }, REND)
+LAB(s_w0_2t3, RDECL, SLOOP { SW0(k); T3(k + 2, k + 4, k + 6); T3(k + 5, k + 1, k + 3); }, REND)
+LAB(s_w0_3t3, RDECL, SLOOP { SW0(k); T3(k + 2, k + 4, k + 6); T3(k + 5, k + 1, k + 3); T3(k + 7, k + 2, k + 4); }, REND)
+LAB(s_lohi_3t3, RDECL, SLOOP { SLO(k); SHI(k + 1); T3(k + 2, k + 4, k + 6); T3(k + 5, k + 1, k + 3); T3(k + 7, k + 2, k + 4); }, REND)
+
 #define FLOOP _Pragma("unroll") for (int i = 0; i < 12; i++)
 LAB(f_mul, , FLOOP { s[i] = qc_mul(s[i], s[(i + 5) % 12]); }, )
 LAB(f_sqr, , FLOOP { s[i] = qc_sqr(s[i]); }, )
@@ -166,14 +180,19 @@ int main(int argc, char **argv) {
   std::vector<u64> ho((size_t)blocks * threads);
   Probe probes[] = {{"s_w0", s_w0, 64}, {"s_wa", s_wa, 64}, {"s_p1", s_p1, 64}, {"s_c1", s_c1, 64}, {"s_31", s_31, 64}, {"s_w0_p1", s_w0_p1, 64}, {"s_w0_p2", s_w0_p2, 64}, {"s_w0_p3", s_w0_p3, 64}, {"s_w0_p4", s_w0_p4, 64}, {"s_w0_p6", s_w0_p6, 64}, {"s_w0_c1", s_w0_c1, 64}, {"s_w0_c2", s_w0_c2, 64}, {"s_w0_c3", s_w0_c3, 64}, {"s_w0_31", s_w0_31, 64}, {"s_w0_32", s_w0_32, 64}, {"s_wa_p2", s_wa_p2, 64}, {"s_wa_p4", s_wa_p4, 64}, {"s_wa_c2", s_wa_c2, 64},
                     {"s_64", s_64, 64}, {"s_128", s_128, 64}, {"s_64c", s_64c, 64}, {"s_w0_641", s_w0_641, 64}, {"s_w0_642", s_w0_642, 64}, {"s_w0_644", s_w0_644, 64}, {"s_w0_128", s_w0_128, 64}, {"s_w0_64c", s_w0_64c, 64}, {"s_w0_im2", s_w0_im2, 64}, {"s_w0_im4", s_w0_im4, 64}, {"s_w0_33", s_w0_33, 64},
-                    {"s_p2", s_p2, 64}, {"s_t3", s_t3, 64}, {"s_31_p1", s_31_p1, 64}, {"s_31_p2", s_31_p2, 64}, {"s_32_p2", s_32_p2, 64}, {"s_w0_31_p1", s_w0_31_p1, 64}, {"s_w0_31_p2", s_w0_31_p2, 64}, {"s_w0_32_p2", s_w0_32_p2, 64}, {"s_wa_31_p2", s_wa_31_p2, 64},
+                    {"s_p2", s_p2, 64}, {"s_t3", s_t3, 64}, {"s_31_p1", s_31_p1, 64}, {"s_31_p2", s_31_p2, 64}, {"s_32_p2", s_32_p2, 64}, {"s_w0_31_p1", s_w0_31_p1, 64}, {"s_w0_31_p2", s_w0_31_p2, 64}, {"s_w0_32_p2", s_w0_32_p2, 64}, {"s_wa_31_p2", s_wa_31_p2, 64}, {"s_hi", s_hi, 64}, {"s_lo", s_lo, 64}, {"s_hi_t3", s_hi_t3, 64}, {"s_hi_2t3", s_hi_2t3, 64}, {"s_lo_t3", s_lo_t3, 64}, {"s_lohi_2t3", s_lohi_2t3, 64}, {"s_w0_2t3", s_w0_2t3, 64}, {"s_w0_3t3", s_w0_3t3, 64}, {"s_lohi_3t3", s_lohi_3t3, 64},
                     {"f_mul", f_mul, 12}, {"f_sqr", f_sqr, 12}, {"f_sbox", f_sbox, 12} LAB_EXTRA_LIST};
   for (auto &t : probes) {
     if (strncmp(t.name, pre, strlen(pre))) continue;
     t.k<<<blocks, threads>>>(2, out, rec, 7, 0);
     cudaDeviceSynchronize();
     t.k<<<blocks, threads>>>(iters, out, rec, 7, 0);
-    cudaError_t e = cudaDeviceSynchronize();
+    cudaError_t e = cudaGetLastError();
+    if (e == cudaSuccess) e = cudaDeviceSynchronize();
+    if (e == cudaErrorLaunchOutOfResources) {
+      printf("%s: %s (skipped)\n", t.name, cudaGetErrorString(e));
+      continue;
+    }
     if (e != cudaSuccess) {
       printf("%s: %s\n", t.name, cudaGetErrorString(e));
       return 1;

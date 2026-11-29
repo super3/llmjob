@@ -552,7 +552,7 @@ def from_iadd4(t):
 
 def from_iadd(t):
     """The IADD3.X that to_iadd turned into t (for the simulator); t itself when it is not an IADD."""
-    if OPT.get("sp", 0) and t.startswith("IADD") and not t.startswith(("IADD3", "IADD.64")):
+    if (OPT.get("sp", 0) or OPT.get("i4", 0)) and t.startswith("IADD") and not t.startswith(("IADD3", "IADD.64")):
         return from_iadd4(t)
     mn = re.fullmatch(r"IADD (R\d+), (?:(P\d), )?(R\d+), -(R\d+)", t)
     if mn:
@@ -803,7 +803,7 @@ def run(cubin, out, **opt):
         # i2=1: two-input adds as IADD / IADD.X, where the kernel's own code has the form to take the encoding from
         n2 = 0
         for x in code:
-            if OPT.get("sp", 0):
+            if OPT.get("sp", 0) or OPT.get("i4", 0):
                 y = to_iadd4(x[0])
                 if y is None:
                     continue
@@ -835,7 +835,7 @@ def run(cubin, out, **opt):
                 special[a] = x
             elif x.startswith("MOV "):
                 lo, hi = mov_words(x, T)
-            elif (x.startswith("IADD ") or x.startswith("IADD.X ")) and OPT.get("sp", 0):
+            elif (x.startswith("IADD ") or x.startswith("IADD.X ")) and (OPT.get("sp", 0) or OPT.get("i4", 0)):
                 lo, hi = enc_iadd(x)
                 if iadd_shape(x) and any(iadd_shape(clean(r["text"])) == iadd_shape(x) for r in rows):
                     assert (lo, hi & ~enc.CTRL_MASK) == iadd_words(x, rows), "enc_iadd: " + x
