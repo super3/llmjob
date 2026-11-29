@@ -25,6 +25,12 @@
 #ifndef NB_LEAN_TOP
 #define NB_LEAN_TOP true
 #endif
+// nbk_scan's tickets look at the top word first too, the rare tie finished by nbk_ties (neb_kernel.h, nebk_ticket):
+// 61 registers against 56, still 4 blocks an SM. On the recorded TESS model with its table (rig01, 29 Nov 2026):
+// 15.44-15.52 G nonces/s against 15.30-15.35. verify-core passes with every hit sent the tie way (NEBK_TIE_ALL).
+#ifndef NB_SCAN_TOP
+#define NB_SCAN_TOP true
+#endif
 // The triple build keeps a tile's rows a in shared memory (neb_host.inc, nbk_triple).
 #ifndef NB_TRIPLE_NEAR
 #define NB_TRIPLE_NEAR 1
