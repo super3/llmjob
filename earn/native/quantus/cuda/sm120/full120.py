@@ -525,6 +525,42 @@ def split_wides(code, blocks=0):
     return out, n
 
 
+def split_xc(code, blocks=0):
+    """xc=1 (q8-nv): an add with two carries in, at most two sources and no carry out (the folds' corrections,
+    x + imm + c1 + c2) as IADD.X t = x + imm + c1 and IMAD.X d = RZ * RZ + t + c2, so one carry goes through the
+    multiplier, which on sm_120 has room while the ALU binds. xcb: blocks to leave alone (1 S, 2 E, 4 partial)."""
+    out, n = [], 0
+    for x in code:
+        t, unit, b = x
+        m = X3_RE.match(t)
+        skip = any(blocks & k and (b == v or (v == "P" and b.startswith("P"))) for k, v in SP_BLOCKS.items())
+        if not m or skip:
+            out.append(x)
+            continue
+        d, co1, co2, a, bb, c, ci1, ci2 = m.groups()
+        srcs = [s for s in (a, bb, c) if s != "RZ"]
+        if co1 != "PT" or co2 != "PT" or len(srcs) > 2 or "!PT" in (ci1, ci2) or c != "RZ":
+            out.append(x)
+            continue
+        if len(srcs) == 2 and (a.startswith(("~", "-")) and not a.startswith("-0x")):
+            out.append(x)
+            continue
+        out.append(["IADD3.X %s, PT, PT, %s, %s, RZ, %s, !PT" % (d, a, bb, ci1), unit, b])
+        out.append(["IMAD.X %s, RZ, RZ, %s, %s" % (d, d, ci2), "M", b])
+        n += 1
+    return out, n
+
+
+def enc_imadx(t):
+    """IMAD.X d, RZ, RZ, c, [!]P for sm_120 (CUDA 13's own: opcode 0x224, bits 73 and 74, carry in 87, negation 90)."""
+    m = re.fullmatch(r"IMAD\.X R(\d+), RZ, RZ, R(\d+), (!?)P([0-6T])", t)
+    assert m, t
+    ci = 7 if m[4] == "T" else int(m[4])
+    lo = 0x224 | 7 << 12 | int(m[1]) << 16 | 255 << 24 | 255 << 32
+    hi = int(m[2]) | 0x600 | 7 << 17 | ci << 23 | (1 << 26 if m[3] else 0)
+    return lo, hi
+
+
 def enc_imad(t):
     """IMAD / IMAD.HI.U32 words for sm_120 (CUDA 13's own: opcode 0x224 with bit 73, 0x227; c at 64)."""
     m = re.fullmatch(r"(IMAD|IMAD\.HI\.U32) R(\d+), R(\d+), R(\d+), (R\d+|RZ)", t)
@@ -776,6 +812,10 @@ def run(cubin, out, **opt):
     if OPT.get("hl", 0):
         code, nhl = split_wides(code, OPT.get("hlb", 0))
         print("hl: %d IMAD.WIDE without an addend as IMAD + IMAD.HI" % nhl)
+    if OPT.get("xc", 0):
+        OPT["i4"] = 1       # the IADD.X half needs i4's forms (a negated carry in, an immediate)
+        code, nxc = split_xc(code, OPT.get("xcb", 0))
+        print("xc: %d two-carry adds with one carry in an IMAD.X" % nxc)
     idx = {b: [i for i, x in enumerate(code) if x[2] == b] for b in F.ORDER}
     stalls, wait, wsb = F.timing(code, idx)
     stalls[-1] = max(stalls[-1], 9)
@@ -876,6 +916,8 @@ def run(cubin, out, **opt):
                 special[a] = x
             elif x.startswith("MOV "):
                 lo, hi = mov_words(x, T)
+            elif x.startswith("IMAD.X ") and OPT.get("xc", 0):
+                lo, hi = enc_imadx(x)
             elif x.startswith(("IMAD R", "IMAD.HI.U32 ")) and OPT.get("hl", 0):
                 lo, hi = enc_imad(x)
             elif (x.startswith("IADD ") or x.startswith("IADD.X ")) and (OPT.get("sp", 0) or OPT.get("i4", 0)):
