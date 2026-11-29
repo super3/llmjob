@@ -164,16 +164,69 @@ the 32 outputs of the large layer are non-zero in a live row, so one attempt cos
 carrying the triple table from one model to the next (36% to 72% of rows change every model although
 only 2 to 7 weights do).
 
+## 29 Nov: racing on a tape of the pool
+
+On the live pool a race is noisy. Blocks alternate every few seconds, each with its own model, and SRBMiner's
+figure is a 30 s average, so a TESS block gave it 5 to 9 readings a race. `tools/nebreplay.js` records the pool's
+messages once (both of its protocols: rabidmining gives a miner named SRBMiner the older stratum form) and plays
+them to one miner at a time on 127.0.0.1, with a share target of 2^-30. Shares times 2^30 over the time is then
+each miner's rate on the same blocks and models, whatever it shows. `nbox.sh` stages: `steady` (one TESS job of
+the tape for 300 s each) and `replay` (the whole tape, 900 s, at its times). RTX 4090 PCs on Salad, 450 W limit.
+
+| Build, PC | Work | Ours (shares) | SRBMiner 3.9.1 (shares) | % of SRBMiner |
+|---|---|---:|---:|---:|
+| 0115d6f8, PC3 | TESS, one job, 300 s | 7.781 GH/s (2,174) | 8.057 GH/s (2,251) | 96.6% |
+| 0115d6f8, PC4 (power-limited, ~1.2 GHz) | TESS, one job, 300 s | 3.962 GH/s (1,107) | 3.880 GH/s (1,084) | 102.1% |
+| 0115d6f8, PC3 | tape: 3 Kepler blocks, 543 s | 0.546 GH/s (276) | 0.673 GH/s (340) | 81.2% |
+| 0115d6f8, PC4 | tape: 3 Kepler blocks, 544 s | 0.298 GH/s (151) | 0.367 GH/s (186) | 81.2% |
+| 0115d6f8, PC3 | tape: 3 TESS blocks, 48 s | 6.957 GH/s (311) | 7.158 GH/s (320) | 97.2% |
+| 0115d6f8, PC4 | tape: 3 TESS blocks, 48 s | 3.713 GH/s (166) | 3.355 GH/s (150) | 110.7% |
+| 5840342c, PC5 | TESS, one job, 300 s | 6.811 GH/s (1,903) | 7.352 GH/s (2,054) | 92.6% |
+| 5840342c, PC6 | TESS, one job, 300 s | 6.822 GH/s (1,906) | 7.026 GH/s (1,963) | 97.1% |
+| 5840342c, PC5 | tape: 10 Kepler blocks, 503 s | 0.860 GH/s (403) | 0.815 GH/s (382) | 105.5% |
+| 5840342c, PC6 | tape: 10 Kepler blocks, 458 s | 0.980 GH/s (418) | 0.865 GH/s (369) | 113.3% |
+| 5840342c, PC5 | tape: 11 TESS blocks, 141 s | 6.444 GH/s (845) | 7.204 GH/s (944) | 89.4% |
+| 5840342c, PC6 | tape: 10 TESS blocks, 140 s | 6.822 GH/s (892) | 7.260 GH/s (950) | 94.0% |
+
+Each share count is about ±2-3% at 2,000 shares and ±6-8% at 150-350. SRBMiner's API figure matched its shares
+on PC3 and was 5% over them on PC4.
+
+What the tape races say:
+
+- **Kepler depends on the models.** On the 09:36 tape it was behind, not level as the live races said. The models of 29 Nov have 5,150 to 5,350 live rows
+  (1.9% to 2.5% of attempts have 2 or fewer), so our 21 GB triple table (1,605 rows) covers only ~3% of the
+  attempts with three live rows and the rate is the screen's. SRBMiner held 1.6 GB through the first Kepler block
+  (no triple table) and still made 646 MH/s by shares: about 31 G nonces/s screened against our 24.5. The live
+  races compared displayed figures on models where our table counted for more. On the 10:45 tape (other models,
+  the same Kepler code) ours was ahead, 105.5% and 113.3%. Whether ours leads depends on how many live rows the
+  pool's models have.
+- **TESS is behind**: 92.6% to 102.1% at one job by PC and model, and 89.4% to 94.0% over the 10:45 tape, whose 21
+  TESS blocks lasted 2 to 38 s and each began with the table build. SRBMiner's screen being faster shows here too,
+  less, since a TESS attempt is half tickets.
+
+What changed in ours on 29 Nov (each verified with verify-core on the live TESS and Kepler models):
+
+- The triple build: TESS 17 GB 1.86 -> 1.36 s, Kepler 21 GB 1.36 -> 0.79 s (dp4a for the factored layer's three
+  products; conv rows padded in shared memory and read 16 bytes at a time; row a read 16 bytes at a time).
+- nbk_scan (TESS): one word a sample, live byte and row together, so a candidate's rows need no second pass
+  (+2.5%); top-word tickets with a tie list finished after the scan (+0.9%). Bench on rig01: 15.4 -> 15.9 G/s.
+- The engine checks hits from setImmediate, while the next batch scans (it took ~16 ms a hit on the CPU).
+
+Tried and not taken on 29 Nov (numbers in the ledger and the source): the Kepler screen's rotations moved to the
+multiply-add pipe (ChaCha8 words kept split, IMAD.WIDE): adder 91% -> 79% busy, but the issue stayed at 0.75 a clock
+and the rate fell 24.4 -> 23.0 G/s; the same with two nonces a trip, 22.9; two nonces a trip alone, level; launch
+bounds for 5 blocks an SM (spills), 23.4; byte-permute rotations (the compiler already emits the same); the live
+bytes in shared memory for nbk_scan, two nonces a round, 128- or 512-thread blocks; in the build, db x_b + dc x_c
+made once a warp, and the tile's input rows in shared memory (Kepler faster, TESS slower).
+
 ## Where the rest of the gap is
 
-- **RTX 4090, Kepler.** 95% to 98% of SRBMiner when it has no Kepler table, about 91% to 93% when it has one
-  (its table is worth 5.7% to it, ours 7% to us). The screen runs 700 of its 1,130 instructions a nonce on
-  the card's adder, which takes two a clock an SM: 24 G nonces/s is 88% of that bound at 2.4 GHz. SRBMiner's
-  figure says it does more with the same clock and power. Not tried: hand-written SASS; evaluating attempts
-  whose third live row has few gradient entries.
-- **TESS on both cards.** Not raced cleanly. Half of a miner's shares come from TESS blocks (they are ten times
-  shorter and the rate is ten times higher), and a block of 5 to 30 s spends 2.4 s (RTX 4090) or 5.7 s (RX 7900
-  XTX) on the table first.
+- **RTX 4090, Kepler.** 81% to 113% of SRBMiner by shares on two tapes, depending on the models. The screen runs about 700 of its
+  1,120 instructions a nonce on the card's adder, which is 91% busy; the hashes' xors and rotations are 676 of them.
+  SRBMiner screens about 31 G nonces/s to our 24.5 at the same clock and power, so it needs ~15% fewer adder
+  instructions a nonce, or keeps both pipes fuller than our compiler output does. Not tried: hand-written SASS.
+- **TESS on the RTX 4090.** 92.6% to 102.1% at one job, 89.4% to 94.0% over a tape. A block of 2 to 38 s spends
+  about 1.4 s on the table first, and SRBMiner's faster screen shows here too.
 - **RX 7900 XTX.** 110% to 113% of suprminer on one PC with the Kepler table; the faster card of the two PCs
   has only run the older build (91.7%).
 - **Intel Arc.** No NEB miner lists Arc. The device code needs nothing Arc lacks; there is no core yet.
