@@ -2182,6 +2182,21 @@ jobs:
             exit 1
           fi
 
+      # The kernels above built again under PYTHONHASHSEED 1 and 2 must have the same hashes (sm86/seeds.py): a hand
+      # body whose choices followed a set's order would build another kernel, or none, on some machines.
+      - name: Check the kernels do not depend on the hash seed
+        continue-on-error: true
+        shell: bash
+        run: |
+          rc=0
+          python3 earn/native/quantus/cuda/sm86/seeds.py nvcc nvdisasm "$GITHUB_WORKSPACE/earn/native/quantus/build" sm_75 sm_86 sm_89 sm_120 || rc=$?
+          if [ "$rc" != 0 ]; then
+            msg="a patched kernel's hash changed with PYTHONHASHSEED on $RUNNER_OS: the lines above say which. Some machines would build another kernel, or none."
+            echo "::error::$msg"
+            echo "**Error:** $msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - name: Build the addon
         shell: bash
         run: QC_SM75_DIR="$GITHUB_WORKSPACE/earn/native/quantus/build/sm75" QC_SM86_DIR="$GITHUB_WORKSPACE/earn/native/quantus/build/sm86" QC_SM89_DIR="$GITHUB_WORKSPACE/earn/native/quantus/build/sm89" QC_SM120_DIR="$GITHUB_WORKSPACE/earn/native/quantus/build/sm120" CUDA_HOME=/usr/local/cuda bash earn/native/quantus/cuda/build.sh
@@ -2462,6 +2477,20 @@ jobs:
           python3 earn/native/quantus/cuda/sm86/build.py nvcc nvdisasm "$GITHUB_WORKSPACE/earn/native/quantus/build/sm120" --arch sm_120 || rc=$?
           if [ "$rc" != 0 ] || [ ! -f earn/native/quantus/build/sm120/qc_sm120_cubin.h ]; then
             msg="no patched RTX 50 kernel: sm86/build.py --arch sm_120 failed with CUDA 13 on $RUNNER_OS (exit $rc). quantus_cuda_cu13.node is built without it and RTX 50 cards run the compiled kernel. The step's log says which check failed."
+            echo "::error::$msg"
+            echo "**Error:** $msg" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      # As in the 12.8 job: the RTX 50 hand body (sm120/full120.py) built again under PYTHONHASHSEED 1 and 2.
+      - name: Check the kernel does not depend on the hash seed
+        continue-on-error: true
+        shell: bash
+        run: |
+          rc=0
+          python3 earn/native/quantus/cuda/sm86/seeds.py nvcc nvdisasm "$GITHUB_WORKSPACE/earn/native/quantus/build" sm_120 || rc=$?
+          if [ "$rc" != 0 ]; then
+            msg="the patched RTX 50 kernel's hash changed with PYTHONHASHSEED (CUDA 13) on $RUNNER_OS: the lines above say how. Some machines would build another kernel, or none."
             echo "::error::$msg"
             echo "**Error:** $msg" >> "$GITHUB_STEP_SUMMARY"
             exit 1
