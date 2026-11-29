@@ -14,7 +14,7 @@ const full = read('sm120', 'full120.py');
 
 describe('RTX 50 hand body: the build', () => {
   test('build.py builds it for sm_120 with CUDA 13 by default, and keeps the older kernels behind flags', () => {
-    expect(build).toContain('HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1+i3:1+i4:1+reuse:1"');
+    expect(build).toContain('HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1+i3:1+i4:1+reuse:1+imx:12+sq3:1"');
     expect(build).toContain('hand120 = a.arch == "sm_120" and (explicit or (cu13 and "-DQC_HAND120=0" not in a.defs');
     // fr:1 (since 28 Nov 2026) builds qc_hand_all, QC_HAND75 3
     expect(build).toContain('flags = [f for f in flags if not f.startswith("-DQC_RED=")] + ["-DQC_HAND75=%d" % (3 if fr else 2), "-DQC_COMPACT=2"]');

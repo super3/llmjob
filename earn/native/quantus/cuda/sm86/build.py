@@ -80,7 +80,10 @@ HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1
 # Since 29 Nov 2026 (q8-nv) also i4, the other two-source forms (a negated carry in, an immediate) as IADD / IADD.X
 # (11 more), and reuse, the operand reuse flags: +0.3-0.4% on two RTX 5070s and two RTX 5060s. On sm_120 an IADD
 # holds the ALU one cycle against two for any IADD3 or IMAD.WIDE, and the body is ALU-bound (quantus-ledger.md).
-HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1+i3:1+i4:1+reuse:1"
+# Since 29 Nov 2026 also imx:12 (the layer's folds and counts, IMAD.X on Ada, as IADD.X) and sq3 (full rounds' S-box
+# outputs handed to the layer as three words, the fold's corrections made there): fewer carry inputs, which is what
+# the adds' ALU time tracks on sm_120.
+HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1+i3:1+i4:1+reuse:1+imx:12+sq3:1"
 ARCHS = {"sm_75": (FLAGS_SM75, "RTX 20"), "sm_86": (FLAGS, "RTX 30"), "sm_89": (FLAGS_SM89, "RTX 40"), "sm_120": (FLAGS_SM120, "RTX 50")}
 
 
