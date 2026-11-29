@@ -252,6 +252,9 @@ class Machine:
         if o in ('IMAD', 'IMAD.IADD'):
             self.setr(a[0].n, self.get(a[1]) * self.get(a[2]) + self.get(a[3]))
             return None
+        if o == 'IMAD.HI.U32':
+            self.setr(a[0].n, ((self.get(a[1]) * self.get(a[2])) >> 32) + self.get(a[3]))
+            return None
         if o == 'MOV':
             self.setr(a[0].n, self.get(a[1]))
             return None

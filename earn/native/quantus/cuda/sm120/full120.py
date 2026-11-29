@@ -497,6 +497,44 @@ def split_adds(code, mask, blocks=0):
     return out, n
 
 
+WIDE0_RE = re.compile(r"IMAD\.WIDE\.U32 R(\d+), (R\d+), (R\d+), RZ$")
+
+
+def split_wides(code, blocks=0):
+    """hl=1 (q8-nv): an IMAD.WIDE.U32 with no addend and no carry out as IMAD (low word) + IMAD.HI.U32 (high word).
+    On sm_120 a WIDE holds the ALU two of its four multiplier cycles (lab, 29 Nov), and the hand body is ALU-bound
+    with the multiplier about a fifth below it; whether IMAD.HI holds the ALU is what the trial measures.
+    hlb: blocks to leave alone (1 S, 2 E, 4 partial rounds). The half that would clobber a source goes last."""
+    out, n = [], 0
+    for x in code:
+        t, unit, b = x
+        m = WIDE0_RE.match(t)
+        skip = any(blocks & k and (b == v or (v == "P" and b.startswith("P"))) for k, v in SP_BLOCKS.items())
+        if not m or skip:
+            out.append(x)
+            continue
+        d, a, bb = int(m[1]), m[2], m[3]
+        srcs = (int(a[1:]), int(bb[1:]))
+        lo = ["IMAD R%d, %s, %s, RZ" % (d, a, bb), "M", b]
+        hi = ["IMAD.HI.U32 R%d, %s, %s, RZ" % (d + 1, a, bb), "M", b]
+        if d in srcs and d + 1 in srcs:
+            out.append(x)
+            continue
+        out += [hi, lo] if d in srcs else [lo, hi]
+        n += 1
+    return out, n
+
+
+def enc_imad(t):
+    """IMAD / IMAD.HI.U32 words for sm_120 (CUDA 13's own: opcode 0x224 with bit 73, 0x227; c at 64)."""
+    m = re.fullmatch(r"(IMAD|IMAD\.HI\.U32) R(\d+), R(\d+), R(\d+), (R\d+|RZ)", t)
+    assert m, t
+    reg = lambda s: 255 if s == "RZ" else int(s[1:])
+    lo = (0x224 if m[1] == "IMAD" else 0x227) | 7 << 12 | int(m[2]) << 16 | int(m[3]) << 24 | int(m[4]) << 32
+    hi = reg(m[5]) | (0x200 if m[1] == "IMAD" else 0) | 7 << 17 | 15 << 23
+    return lo, hi
+
+
 I4_RE = re.compile(r"IADD3\.X (R\d+), (P\d|PT), PT, (R\d+|RZ), (~R\d+|R\d+|RZ|-?0x[0-9a-f]+), RZ, (!?P[0-9T]), !PT$")
 
 
@@ -735,6 +773,9 @@ def run(cubin, out, **opt):
     if OPT.get("sp", 0):
         code, nsp = split_adds(code, OPT["sp"], OPT.get("spb", 0))
         print("sp: %d three-input adds split into two-input pairs" % nsp)
+    if OPT.get("hl", 0):
+        code, nhl = split_wides(code, OPT.get("hlb", 0))
+        print("hl: %d IMAD.WIDE without an addend as IMAD + IMAD.HI" % nhl)
     idx = {b: [i for i, x in enumerate(code) if x[2] == b] for b in F.ORDER}
     stalls, wait, wsb = F.timing(code, idx)
     stalls[-1] = max(stalls[-1], 9)
@@ -835,6 +876,8 @@ def run(cubin, out, **opt):
                 special[a] = x
             elif x.startswith("MOV "):
                 lo, hi = mov_words(x, T)
+            elif x.startswith(("IMAD R", "IMAD.HI.U32 ")) and OPT.get("hl", 0):
+                lo, hi = enc_imad(x)
             elif (x.startswith("IADD ") or x.startswith("IADD.X ")) and (OPT.get("sp", 0) or OPT.get("i4", 0)):
                 lo, hi = enc_iadd(x)
                 if iadd_shape(x) and any(iadd_shape(clean(r["text"])) == iadd_shape(x) for r in rows):
