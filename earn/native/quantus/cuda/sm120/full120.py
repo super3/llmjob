@@ -575,7 +575,14 @@ I4_RE = re.compile(r"IADD3\.X (R\d+), (P\d|PT), PT, (R\d+|RZ), (~R\d+|R\d+|RZ|-?
 
 
 def to_iadd4(t):
-    """sp: any two-source IADD3.X with one carry in and one out as IADD / IADD.X (encoded by enc_iadd)."""
+    """sp or i4=1 (q8-nv): any two-source IADD3.X with one carry in and one out as IADD / IADD.X (encoded by
+    enc_iadd). Also full75.py's IMAD.X d, a, 0x1, c, P and IMAD.X d, RZ, RZ, c, P (imx: adds on Ada's multiplier)
+    as IADD.X d, a, c, P: sm_120 has no such IMAD.X to encode from, and an IADD.X holds its ALU only one cycle."""
+    mx = re.fullmatch(r"IMAD\.X (R\d+), (R\d+|RZ), 0x1, (R\d+|RZ), (!?P[0-6T])", t) or \
+        re.fullmatch(r"IMAD\.X (R\d+), RZ, RZ, (R\d+|RZ), (!?P[0-6T])", t)
+    if mx:
+        g = mx.groups()
+        return "IADD.X %s, %s, %s, %s" % (g if len(g) == 4 else (g[0], g[1], "RZ", g[2]))
     m = I4_RE.match(t)
     if not m:
         return None
