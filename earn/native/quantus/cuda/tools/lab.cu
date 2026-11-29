@@ -166,6 +166,20 @@ LAB(s_w0_cc, XDECL, SLOOP { SW0(k); CC(k + 1, k + 3); }, REND)
 LAB(s_w0_xc_t3, XDECL, SLOOP { SW0(k); XC(k + 1, k + 3); T3(k + 2, k + 4, k + 6); }, REND)
 LAB(s_w0_cc_t3, XDECL, SLOOP { SW0(k); CC(k + 1, k + 3); T3(k + 2, k + 4, k + 6); }, REND)
 
+// q8-nv: is there a third side on sm_120? FFMA beside IADD3 and beside a WIDE, and a WIDE with an immediate
+// multiplicand (the diagonal products' form) beside IADD3s.
+#define FF(k) asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f[(k) % CH]) : "f"(g[(k) % CH]), "f"(h))
+#define SWI(k) asm volatile("mul.wide.u32 %0, %1, 0x9e3779b9;" : "=l"(w[k]) : "r"((u32)(w[k] >> 32)))
+#define FDECL RDECL float f[CH], g[CH]; float h = __int_as_float(z | 0x3f800000); _Pragma("unroll") for (int k = 0; k < CH; k++) { f[k] = (float)x[k]; g[k] = 0.999f + k * 1e-6f; }
+#define FEND REND _Pragma("unroll") for (int k = 0; k < CH; k++) x[k] += __float_as_int(f[k]);
+LAB(s_ff, FDECL, SLOOP { FF(k); }, FEND)
+LAB(s_ff_t3, FDECL, SLOOP { FF(k); T3(k + 2, k + 4, k + 6); }, FEND)
+LAB(s_ff_2t3, FDECL, SLOOP { FF(k); FF(k + 4); T3(k + 2, k + 4, k + 6); T3(k + 5, k + 1, k + 3); }, FEND)
+LAB(s_w0_ff, FDECL, SLOOP { SW0(k); FF(k); }, FEND)
+LAB(s_w0_2ff, FDECL, SLOOP { SW0(k); FF(k); FF(k + 4); }, FEND)
+LAB(s_wi, RDECL, SLOOP { SWI(k); }, REND)
+LAB(s_wi_2t3, RDECL, SLOOP { SWI(k); T3(k + 2, k + 4, k + 6); T3(k + 5, k + 1, k + 3); }, REND)
+
 #define FLOOP _Pragma("unroll") for (int i = 0; i < 12; i++)
 LAB(f_mul, , FLOOP { s[i] = qc_mul(s[i], s[(i + 5) % 12]); }, )
 LAB(f_sqr, , FLOOP { s[i] = qc_sqr(s[i]); }, )
@@ -197,7 +211,7 @@ int main(int argc, char **argv) {
   std::vector<u64> ho((size_t)blocks * threads);
   Probe probes[] = {{"s_w0", s_w0, 64}, {"s_wa", s_wa, 64}, {"s_p1", s_p1, 64}, {"s_c1", s_c1, 64}, {"s_31", s_31, 64}, {"s_w0_p1", s_w0_p1, 64}, {"s_w0_p2", s_w0_p2, 64}, {"s_w0_p3", s_w0_p3, 64}, {"s_w0_p4", s_w0_p4, 64}, {"s_w0_p6", s_w0_p6, 64}, {"s_w0_c1", s_w0_c1, 64}, {"s_w0_c2", s_w0_c2, 64}, {"s_w0_c3", s_w0_c3, 64}, {"s_w0_31", s_w0_31, 64}, {"s_w0_32", s_w0_32, 64}, {"s_wa_p2", s_wa_p2, 64}, {"s_wa_p4", s_wa_p4, 64}, {"s_wa_c2", s_wa_c2, 64},
                     {"s_64", s_64, 64}, {"s_128", s_128, 64}, {"s_64c", s_64c, 64}, {"s_w0_641", s_w0_641, 64}, {"s_w0_642", s_w0_642, 64}, {"s_w0_644", s_w0_644, 64}, {"s_w0_128", s_w0_128, 64}, {"s_w0_64c", s_w0_64c, 64}, {"s_w0_im2", s_w0_im2, 64}, {"s_w0_im4", s_w0_im4, 64}, {"s_w0_33", s_w0_33, 64},
-                    {"s_p2", s_p2, 64}, {"s_t3", s_t3, 64}, {"s_31_p1", s_31_p1, 64}, {"s_31_p2", s_31_p2, 64}, {"s_32_p2", s_32_p2, 64}, {"s_w0_31_p1", s_w0_31_p1, 64}, {"s_w0_31_p2", s_w0_31_p2, 64}, {"s_w0_32_p2", s_w0_32_p2, 64}, {"s_wa_31_p2", s_wa_31_p2, 64}, {"s_hi", s_hi, 64}, {"s_lo", s_lo, 64}, {"s_hi_t3", s_hi_t3, 64}, {"s_hi_2t3", s_hi_2t3, 64}, {"s_lo_t3", s_lo_t3, 64}, {"s_lohi_2t3", s_lohi_2t3, 64}, {"s_w0_2t3", s_w0_2t3, 64}, {"s_w0_3t3", s_w0_3t3, 64}, {"s_lohi_3t3", s_lohi_3t3, 64}, {"s_xc", s_xc, 64}, {"s_cc", s_cc, 64}, {"s_xc_t3", s_xc_t3, 64}, {"s_cc_t3", s_cc_t3, 64}, {"s_xc_2t3", s_xc_2t3, 64}, {"s_cc_2t3", s_cc_2t3, 64}, {"s_w0_xc", s_w0_xc, 64}, {"s_w0_cc", s_w0_cc, 64}, {"s_w0_xc_t3", s_w0_xc_t3, 64}, {"s_w0_cc_t3", s_w0_cc_t3, 64},
+                    {"s_p2", s_p2, 64}, {"s_t3", s_t3, 64}, {"s_31_p1", s_31_p1, 64}, {"s_31_p2", s_31_p2, 64}, {"s_32_p2", s_32_p2, 64}, {"s_w0_31_p1", s_w0_31_p1, 64}, {"s_w0_31_p2", s_w0_31_p2, 64}, {"s_w0_32_p2", s_w0_32_p2, 64}, {"s_wa_31_p2", s_wa_31_p2, 64}, {"s_hi", s_hi, 64}, {"s_lo", s_lo, 64}, {"s_hi_t3", s_hi_t3, 64}, {"s_hi_2t3", s_hi_2t3, 64}, {"s_lo_t3", s_lo_t3, 64}, {"s_lohi_2t3", s_lohi_2t3, 64}, {"s_w0_2t3", s_w0_2t3, 64}, {"s_w0_3t3", s_w0_3t3, 64}, {"s_lohi_3t3", s_lohi_3t3, 64}, {"s_xc", s_xc, 64}, {"s_cc", s_cc, 64}, {"s_xc_t3", s_xc_t3, 64}, {"s_cc_t3", s_cc_t3, 64}, {"s_xc_2t3", s_xc_2t3, 64}, {"s_cc_2t3", s_cc_2t3, 64}, {"s_w0_xc", s_w0_xc, 64}, {"s_w0_cc", s_w0_cc, 64}, {"s_w0_xc_t3", s_w0_xc_t3, 64}, {"s_w0_cc_t3", s_w0_cc_t3, 64}, {"s_ff", s_ff, 64}, {"s_ff_t3", s_ff_t3, 64}, {"s_ff_2t3", s_ff_2t3, 64}, {"s_w0_ff", s_w0_ff, 64}, {"s_w0_2ff", s_w0_2ff, 64}, {"s_wi", s_wi, 64}, {"s_wi_2t3", s_wi_2t3, 64},
                     {"f_mul", f_mul, 12}, {"f_sqr", f_sqr, 12}, {"f_sbox", f_sbox, 12} LAB_EXTRA_LIST};
   for (auto &t : probes) {
     if (strncmp(t.name, pre, strlen(pre))) continue;
