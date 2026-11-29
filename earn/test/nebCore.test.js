@@ -391,7 +391,7 @@ describe('verifyCore', () => {
 
   test('a missed hit, an extra hit, a wrong evaluated count and no overflow each fail', async () => {
     const missed = bent((c, real) => { c.scan = async (w) => { const r = await real.scan(w); return Object.assign(r, { hits: r.hits.subarray(4) }); }; });
-    let r = await nc.verifyCore(missed, quick);
+    let r = await nc.verifyCore(missed, Object.assign({}, quick, { exactCount: 1024 }));
     expect(r.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(expect.arrayContaining(['exact', 'top', 'overflow']));
 
     const moved = bent((c, real) => {
@@ -401,7 +401,9 @@ describe('verifyCore', () => {
         return res;
       };
     });
-    r = await nc.verifyCore(moved, Object.assign({}, quick, { bigCount: 4096 }));
+    // 1,024 nonces a stretch: at 128 about 3.7 attempts are evaluated (2.9%), and about 1 run in 40 found none to
+    // move, so the exact check passed and the test failed.
+    r = await nc.verifyCore(moved, Object.assign({}, quick, { bigCount: 4096, exactCount: 1024 }));
     expect(r.checks.find((c) => c.name === 'exact').ok).toBe(false);
     expect(r.checks.find((c) => c.name === 'big')).toMatchObject({ ok: false, detail: expect.stringMatching(/ [1-9]\d* wrong /) });
 
