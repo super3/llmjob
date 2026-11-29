@@ -47,6 +47,10 @@ extern "C" {
 #ifndef NB_SCAN_TOP
 #define NB_SCAN_TOP false
 #endif
+// 1: nbk_scan reads one word a sample, its live byte and its row together (neb_kernel.h, nebk_screen_w).
+#ifndef NB_SCAN_W
+#define NB_SCAN_W 0
+#endif
 #ifndef NB_LEAN_BELOW
 #define NB_LEAN_BELOW 150
 #endif
@@ -139,7 +143,7 @@ extern "C" {
 // top-word ticket (nebk_ticket) here, 75 registers against 56 (14.6), and with launch bounds to keep 4 blocks an
 // SM (13.2).
 __global__ void nbk_scan(NebScan S, const unsigned short *live, const unsigned char *alive, const nu32 *pairs,
-                         const nu32 *triples, nu32 *hits, nu64 *total) {
+                         const nu32 *triples, nu32 *hits, nu64 *total, const nu32 *lw) {
   __shared__ nu32 n;
   __shared__ NebCand list[NB_THREADS * NB_ROUND];
   const nu32 gid = NB_GID, mask = NB_THREADS * NB_ROUND - 1u;
@@ -150,7 +154,11 @@ __global__ void nbk_scan(NebScan S, const unsigned short *live, const unsigned c
     if (gid < S.threads) {
       for (nu32 r = 0; r < NB_ROUND && it + r < S.iters; r++) {
         NebCand c;
+#if NB_SCAN_W
+        if (nebk_screen_w(S.start + gid + (it + r) * S.threads, &S, lw, &c)) list[NEB_ATOMIC_INC(&n) & mask] = c;
+#else
         if (nebk_screen(S.start + gid + (it + r) * S.threads, &S, live, alive, &c)) list[NEB_ATOMIC_INC(&n) & mask] = c;
+#endif
       }
     }
     __syncthreads();
@@ -429,6 +437,7 @@ struct NbSlot {
   nu32 *d_mask = NULL;       // the same on the card, for the triple build
   unsigned short *d_live = NULL;
   unsigned char *d_alive = NULL;
+  nu32 *d_lw = NULL;         // nbk_scan's words: the live byte << 16 | the row (NB_SCAN_W)
   short *d_conv = NULL;
   nu32 *d_tag = NULL;
   signed char *d_d5 = NULL, *d_x5 = NULL;
@@ -506,7 +515,8 @@ extern "C" const char *nb_vendor(void) { return NB_VENDOR; }
 
 // Frees a slot's model. The card's triple buffer stays, for the next model.
 static void nb_free_model(NbSlot *s) {
-  G(Free)(s->d_live); G(Free)(s->d_alive); G(Free)(s->d_conv); G(Free)(s->d_tag);
+  G(Free)(s->d_live); G(Free)(s->d_alive); G(Free)(s->d_conv); G(Free)(s->d_tag); G(Free)(s->d_lw);
+  s->d_lw = NULL;
   G(Free)(s->d_d5); G(Free)(s->d_x5); G(Free)(s->d_zero5); G(Free)(s->d_table);
   G(Free)(s->d_mask); G(Free)(s->d_meta); G(Free)(s->d_moff); G(Free)(s->d_bcount); G(Free)(s->d_gt); G(Free)(s->d_recs);
   s->d_mask = NULL; s->d_meta = NULL; s->d_moff = NULL; s->d_bcount = NULL; s->d_gt = NULL; s->d_recs = NULL;
@@ -1226,11 +1236,17 @@ extern "C" int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *s
   NB_TRY(G(Memset)(c->d_hits + NB_MAX_HITS + 1, 0, 4), "clearing the ties");
   NB_TRY(G(Memset)(c->d_total, 0, 8), "clearing the candidate count");
   // The live bytes say which live samples the triple table covers, so they follow the table.
-  if (s->alive_rows != s->t_rows) {
+  if (s->alive_rows != s->t_rows || (NB_SCAN_W && !s->d_lw)) {
     std::vector<unsigned char> alive(s->n);
     for (uint32_t i = 0; i < s->n; i++)
       alive[i] = !s->live[i] ? 0 : (s->live[i] > s->dense ? NEBK_SPARSE : (s->t_rows && s->live[i] > s->t_rows ? NEBK_OUT : 1));
     NB_TRY(G(Memcpy)(s->d_alive, alive.data(), alive.size(), G(MemcpyHostToDevice)), "the live samples");
+    if (NB_SCAN_W) {
+      std::vector<nu32> lw(s->n);
+      for (uint32_t i = 0; i < s->n; i++) lw[i] = ((nu32)alive[i] << 16) | s->live[i];
+      if (!s->d_lw) NB_TRY(G(Malloc)((void **)&s->d_lw, (size_t)s->n * 4), "memory for the live words");
+      NB_TRY(G(Memcpy)(s->d_lw, lw.data(), lw.size() * 4, G(MemcpyHostToDevice)), "the live words");
+    }
     s->alive_rows = s->t_rows;
   }
   // Which scan kernel: by the share of nonces that will be candidates on this model. `plain` is the share the
@@ -1312,7 +1328,7 @@ extern "C" int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *s
       if (!S.threads || !S.iters) continue;
       S.blocks = nb_blocks(S.threads);
       if (lean) nbk_lean<<<S.blocks, NB_THREADS, (s->n + 15u) & ~15u>>>(S, s->d_live, s->d_alive, s->d_table, c->d_tri, c->d_cand, s->d_recs, s->d_bcount, c->d_hits, c->d_total);
-      else nbk_scan<<<nb_blocks(S.threads), NB_THREADS>>>(S, s->d_live, s->d_alive, s->d_table, c->d_tri, c->d_hits, c->d_total);
+      else nbk_scan<<<nb_blocks(S.threads), NB_THREADS>>>(S, s->d_live, s->d_alive, s->d_table, c->d_tri, c->d_hits, c->d_total, s->d_lw);
     }
     if (s->nsparse && ++since == s->flush) {
       third();

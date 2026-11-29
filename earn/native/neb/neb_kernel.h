@@ -372,6 +372,49 @@ NEB_DEV nu32 nebk_third_rec(nu32 nonce, const nu32 *key, const nu32 *u, const Ne
   return c - S->dense - 1u;
 }
 
+// The same as nebk_screen from one word a sample (lw): its live byte in the high half and its row in the low one. A
+// sum of 16 such words is the bytes' sum in its high half (rows are under 2^12, so their sum stays in the low half),
+// and the rows of a candidate are the words it already read: on a TESS model, where 4 nonces in 10 are candidates,
+// looking them up again cost a second pass of 16 loads.
+NEB_DEV nu32 nebk_screen_w(nu32 nonce, const NebScan *S, const nu32 *lw, NebCand *out) {
+  nu32 key[8], u[16];
+  nebk_key(S->pre, S->tail, nonce, S->one, key);
+  nebk_chacha8(key, S->one, u);
+  nu32 sum = 0;
+  for (int j = 0; j < NEBK_NB; j++) {
+    u[j] = lw[NEB_MULHI(u[j], S->n)];
+    sum += u[j];
+  }
+  if (!nebk_pass(sum >> 16, S)) return 0;
+  nu32 a = 0, b = 0, c = 0, cnt = 0;
+  for (int j = 0; j < NEBK_NB; j++) {
+    const nu32 r = u[j] & 0xffffu;
+    if (r) {
+      if (cnt == 0) a = r;
+      else if (cnt == 1) b = r;
+      else c = r;
+      cnt++;
+    }
+  }
+  nu32 entry;
+  if (cnt <= S->max_live) {
+    const nu32 p = a < b ? a : b, q = a < b ? b : a;
+    entry = S->max_live >= 2u ? nebk_entry(p, q) : q;
+  } else if (cnt == 3u && a <= S->t_rows && b <= S->t_rows && c <= S->t_rows) {
+    nu32 t;
+    if (a > b) { t = a; a = b; b = t; }
+    if (b > c) { t = b; b = c; c = t; }
+    if (a > b) { t = a; a = b; b = t; }
+    entry = NEBK_TRIPLE | nebk_entry3(a - 1u, b - 1u, c - 1u);
+  } else {
+    return 0;
+  }
+  out->nonce = nonce;
+  out->entry = entry;
+  for (int i = 0; i < 8; i++) out->key[i] = key[i];
+  return 1;
+}
+
 // One nonce. Nearly every nonce is passed over, so the count of live samples comes from the byte table alone, and
 // the rows are looked up only for the few that stay. Returns 1 and fills *out when the attempt is one to
 // evaluate, else 0.

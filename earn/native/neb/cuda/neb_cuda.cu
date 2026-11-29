@@ -31,6 +31,12 @@
 #ifndef NB_SCAN_TOP
 #define NB_SCAN_TOP true
 #endif
+// And it reads one word a sample, the live byte and the row together, so a candidate's rows need no second pass
+// (neb_kernel.h, nebk_screen_w): TESS with its table 15.79-15.95 G nonces/s against 15.40-15.43, TESS alone 18.5-18.6
+// against 18.0 (rig01, 29 Nov 2026).
+#ifndef NB_SCAN_W
+#define NB_SCAN_W 1
+#endif
 // The triple build keeps a tile's rows a in shared memory (neb_host.inc, nbk_triple).
 #ifndef NB_TRIPLE_NEAR
 #define NB_TRIPLE_NEAR 1
