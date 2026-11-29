@@ -1186,17 +1186,22 @@ extern "C" int nb_build_triples(nb_core *c, int slot, uint32_t rows, uint64_t ma
     uint64_t room = free_b > NB_TRIPLE_RESERVE ? free_b - NB_TRIPLE_RESERVE : 0;
     // On Windows the free memory the driver reports does not all come in one piece: an RTX 4090 with 23 GB free
     // would not give 21 GB at once (29 Nov 2026). Each refusal takes a sixteenth off, up to eight times.
+    // The buffer takes a twelfth more than this table: the next table (the other dataset's is often a little
+    // larger) then fits it as it is. Freed and taken again, an 18 GB buffer cost about 3.5 s on Windows (rig01, 29 Nov
+    // 2026). All the room was too much there: the driver backs it with the system's commit, and other programs then
+    // failed to start.
     for (int tries = 0;; tries++) {
       while (rows && need(rows) > room) rows--;
       if (!rows) return 0;
-      const nb_err e = G(Malloc)((void **)&c->d_tri, (size_t)need(rows));
+      const uint64_t want = std::min<uint64_t>(room, need(rows) + need(rows) / 12);
+      const nb_err e = G(Malloc)((void **)&c->d_tri, (size_t)want);
       if (e == G(Success)) break;
       c->d_tri = NULL;
       if (tries == 8) return nb_fail(err, errlen, "memory for the triple table", e);
       G(GetLastError)();
       room -= room / 16;
     }
-    c->tri_bytes = need(rows);
+    c->tri_bytes = std::min<uint64_t>(room, need(rows) + need(rows) / 12);
   }
   const uint64_t npairs = (uint64_t)rows * (rows + 1) / 2;
   const nu32 per = (nu32)words_out(rows);

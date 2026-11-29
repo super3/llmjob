@@ -168,3 +168,4 @@ __global__ void nbk_third_w(NebScan S, NebRows R, const nu32 *pairs, const short
     nebk_ticket(&S, rec.nonce, rec.key, myD, hits, NB_LEAN_TOP);
   }
 }
+

@@ -105,7 +105,7 @@
 // Sparse rows (off by default, NB_SPARSE_MAX in neb_host.inc) are done a warp a record from the gathered rows
 // (cuda/neb_third_w.inc). On the recorded Kepler model with sparse rows of at most 2,000 entries (rig01, 29 Nov 2026):
 // the buckets took 28 ms of a 2^30-nonce scan against 63 ms with nbk_third (31 ms without the vector loads of the
-// slots, 48 ms with every lane's runs padded alike), and reading the rows themselves instead of the gathered rows took
+// slots, 48 ms with every lane's runs padded alike, 63 ms with the lanes splitting each run slot by slot), and reading the rows themselves instead of the gathered rows took
 // 8.0 ms against 4.3 at 700 entries. Still a loss: 891 MH/s evaluated against 1,018 without sparse rows.
 #ifndef NB_THIRD_WARP
 #define NB_THIRD_WARP 2
