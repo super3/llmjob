@@ -1016,8 +1016,10 @@ def allocate(blocks, pre, avail, npred=7):
                 return None
             return loc[gn] + (1 if c.endswith('.1') else 0)
 
+        nbk = OPT.get('bankm', 2)        # bankm=4 (q8-nv, a trial): four banks, register number mod 4
+
         def bank_cost(gn, a, b):
-            cost = [0, 0]
+            cost = [0] * nbk
             for i, k, srcs in rd.get(gn, ()):
                 if not (a <= i <= b):
                     continue
@@ -1031,8 +1033,8 @@ def allocate(blocks, pre, avail, npred=7):
                     seen.add(r)
                     if pair:
                         seen.add(r + 1)
-                for par in (0, 1):
-                    m = sum(1 for r in seen if r % 2 == par)
+                for par in range(nbk):
+                    m = sum(1 for r in seen if r % nbk == par)
                     cost[par] += m * m
             return cost
 
@@ -1060,8 +1062,8 @@ def allocate(blocks, pre, avail, npred=7):
                 loc[gn] = r
             else:
                 # a single goes where its pair partner is taken anyway, so whole pairs stay free
-                bc = bank_cost(gn, a, b) if OPT['bank'] else [0, 0]
-                r = next((r for r in sorted(busy, key=lambda r: (bc[r % 2], (r ^ 1) in busy and free(busy, r ^ 1, a, b), r))
+                bc = bank_cost(gn, a, b) if OPT['bank'] else [0] * nbk
+                r = next((r for r in sorted(busy, key=lambda r: (bc[r % nbk], (r ^ 1) in busy and free(busy, r ^ 1, a, b), r))
                           if free(busy, r, a, b)), None)
                 if r is None:
                     raise RuntimeError('out of registers in %s at %d (%s)' % (name, a, gn))
