@@ -359,16 +359,19 @@ def build(c, cbase=None):
         Hi = g.add64("H", hx(ref.RC_T0[i] >> 32))
         g.dmul(S[i], i, Li, Hi, out=S[i])
     g.sub = 0
+    # sq3=1 (full75.py's, q8-nv on sm_120): a full round's S-box hands the layer three words, the high sum's
+    # carries counted into the third, and the layer takes the fold's corrections (with imx bit 4, as IADD.X here)
+    C = ["%%s%dc" % i for i in range(12)] if OPT.get("sq3", 0) else None
     g.block = "S"
     for i in range(12):
         g.sub = i // OPT["sbatch"]
-        g.sbox(S[i], out=S[i])
+        g.sbox(S[i], out=S[i], cnt=C[i] if C else None)
     g.sub = 0
     g.block = "Sx"
     g.emit("ISETP.NE.AND $pe, PT, %cnt, 0xf, PT")
     g.emit("@!$pe BRA .EXIT")
     g.block = "E"
-    g.ext(S)
+    g.ext(S, C)
     g.sub = 0
     g.block = "Ex"
     g.emit("IADD3 %cnt, %cnt, 0x1, RZ")
@@ -380,6 +383,10 @@ def build(c, cbase=None):
     g.emit("@!$xb BRA .P")
     g.emit("@$xc BRA .S")
     g.emit("IADD3 %%rcp, RZ, 0x%x, RZ" % c["seq"])
+    if C:
+        # the one layer that follows a layer takes two-word inputs (its table row is left alone): counts zero
+        for i in range(12):
+            g.emit("IADD3 %s, RZ, 0x0, RZ" % C[i])
     g.emit("BRA .E")
     return g, S
 
@@ -763,6 +770,14 @@ def run(cubin, out, **opt):
     pre = {}
     for i in range(12):
         pre[S[i][0][1:]], pre[S[i][1][1:]] = home[i]
+    F.CNT_CELLS.clear()
+    F.CNT_REGS[0] = None
+    if OPT.get("sq3", 0):
+        assert not OPT.get("fr", 0), "sq3=1 is not built with fr=1 here"
+        F.CNT_REGS[0] = sorted(avail)[-36:-24]
+        for i in range(12):
+            pre["s%dc" % i] = F.CNT_REGS[0][i]
+            F.CNT_CELLS.add("s%dc" % i)
     F.IO_CELLS.clear()
     fr = OPT.get("fr", 0)
     if fr:
@@ -796,6 +811,12 @@ def run(cubin, out, **opt):
         blocks["ent"].append(gen.V("BRA .EXIT", "ent"))     # a card diagnostic: the last layer and the return only
     code = [[canon(hand.lower(o.text, loc)), o.unit, b] for b in F.ORDER[:-1] for o in blocks[b]]
     moves = []
+    if F.CNT_REGS[0]:
+        # sq3=1: the last S-boxes' outputs are three words; the fold's two corrections are made here
+        for i in range(12):
+            lo, hi, cn = home[i][0], home[i][1], F.CNT_REGS[0][i]
+            code.append(["IADD3.X R%d, PT, PT, R%d, -0x2, R%d, !PT, !PT" % (hi, hi, cn), "A", "exit"])
+            code.append(["IADD3.X R%d, P0, PT, R%d, ~R%d, RZ, PT, !PT" % (lo, lo, cn), "A", "exit"])
     for i in range(0 if fr else 12):
         for h in range(2):
             for dst in info["out"][i][h]:
@@ -882,6 +903,8 @@ def run(cubin, out, **opt):
     if OPT.get("kf", 0):
         assert OPT["sum2"] and OPT.get("kt", 0), "kf=1 here needs sum2=1 and kt=1"
         cpatch = F.kf_consts(CONSTS[0])
+        if OPT.get("sq3", 0):
+            cpatch.update(F.sq3_consts(CONSTS[0], cpatch))
         # nothing outside this function may read constant bank 3 through a register, or at the patched offsets
         for r in rows:
             if entry <= r["addr"] <= ret or "c[0x3]" not in r["text"]:
