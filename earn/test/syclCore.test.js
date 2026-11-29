@@ -353,7 +353,7 @@ describe('what the first run on hardware set', () => {
     expect(HOST).toContain('bool fold_is_frag(int f) {\n  return f == kXmx8F || f == kXmx8FEmu || f == kXmx8R || f == kXmx8REmu || f == kXmx8W || f == kXmx8WEmu || f == kXmx16F\n         || f == kXmx16FEmu;\n}');
     // The fold is settled before the band is: pick_fold comes first in create.
     const create = slice(HOST, 'extern "C" void *pearl_host_create_checked(', '\n}\n');
-    const picked = create.indexOf('if (!pick_fold(ctx, err, err_len)) {');
+    const picked = create.indexOf('if (!pick_fold(ctx, t_fold.c_str(), err, err_len)) {');
     expect(picked).toBeGreaterThan(0);
     expect(picked).toBeLessThan(create.indexOf('const uint64_t share ='));
     // 16 MiB at the mainnet k: 32 rows of 2048 bytes a row window.
@@ -809,7 +809,7 @@ describe('the card\'s memory, from the core', () => {
   // The AMD builds set it too: on Windows nothing else reports an AMD card's
   // memory either, so every Windows Radeon read 0 of 0 on the board (13 Nov).
   test('the Intel and AMD builds set the define, the CUDA builds do not', () => {
-    expect(BUILD_SH).toContain('-DNAPI_DISABLE_CPP_EXCEPTIONS -DNAPI_VERSION=8 -DPEARL_HOST_MEM_INFO \\\n');
+    expect(BUILD_SH).toContain('-DNAPI_DISABLE_CPP_EXCEPTIONS -DNAPI_VERSION=8 -DPEARL_HOST_MEM_INFO -DPEARL_HOST_FOLD \\\n');
     const blocks = GYP.split(/\n\s*\["OS==/).slice(1);
     expect(blocks).toHaveLength(4);
     expect(blocks.map((b) => /"defines": \[ "PEARL_HOST_MEM_INFO"[ ,]/.test(b))).toEqual([false, true, true, false]);
@@ -855,5 +855,52 @@ describe('the card\'s memory, from the core', () => {
     ]);
     expect(AMD_HOST.match(/ctx->memTotal = /g)).toHaveLength(1);
     expect(AMD_HOST.match(/ctx->memUsed = /g)).toHaveLength(1);
+  });
+});
+
+// The miner opens an Intel card again on a safer fold after one of its hits
+// came out wrong (pearlMiner's _intelFallback), so it must be able to ask one
+// card for a fold without the variables, which every card reads.
+describe('a card\'s fold, asked for by the miner', () => {
+  const GYP = read(NATIVE, 'binding.gyp');
+
+  test('the binding reads fold and seqp, and asks only an Intel build (PEARL_HOST_FOLD)', () => {
+    expect(CORE).toContain('if (fo.IsString()) want_fold = fo.As<Napi::String>().Utf8Value();');
+    expect(CORE).toContain('if (sq.IsNumber()) want_seqp = sq.As<Napi::Number>().Int32Value();');
+    expect(statements(slice(CORE, '#ifdef PEARL_HOST_FOLD\n  ctx_ =', '#endif'))).toEqual([
+      '#ifdef PEARL_HOST_FOLD',
+      'ctx_ = pearl_host_create_fold(&profile, check_hits, &untested_, want_fold.c_str(), want_seqp, err, sizeof(err));',
+      '#else',
+      '(void)want_seqp;',
+      'ctx_ = pearl_host_create_checked(&profile, check_hits, &untested_, err, sizeof(err));',
+      '#endif',
+    ]);
+    // Declared outside the block every host defines, as pearl_host_mem_info is.
+    expect(CORE.indexOf('extern "C" void *pearl_host_create_fold(')).toBeLessThan(CORE.indexOf('extern "C" {'));
+    expect(read(SYCL, 'build.sh')).toContain('-DPEARL_HOST_FOLD');
+    const sycl = GYP.split(/\n\s*\["OS==/).slice(1).find((b) => b.startsWith('\'win\' and pearl_backend==\'sycl\'"'));
+    expect(sycl).toContain('"defines": [ "PEARL_HOST_MEM_INFO", "PEARL_HOST_FOLD" ]');
+    expect(GYP.match(/PEARL_HOST_FOLD/g)).toHaveLength(1);
+    expect(read(SYCL, 'pearl_sycl.def')).toMatch(/^ {2}pearl_host_create_fold$/m);
+  });
+
+  test('the host holds the ask for one create, and it wins over the variables', () => {
+    expect(statements(slice(HOST, 'extern "C" void *pearl_host_create_fold(', '\n}\n')).slice(2)).toEqual([
+      't_fold = fold ? fold : "";',
+      't_seqp = seqp;',
+      'void *ctx = pearl_host_create_checked(profile, check_hits, untested, err, err_len);',
+      't_fold.clear();',
+      't_seqp = -1;',
+      'return ctx;',
+      '}',
+    ]);
+    expect(HOST).toContain('const std::string want = asked && *asked ? std::string(asked) : env_str("PEARL_SYCL_FOLD", "auto");');
+    const create = slice(HOST, 'extern "C" void *pearl_host_create_checked(', '\n}\n');
+    expect(create).toContain('    if (t_seqp >= 0 && t_seqp <= 2) {\n      ctx->seqp = t_seqp;\n    } else if (s == "0" || s == "1" || s == "2") {');
+  });
+
+  // The miner turns the set stream off first, so it must see that it is on.
+  test('the fold\'s description says when xmx8w\'s set stream is on', () => {
+    expect(HOST).toContain('(ctx->fold == kXmx8W && ctx->xmxHw && ctx->seqp && ctx->dutyPct >= 100 ? ", set stream " + std::to_string(ctx->seqp) : "")');
   });
 });

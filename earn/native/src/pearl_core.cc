@@ -26,6 +26,11 @@
 // true for that card: a fold wrong on the card makes every share wrong. No NVIDIA
 // card is untested.
 //
+// `fold` and `seqp` ask the Intel host for one fold on this card (a PEARL_SYCL_FOLD name) and for xmx8w's set
+// stream (0, 1 or 2, as PEARL_SYCL_SEQP), over the variables: the miner opens a card again on a safer fold after
+// one of its hits came out wrong (main/pearlMiner.js, _intelFallback). Only the Intel build reads them
+// (PEARL_HOST_FOLD); every other host ignores them.
+//
 // `saltBase`/`saltStride` are this core's slice of the search space. A rig mines
 // with one core per card, and without a slice each of them would search the same
 // operands and find the same shares.
@@ -191,6 +196,14 @@ extern "C" uint32_t pearl_host_card_k_pin(const PearlProfile *profile, int devic
 // The m to mine on `device` when the host lets the core choose: the profile's, or a smaller one whose A' stays in
 // the card's cache (the AMD host: gfx1100 and gfx1101). A share says its own m. The AMD host alone has it.
 extern "C" uint32_t pearl_host_card_m(const PearlProfile *profile, int device);
+#endif
+
+// pearl_host_create_checked with the opener's fold and set stream for this card. Only the Intel host has it:
+// sycl/build.sh and binding.gyp define PEARL_HOST_FOLD for it. `fold` null or "" and `seqp` outside 0 to 2 leave
+// each to the host.
+#ifdef PEARL_HOST_FOLD
+extern "C" void *pearl_host_create_fold(const PearlProfile *profile, bool check_hits, bool *untested,
+                                        const char *fold, int seqp, char *err, size_t err_len);
 #endif
 
 extern "C" {
@@ -390,6 +403,8 @@ PearlCore::PearlCore(const Napi::CallbackInfo &info)
   // PEARL_AMD_K; any other host ignores it.
   uint32_t k_pin = 0;
   bool check_hits = false;
+  std::string want_fold;
+  int want_seqp = -1;
   if (info.Length() > 1 && info[1].IsObject()) {
     Napi::Object o = info[1].As<Napi::Object>();
     Napi::Value v = o.Get("deviceIndex");
@@ -400,6 +415,10 @@ PearlCore::PearlCore(const Napi::CallbackInfo &info)
     if (kp.IsNumber() && kp.As<Napi::Number>().DoubleValue() > 0) k_pin = kp.As<Napi::Number>().Uint32Value();
     Napi::Value ch = o.Get("checkHits");
     check_hits = ch.IsBoolean() && ch.As<Napi::Boolean>().Value();
+    Napi::Value fo = o.Get("fold");
+    if (fo.IsString()) want_fold = fo.As<Napi::String>().Utf8Value();
+    Napi::Value sq = o.Get("seqp");
+    if (sq.IsNumber()) want_seqp = sq.As<Napi::Number>().Int32Value();
     Napi::Value b = o.Get("saltBase");
     if (b.IsNumber()) salt_base_ = (uint64_t)b.As<Napi::Number>().Int64Value();
     Napi::Value st = o.Get("saltStride");
@@ -459,7 +478,12 @@ PearlCore::PearlCore(const Napi::CallbackInfo &info)
   }
   profile_ = profile;
 
+#ifdef PEARL_HOST_FOLD
+  ctx_ = pearl_host_create_fold(&profile, check_hits, &untested_, want_fold.c_str(), want_seqp, err, sizeof(err));
+#else
+  (void)want_seqp;
   ctx_ = pearl_host_create_checked(&profile, check_hits, &untested_, err, sizeof(err));
+#endif
   if (!ctx_) {
     // A missing or too-old CUDA device is the common case. Throwing here surfaces
     // in the host as a clean 'error' rather than a crash, and the host then

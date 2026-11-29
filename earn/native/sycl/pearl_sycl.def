@@ -9,6 +9,7 @@ EXPORTS
   pearl_host_bind_thread
   pearl_host_destroy
   pearl_host_create_checked
+  pearl_host_create_fold
   pearl_host_create
   pearl_host_reseed
   pearl_host_set_job_salted

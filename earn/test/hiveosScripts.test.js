@@ -780,6 +780,51 @@ suite('h-run.sh: updates', () => {
     expect(parseCliArgs(line('').trim().split(/\s+/)).errors).toEqual([]);
   });
 
+  // HiveOS has no field for environment variables. A PEARL_NAME=value word in
+  // Extra config is set in the CLI's environment instead of passed as a flag,
+  // so a flight sheet can pick an Intel card's fold (PEARL_SYCL_FOLD).
+  test('PEARL_ words of Extra config reach the CLI as environment, not arguments', () => {
+    fs.writeFileSync(path.join(pkg, 'llmjob-earn-cli-linux'), '#!/usr/bin/env bash\n'
+      + 'echo "fold=$PEARL_SYCL_FOLD seqp=$PEARL_SYCL_SEQP args=$*"\nexit 0\n', { mode: 0o755 });
+    const r = config({
+      CUSTOM_TEMPLATE: ADDR, CUSTOM_USER_CONFIG: '--mode mining PEARL_SYCL_FOLD=xmx8r PEARL_SYCL_SEQP=0 --region de',
+    });
+    expect(r.status).toBe(0);
+    expect(runOnce().status).toBe(0);
+    expect(logText()).toBe('fold=xmx8r seqp=0 args=--address ' + ADDR + ' --stats-file ' + STATS_PATH
+      + ' --mode mining --region de\n');
+  });
+
+  // An old version's h-run.sh would pass them to its CLI, which stops on an
+  // unknown option, and HiveOS's loop would restart it for ever.
+  test('a rollback to a version that does not set PEARL_ words takes them off the argument line', () => {
+    const inside = path.join(pkg, 'llmjob-earn.conf');
+    const manifest = fs.readFileSync(path.join(pkg, 'h-manifest.conf'), 'utf8')
+      .replace(/^CUSTOM_CONFIG_FILENAME=.*$/m, 'CUSTOM_CONFIG_FILENAME=' + inside);
+    fs.writeFileSync(path.join(pkg, 'h-manifest.conf'), manifest);
+    const line = (env) => '--address ' + ADDR + env + ' --region de\n';
+    const envs = ' PEARL_SYCL_FOLD=xmx8r PEARL_SYCL_SEQP=0';
+    // The old version knows them: the line goes back as it is.
+    exitingCli(1);
+    previous();
+    fs.writeFileSync(inside, line(envs));
+    onTrial();
+    expect(runOnce().status).toBe(1);
+    expect(rolledBack()).toBe(true);
+    expect(fs.readFileSync(inside, 'utf8')).toBe(line(envs));
+    // It does not.
+    fs.rmSync(path.join(pkg, 'old-version'));
+    fs.rmSync(path.join(pkg, '.update-skip'));
+    exitingCli(1);
+    previous();
+    fs.writeFileSync(path.join(pkg + '.prev', 'h-run.sh'), '#!/usr/bin/env bash\n# an older version\n');
+    fs.writeFileSync(inside, line(envs));
+    onTrial();
+    expect(runOnce().status).toBe(1);
+    expect(rolledBack()).toBe(true);
+    expect(fs.readFileSync(inside, 'utf8')).toBe(line(''));
+  });
+
   test('a clean exit on trial is not rolled back', () => {
     exitingCli(0);
     previous();

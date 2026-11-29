@@ -261,6 +261,29 @@ const REPORT_AMD = 'earn/native/amd/README.md, "Testing on real hardware"';
 const ROT_FOLD = { name: 'rotation fold', off: 'noRot', back: 'on the normal kernel', report: REPORT_ROT };
 const STRIP_FOLD = { name: 'strip fold', off: 'noStrips', back: 'at mainnet\'s m (strips off)', report: REPORT_AMD };
 const REPORT_INTEL = 'earn/native/sycl/README.md, "Untested cards"';
+
+// Where an Intel card goes after one of its hits came out wrong (see _intelFallback): the next fold down, by the
+// key of the fold it was on. Each is older, slower and simpler than the one before, and each has been right on an
+// Arc A750 (earn/native/sycl/README.md). On Alchemist: the split fold xmx8w with its set stream, then without it
+// (the stream is the newest part, and the host turns it on by the driver's version), then the ring fold, the
+// fragment fold, the first fold, and dot, which does not use the matrix engines. On Battlemage: xmx16f, xmx16, dot.
+// dot has nothing after it: a wrong hit there turns the card off, as before.
+const INTEL_NEXT = {
+  'xmx8w+stream': { key: 'xmx8w', fold: 'xmx8w', seqp: 0, said: 'the split fold (xmx8w) with its set stream off' },
+  xmx8w: { key: 'xmx8r', fold: 'xmx8r', said: 'the ring fold (xmx8r)' },
+  xmx8r: { key: 'xmx8f', fold: 'xmx8f', said: 'the fragment fold (xmx8f)' },
+  xmx8f: { key: 'xmx8', fold: 'xmx8', said: 'the first XMX fold (xmx8)' },
+  xmx8: { key: 'dot', fold: 'dot', said: 'the plain fold (dot), which does not use the matrix engines' },
+  xmx16f: { key: 'xmx16', fold: 'xmx16', said: 'the first XMX fold (xmx16)' },
+  xmx16: { key: 'dot', fold: 'dot', said: 'the plain fold (dot), which does not use the matrix engines' },
+};
+
+// The INTEL_NEXT key of the fold an Intel core runs: its name, from archOf ("Intel xmx8w fold"), and for xmx8w
+// whether the set stream is on. The host ends xmx8w's description with "set stream 1" or "2" when it is.
+function intelFoldKey(arch, core) {
+  const name = arch.split(' ')[1];
+  return name === 'xmx8w' && /, set stream [12]\b/.test(core.device.fold) ? 'xmx8w+stream' : name;
+}
 function reportTo(arch) {
   return /^Intel /.test(arch || '') ? REPORT_INTEL : REPORT_AMD;
 }
@@ -616,7 +639,12 @@ class PearlMiner extends EventEmitter {
     // see _leaveFold). With no choice the AMD core keeps the profile's m, as
     // PEARL_AMD_M=131072 makes it, and that card mines k 2048 either way. It
     // is this card's own switch: the variable would turn every card's strips off.
-    const open = (cardK) => this.createCore(want, { ...opts, saltBase, cardK, checkHits: true, ...pin });
+    //
+    // An Intel card that has fallen back from a fold with a wrong hit asks for its next fold (slot.intelFold; see
+    // _intelFallback). Other cores ignore `fold` and `seqp`.
+    const step = slot.intelFold;
+    const pick = step ? { fold: step.fold, ...(step.seqp == null ? {} : { seqp: step.seqp }) } : {};
+    const open = (cardK) => this.createCore(want, { ...opts, saltBase, cardK, checkHits: true, ...pin, ...pick });
     let core;
     try {
       core = open(this.cardK && !slot.noRot && !slot.noStrips);
@@ -653,7 +681,15 @@ class PearlMiner extends EventEmitter {
     // (core.untested; on AMD, RX 6000 and Instinct cards) has every hit it
     // would send recomputed first (see _checkedHit). A core built before this
     // has no `untested`, and opens no such card.
-    const check = core.untested === true ? { slot, arch: archOf(core) } : null;
+    //
+    // An Intel card's check also keeps the fold it is on (foldKey), for the fallback after a wrong hit. That is
+    // the fold the miner asked for, once it has asked: a core that ignored the ask must not loop on one fold.
+    let check = null;
+    if (core.untested === true) {
+      const arch = archOf(core);
+      check = { slot, arch };
+      if (/^Intel /.test(arch || '')) check.foldKey = step ? step.key : intelFoldKey(arch, core);
+    }
     // A card on the rotation fold (core.tile) has the fold checked before it
     // is trusted, and every share it finds after that (see _planFoldCheck).
     // So has an RX 7000 card on Windows whose core chose a smaller m than the
@@ -1006,6 +1042,13 @@ class PearlMiner extends EventEmitter {
   _leaveFold(slot, kind) {
     slot[kind.off] = true;
     slot.fold = null;
+    this._openAgain(slot, kind.back);
+  }
+
+  // Stop a card's core and open the card again at once, for a change its slot now holds (a fold left, or a
+  // safer Intel fold). `back` says what it opens on, for the line when it will not. A card with no core now
+  // (paused, or waiting for a restart) opens that way when it comes back.
+  _openAgain(slot, back) {
     const i = this.cores.findIndex((c) => c.slot === slot);
     if (i < 0) return;
     const [c] = this.cores.splice(i, 1);
@@ -1023,7 +1066,7 @@ class PearlMiner extends EventEmitter {
     } catch (e) {
       this.emit('log', {
         level: 'error',
-        line: 'could not open ' + cardName(c.device) + ' again ' + kind.back + ': ' + messageOf(e),
+        line: 'could not open ' + cardName(c.device) + ' again ' + back + ': ' + messageOf(e),
       });
       if (c.device) this.emit('hashrate', 0, closedDevice(c.device));
       this._cardDown(slot, c.device, e);
@@ -2275,7 +2318,8 @@ class PearlMiner extends EventEmitter {
     }
     // A card one of whose hits failed the check sends nothing more, not even a
     // hit already on its way from its stopped core (see _wrongHit).
-    if (check && check.slot.wrongHit) return;
+    // Nor does one from the core of a fold the card has fallen back from (see _intelFallback).
+    if (check && (check.slot.wrongHit || check.left)) return;
     // The pool connection is down (see _onClose), so there is nowhere to send
     // it, and the next connection brings jobs of its own. Said, because this is
     // a share lost to the reconnect, not a race. It used to be written to the
@@ -2383,7 +2427,15 @@ class PearlMiner extends EventEmitter {
   // stopped (paused for a prompt, or failed and waiting for its restart), so
   // the card is found by its slot, taken out of `paused`, and its restart
   // cancelled.
+  //
+  // An Intel card with a fold below the one it is on (INTEL_NEXT) is opened again on that one instead (see
+  // _intelFallback), and goes off only when its last fold is wrong too.
   _wrongHit(check, device, where, why) {
+    const next = check.foldKey && INTEL_NEXT[check.foldKey];
+    if (next) {
+      this._intelFallback(check, device, where, why, next);
+      return;
+    }
     const { slot } = check;
     slot.wrongHit = true;
     const i = this.cores.findIndex((c) => c.slot === slot);
@@ -2414,6 +2466,23 @@ class PearlMiner extends EventEmitter {
       this.emit('error', new Error(line));
       this.stop(true);
     }
+  }
+
+  // An Intel card's hit came out wrong on a fold that has a safer one below it. Nothing is sent, and the card is
+  // opened again on that fold, on fresh salts, for the rest of the run, with each hit still checked. A card that
+  // is paused or waiting for its restart opens on it when it comes back. Hits still on their way from the old
+  // core are dropped (check.left). The first right hit of the new fold is said, as the first of a run is.
+  _intelFallback(check, device, where, why, next) {
+    const { slot } = check;
+    check.left = true;
+    slot.intelFold = next;
+    slot.hitsChecked = false;
+    this.emit('log', {
+      level: 'warn',
+      line: where + ': a hit came out wrong (' + why + '). No share was sent. Opening this card again on '
+        + next.said + ', which is slower but simpler; each of its hits is still checked',
+    });
+    this._openAgain(slot, 'on ' + next.said);
   }
 
   _onClose(host, port, wallet, worker) {
