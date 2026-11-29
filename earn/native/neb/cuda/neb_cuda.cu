@@ -94,5 +94,12 @@
 // (two multiply-adds) and the next xor (one three-input instruction). The adder went to 82% and the multiplier to
 // 67%, but the longer chain made it slower: 23.2 G nonces/s on Kepler with BLAKE3's done so, 23.4 with ChaCha8's,
 // 22.8 with both, against 23.85.
+// Tried again (29 Nov 2026, rig01): ChaCha8's words 12 to 15 kept split for its rotations by 16 and 8, with the
+// multiplier hidden from the compiler (it turns a multiply by 2^n into shifts): the adder went from 91% to 79% busy and
+// the multiply-adder to 73% (an IMAD.WIDE takes two of its slots), but the issue stayed at 0.75 an SM clock and the
+// instructions grew 6%: 23.0 G nonces/s against 24.4. With two nonces a trip in nbk_lean for more independent work
+// (95 registers, no spills): 22.9; two nonces a trip alone: 24.4, level. Launch bounds of 5 blocks an SM: 23.4 (spills).
+// ChaCha8's adds as multiply-adds too (NEB_MAD 3): level. The screen is the adder's: about 676 of its 1,120 instructions
+// a nonce are the hashes' xors and rotations.
 
 #include "../neb_host.inc"
