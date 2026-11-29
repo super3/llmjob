@@ -384,26 +384,62 @@ NEB_DEV nu32 nebk_screen(nu32 nonce, const NebScan *S, const unsigned short *liv
   return nebk_cand(nonce, key, u, S, live, out);
 }
 
+// The ticket's top word (word 7 of nebk_b3's output, for the IV): the last round's columns, then of its diagonals
+// only the step that ends with word 7 and the part of the step that ends with word 15. A ticket is compared from
+// its top word down, and the top word decides it unless it equals the bound's, once in about 2^32 tickets.
+NEB_DEV nu32 nebk_ticket_top(const nu32 *blk) {
+  const nu32 one = 1u;
+  nu32 m[16], v[16], t[16];
+  for (int i = 0; i < 16; i++) m[i] = blk[i];
+  v[0] = 0x6A09E667u; v[1] = 0xBB67AE85u; v[2] = 0x3C6EF372u; v[3] = 0xA54FF53Au;
+  v[4] = 0x510E527Fu; v[5] = 0x9B05688Cu; v[6] = 0x1F83D9ABu; v[7] = 0x5BE0CD19u;
+  v[8] = 0x6A09E667u; v[9] = 0xBB67AE85u; v[10] = 0x3C6EF372u; v[11] = 0xA54FF53Au;
+  v[12] = 0; v[13] = 0; v[14] = 64u; v[15] = 1u | 2u | 8u;  // CHUNK_START | CHUNK_END | ROOT
+  for (int r = 0; r < 6; r++) {
+    NEBK_COLUMNS
+    NEBK_DIAGONALS
+    NEBK_PERMUTE
+  }
+  NEBK_COLUMNS
+  NEBK_G(2, 7, 8, 13, m[12], m[13])
+  v[0] = NEB_ADDB(NEB_ADDB(v[0], v[5], one), m[8], one); v[15] = nebk_rotr(v[15] ^ v[0], 16);
+  v[10] = NEB_ADDB(v[10], v[15], one);                   v[5] = nebk_rotr(v[5] ^ v[10], 12);
+  v[0] = NEB_ADDB(NEB_ADDB(v[0], v[5], one), m[9], one); v[15] = nebk_rotr(v[15] ^ v[0], 8);
+  return v[7] ^ v[15];
+}
+
 // One candidate: the digest is read from the model's table, and a ticket at or under the bound is a hit.
 // hits[0] counts the hits; the nonces follow.
-NEB_DEV void nebk_ticket(const NebScan *S, nu32 nonce, const nu32 *key, const nu32 *dg, nu32 *hits) {
+// top: the top word first (nebk_ticket_top), and the whole compression only when it equals the bound's. nbk_lean
+// takes that way on NVIDIA (NB_LEAN_TOP: 24.3 G nonces/s on the recorded Kepler model against 23.8); nbk_scan does not, as the rare path's
+// registers cost it a block an SM (14.6 G/s on the TESS model with its table against 15.2).
+NEB_DEV void nebk_ticket(const NebScan *S, nu32 nonce, const nu32 *key, const nu32 *dg, nu32 *hits, bool top) {
   nu32 blk[16], iv[8], t[8];
   for (int i = 0; i < 8; i++) { blk[i] = dg[i]; blk[8 + i] = key[i]; }
-  iv[0] = 0x6A09E667u; iv[1] = 0xBB67AE85u; iv[2] = 0x3C6EF372u; iv[3] = 0xA54FF53Au;
-  iv[4] = 0x510E527Fu; iv[5] = 0x9B05688Cu; iv[6] = 0x1F83D9ABu; iv[7] = 0x5BE0CD19u;
-  nebk_b3(iv, blk, 64u, 1u | 2u | 8u, t);  // CHUNK_START | CHUNK_END | ROOT
-  bool ok = true;
-  for (int k = 7; k >= 0; k--) {
-    if (t[k] != S->bound[k]) { ok = t[k] < S->bound[k]; break; }
+  if (top) {
+    const nu32 w = nebk_ticket_top(blk);
+    if (w > S->bound[7]) return;
+    t[7] = w;
   }
-  if (!ok) return;
+  if (!top || t[7] == S->bound[7]) {
+    iv[0] = 0x6A09E667u; iv[1] = 0xBB67AE85u; iv[2] = 0x3C6EF372u; iv[3] = 0xA54FF53Au;
+    iv[4] = 0x510E527Fu; iv[5] = 0x9B05688Cu; iv[6] = 0x1F83D9ABu; iv[7] = 0x5BE0CD19u;
+    nebk_b3(iv, blk, 64u, 1u | 2u | 8u, t);  // CHUNK_START | CHUNK_END | ROOT
+    bool ok = true;
+    for (int k = 7; k >= 0; k--) {
+      if (t[k] != S->bound[k]) { ok = t[k] < S->bound[k]; break; }
+    }
+    if (!ok) return;
+  }
   const nu32 h = NEB_ATOMIC_INC(hits);
   if (h < S->max_hits) hits[1u + h] = nonce;
 }
 
-NEB_DEV void nebk_finish(const NebScan *S, const NebCand *at, const nu32 *pairs, const nu32 *triples, nu32 *hits) {
+NEB_DEV void nebk_finish(const NebScan *S, const NebCand *at, const nu32 *pairs, const nu32 *triples, nu32 *hits,
+                         bool top) {
   const nu32 e = at->entry;
-  nebk_ticket(S, at->nonce, at->key, (e & NEBK_TRIPLE) ? triples + (nu64)(e & ~NEBK_TRIPLE) * 8u : pairs + (nu64)e * 8u, hits);
+  nebk_ticket(S, at->nonce, at->key, (e & NEBK_TRIPLE) ? triples + (nu64)(e & ~NEBK_TRIPLE) * 8u : pairs + (nu64)e * 8u, hits,
+              top);
 }
 
 NEB_HD int nebk_clip(int g) { return g < -NEBK_CLIP ? -NEBK_CLIP : (g > NEBK_CLIP ? NEBK_CLIP : g); }
@@ -825,7 +861,7 @@ NEB_DEV void nebk_third(const NebScan *S, const NebRows *R, const NebRec *rec, c
   NEBK_FRUN(D4, M[20]) NEBK_FRUN(D5, M[21]) NEBK_FRUN(D6, M[22]) NEBK_FRUN(D7, M[23])
 #endif
   const nu32 D[8] = {D0, D1, D2, D3, D4, D5, D6, D7};
-  nebk_ticket(S, rec->nonce, rec->key, D, hits);
+  nebk_ticket(S, rec->nonce, rec->key, D, hits, false);
 }
 
 // The gathered row of row x for sparse row s (description M): see nebk_third.

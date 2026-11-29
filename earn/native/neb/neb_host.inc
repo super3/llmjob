@@ -52,6 +52,10 @@ extern "C" {
 #define NB_LEAN_LOG2 18
 #endif
 #define NB_LEAN (1u << NB_LEAN_LOG2)
+// true: nbk_lean's tickets look at the top word first (neb_kernel.h, nebk_ticket). Set by a vendor file where it was timed.
+#ifndef NB_LEAN_TOP
+#define NB_LEAN_TOP false
+#endif
 #define NB_CAP_MOST 4096u
 // Sparse rows (neb_kernel.h, nebk_third): on a model that scans with nbk_lean, the live samples whose gradients have
 // at most T entries (of KEP1's 26,000), T picked a model by nb_sparse_pick, are sparse rows, and an attempt with
@@ -125,6 +129,11 @@ extern "C" {
 // Tried and lost: the live bytes copied into the block's shared memory, as nbk_lean has them. A block here
 // has a few nonces a thread, and the copy cost more than the shorter look-ups saved: 16.9 G nonces/s against
 // 17.8 on an RTX 4090 on the recorded TESS model.
+// Also lost (RTX 4090, recorded TESS model with its triple table, 29 Nov 2026; 15.2 G nonces/s as it is): the
+// candidates held in a ring until every thread has one, so each ticket step is full (12.9: the tickets' reads of
+// the 17 GB table then all wait at once); an L2 prefetch of each candidate's digest when it is listed (14.7); the
+// top-word ticket (nebk_ticket) here, 75 registers against 56 (14.6), and with launch bounds to keep 4 blocks an
+// SM (13.2).
 __global__ void nbk_scan(NebScan S, const unsigned short *live, const unsigned char *alive, const nu32 *pairs,
                          const nu32 *triples, nu32 *hits, nu64 *total) {
   __shared__ nu32 n;
@@ -142,7 +151,7 @@ __global__ void nbk_scan(NebScan S, const unsigned short *live, const unsigned c
     }
     __syncthreads();
     const nu32 now = n;
-    for (nu32 at = seen + threadIdx.x; at - seen < now - seen; at += NB_THREADS) nebk_finish(&S, list + (at & mask), pairs, triples, hits);
+    for (nu32 at = seen + threadIdx.x; at - seen < now - seen; at += NB_THREADS) nebk_finish(&S, list + (at & mask), pairs, triples, hits, false);
     seen = now;
   }
   if (threadIdx.x == 0 && seen) NB_ATOMIC_ADD64(total, (nu64)seen);
@@ -213,7 +222,7 @@ __global__ void nbk_lean(NebScan S, const unsigned short *live, const unsigned c
       if (at < S.cap) {
         list[at] = c;
       } else if (nebk_cand(nonce, key, u, &S, live, &c)) {
-        nebk_finish(&S, &c, pairs, triples, hits);
+        nebk_finish(&S, &c, pairs, triples, hits, NB_LEAN_TOP);
         mine++;
       }
     }
@@ -223,9 +232,11 @@ __global__ void nbk_lean(NebScan S, const unsigned short *live, const unsigned c
   for (nu32 at = threadIdx.x; at < have; at += NB_THREADS) {
     NebCand c = list[at];
     nu32 u[16];
+    // Tried and lost: the screen keeping each listed candidate's 16 words for this (64 bytes more a candidate,
+    // read back from L2), 23.8 G nonces/s on the recorded Kepler model against 24.2 (RTX 4090, 29 Nov 2026).
     nebk_chacha8(c.key, S.one, u);
     if (!nebk_cand(c.nonce, c.key, u, &S, live, &c)) continue;
-    nebk_finish(&S, &c, pairs, triples, hits);
+    nebk_finish(&S, &c, pairs, triples, hits, NB_LEAN_TOP);
     mine++;
   }
   const nu32 have2 = n2 < S.cap2 ? n2 : S.cap2;
@@ -1089,10 +1100,19 @@ extern "C" int nb_build_triples(nb_core *c, int slot, uint32_t rows, uint64_t ma
     c->tri_bytes = 0;
     size_t free_b = 0, total_b = 0;
     NB_TRY(G(MemGetInfo)(&free_b, &total_b), "reading the card's free memory");
-    const uint64_t room = free_b > NB_TRIPLE_RESERVE ? free_b - NB_TRIPLE_RESERVE : 0;
-    while (rows && need(rows) > room) rows--;
-    if (!rows) return 0;
-    NB_TRY(G(Malloc)((void **)&c->d_tri, (size_t)need(rows)), "memory for the triple table");
+    uint64_t room = free_b > NB_TRIPLE_RESERVE ? free_b - NB_TRIPLE_RESERVE : 0;
+    // On Windows the free memory the driver reports does not all come in one piece: an RTX 4090 with 23 GB free
+    // would not give 21 GB at once (29 Nov 2026). Each refusal takes a sixteenth off, up to eight times.
+    for (int tries = 0;; tries++) {
+      while (rows && need(rows) > room) rows--;
+      if (!rows) return 0;
+      const nb_err e = G(Malloc)((void **)&c->d_tri, (size_t)need(rows));
+      if (e == G(Success)) break;
+      c->d_tri = NULL;
+      if (tries == 8) return nb_fail(err, errlen, "memory for the triple table", e);
+      G(GetLastError)();
+      room -= room / 16;
+    }
     c->tri_bytes = need(rows);
   }
   const uint64_t npairs = (uint64_t)rows * (rows + 1) / 2;

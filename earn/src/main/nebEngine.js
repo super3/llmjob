@@ -242,7 +242,7 @@ class NebEngine extends EventEmitter {
       this.cards.push({
         index, core, name, lane: Buffer.concat([runLane, Buffer.from([index & 0xff])]), counter: this.random(4).readUInt32LE(0), loaded: [],
         batch: this.t.firstBatch, rate: 0, screened: 0, accepted: 0, rejected: 0, bad: 0, dead: false,
-        tripleRate: 0, tripleBuilt: false,
+        tripleRate: 0, tripleBuilt: false, work: null,
         // Each slot's model info (from setModel), whether its model got a table, and the slot whose table is in the
         // card's buffer now (null: none).
         info: [], tabled: [], tableSlot: null,
@@ -291,6 +291,14 @@ class NebEngine extends EventEmitter {
       if (!job) {
         await this._waitForWork();
         continue;
+      }
+      // The rate shown is the current model's: a new model or the other slot starts it again. Smoothed across the
+      // switch, a TESS block's first seconds showed a mix of the Kepler rate before (seven times lower) and its own.
+      const work = job.slot + ':' + job.weightsHash;
+      if (card.work !== work) {
+        card.work = work;
+        card.rate = 0;
+        card.screened = 0;
       }
       try {
         if (card.loaded[job.slot] !== job.weightsHash) {
@@ -378,8 +386,9 @@ class NebEngine extends EventEmitter {
       return;
     }
     const t = await card.core.buildTriples(slot, plan.rows, plan.bytes);
-    // A build drops the table another slot had in the buffer, and one of no rows drops this slot's own.
-    card.tableSlot = t.rows ? slot : card.tableSlot === slot ? null : card.tableSlot;
+    // A build drops the table another slot had in the buffer. One of no rows leaves it: this slot's own is never the
+    // one in the buffer here (a new model clears it in _run, and a rebuild is only for a slot whose table went).
+    card.tableSlot = t.rows ? slot : card.tableSlot;
     card.tabled[slot] = t.rows > 0;
     if (!this.running || !t.rows) return;
     if (t.entries > 0 && t.ms > 0) {

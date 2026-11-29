@@ -12,6 +12,19 @@
 #ifndef NB_SCREEN_LOG2
 #define NB_SCREEN_LOG2 22
 #endif
+// nbk_lean's launches of 2^19 threads (neb_host.inc): an RTX 4090 holds 5 of its blocks an SM (48 registers), 640 in
+// all, so a launch of 2^18 threads (1,024 blocks) was 1.6 waves and ran its last part with the card a third full.
+// On the recorded Kepler model (Windows, 29 Nov 2026): 23.75-23.9 G nonces/s against 22.9-23.15 with 2^18, and
+// 23.65-23.75 with 2^20. Tried and not taken: launches of whole waves (640, 1,280 or 1,920 blocks: 21.7, 23.2, 23.7),
+// six blocks an SM by launch bounds (23.6), and 2^26 nonces a launch (Kepler level, TESS 3% slower).
+#ifndef NB_LEAN_LOG2
+#define NB_LEAN_LOG2 19
+#endif
+// nbk_lean's tickets look at the top word first (neb_kernel.h, nebk_ticket): 24.3-24.5 G nonces/s on the recorded
+// Kepler model against 23.75-23.85 (Windows, 29 Nov 2026).
+#ifndef NB_LEAN_TOP
+#define NB_LEAN_TOP true
+#endif
 // The triple build keeps a tile's rows a in shared memory (neb_host.inc, nbk_triple).
 #ifndef NB_TRIPLE_NEAR
 #define NB_TRIPLE_NEAR 1
@@ -47,5 +60,11 @@
 // product, the 2^n from `one`), to move work from the adder to the multiplier: 22.65 G nonces/s against 23.4
 // with ChaCha8's rotations by 16 and 8 that way, and slower the more rotations went. The high-word multiply
 // costs more than the adder slot it frees. Rotations as the byte-permute instruction: no change.
+// Profiled with Nsight Compute on nbk_lean (29 Nov 2026): the adder pipe is 89% busy and the multiply-add pipe 50%;
+// a nonce takes about 750 adder instructions (the hashes' xors and rotations) and 400 multiply-adds (their adds).
+// Tried and not taken: one rotation of each step as a 64-bit multiply by 2^16, its two halves passed to the next add
+// (two multiply-adds) and the next xor (one three-input instruction). The adder went to 82% and the multiplier to
+// 67%, but the longer chain made it slower: 23.2 G nonces/s on Kepler with BLAKE3's done so, 23.4 with ChaCha8's,
+// 22.8 with both, against 23.85.
 
 #include "../neb_host.inc"

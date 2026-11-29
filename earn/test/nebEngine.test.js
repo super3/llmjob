@@ -492,6 +492,36 @@ describe('scanning', () => {
     t.engine.stop();
   });
 
+  test('the rate starts again on a new model or the other slot, not on a new job of the same model', async () => {
+    const t = setup();
+    await mining(t);
+    t.tick(100);
+    t.cores[0].answer([], { evaluated: 50000 });
+    await flush();
+    expect(t.engine.snapshot().hashrate).toBe(500000);
+    // A new job on the same model: the rate goes on smoothing.
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j2' })] });
+    await flush();
+    t.tick(100);
+    t.cores[0].answer([], { evaluated: 10000 });
+    await flush();
+    expect(t.engine.snapshot().hashrate).toBe(420000);
+    // The other slot's block: the rate is 0 until its first batch, then that batch's alone.
+    t.sock().say({ id: null, method: 'mining.set_model', params: [1, WH, PACKED.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j3', slot: 1, height: 8, parent: '33'.repeat(32) })] });
+    await flush();
+    t.cores[0].answer([]);
+    await flush();
+    expect(t.engine.snapshot().hashrate).toBe(0);
+    t.cores[0].loaded();
+    await flush();
+    t.tick(100);
+    t.cores[0].answer([], { evaluated: 20000 });
+    await flush();
+    expect(t.engine.snapshot().hashrate).toBe(200000);
+    t.engine.stop();
+  });
+
   test('a batch never passes 2^32 nonces or drops under 2^16, and grows at most 8 times a step', async () => {
     const t = setup({ timing: { firstBatch: 2 ** 31 } });
     await mining(t, { jobOver: { expiry: undefined } });
