@@ -893,6 +893,41 @@ describe('the triple table', () => {
     t.engine.stop();
   });
 
+  test('a card measured too slow for a table drifts back toward the guess with each model it skips', async () => {
+    const t = setup({ triples: true });
+    await loggedIn(t);
+    t.cores[0].loaded({ freeBytes: 16 * 2 ** 30 });
+    await flush();
+    t.cores[0].built();
+    await flush();
+    // The second build is the card's figure: very slow.
+    const packed = Buffer.from(PACKED);
+    packed[1] ^= 0x11;
+    let wh = nh.weightsHash(packed).toString('hex');
+    t.sock().say({ id: null, method: 'mining.set_model', params: [0, wh, packed.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j2', weights_hash: wh, parent: '33'.repeat(32) })] });
+    t.cores[0].answer([]);
+    await flush();
+    t.cores[0].loaded({ freeBytes: 16 * 2 ** 30 });
+    await flush();
+    t.cores[0].built({ ms: 1e7 });
+    await flush();
+    const slow = E.tripleEntries(768) / 1e7;
+    expect(t.engine.cards[0].tripleRate).toBe(slow);
+    // The next model: too slow to pay, so no build, and the rate moves a third of the way to the guess.
+    packed[2] ^= 0x11;
+    wh = nh.weightsHash(packed).toString('hex');
+    t.sock().say({ id: null, method: 'mining.set_model', params: [0, wh, packed.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.notify', params: [job({ job_id: 'j3', weights_hash: wh, parent: '44'.repeat(32) })] });
+    t.cores[0].answer([]);
+    await flush();
+    t.cores[0].loaded({ freeBytes: 16 * 2 ** 30 });
+    await flush();
+    expect(t.cores[0].buildTriples).toHaveBeenCalledTimes(2);
+    expect(t.engine.cards[0].tripleRate).toBeCloseTo(slow + (E.TRIPLE_RATE_GUESS - slow) / 3, 6);
+    t.engine.stop();
+  });
+
   test('a stop while the table is built: nothing after it', async () => {
     const t = setup({ triples: true });
     await loggedIn(t);

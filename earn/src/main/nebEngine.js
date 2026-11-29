@@ -362,11 +362,19 @@ class NebEngine extends EventEmitter {
     const bytes = info.freeBytes + info.tripleBytes - TRIPLE_RESERVE;
     this.blockPrior[slot] = blockGuess(info.live, info.samples);
     // The table is over the dense rows: the sparse ones (nebCore.js) are in no table.
-    const plan = triplePlan({
-      live: info.live - (info.sparse || 0), samples: info.samples, bytes, rate: card.tripleRate || TRIPLE_RATE_GUESS,
-      life: this.blockMs[slot] || this.blockPrior[slot],
+    const ask = (rate) => triplePlan({
+      live: info.live - (info.sparse || 0), samples: info.samples, bytes, rate, life: this.blockMs[slot] || this.blockPrior[slot],
     });
-    if (!plan) return;
+    const plan = ask(card.tripleRate || TRIPLE_RATE_GUESS);
+    if (!plan) {
+      // A card measured slower than the guess builds no table, so it never measures again: one slow build (46 s and
+      // 11 s for builds that took 1.5 s and 2 s on another RTX 4090 PC) kept a card off tables for good. Each model
+      // skipped for its rate alone moves the rate a third of the way back to the guess, so the card tries again.
+      if (card.tripleRate && card.tripleRate < TRIPLE_RATE_GUESS && ask(TRIPLE_RATE_GUESS)) {
+        card.tripleRate += (TRIPLE_RATE_GUESS - card.tripleRate) / 3;
+      }
+      return;
+    }
     const t = await card.core.buildTriples(slot, plan.rows, plan.bytes);
     // A build drops the table another slot had in the buffer, and one of no rows drops this slot's own.
     card.tableSlot = t.rows ? slot : card.tableSlot === slot ? null : card.tableSlot;
