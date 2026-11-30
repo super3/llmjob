@@ -39,7 +39,7 @@ describe('config', () => {
   });
 
   test('engine and economics metadata are present', () => {
-    expect(MINER).toEqual({ devFeePct: 0, poolFeePct: 1 });
+    expect(MINER).toEqual({ devFeePct: 0, poolFeePct: 0 });
     expect(ECON).toMatchObject({ DIFFICULTY: 57.26e6, BLOCK_REWARD: 2177, PRL_USD: 1.42 });
     // Every fee the miner and the pool take comes off the estimate, and no other.
     expect(ECON.FEE).toBe(1 - (MINER.devFeePct + MINER.poolFeePct) / 100);
@@ -70,7 +70,7 @@ describe('pools', () => {
   test('HeroMiners is the default, and Kryptex takes 3% on Pearl and 1% on Monero', () => {
     expect(DEFAULT_POOL).toBe('herominers');
     expect(POOLS).toEqual({
-      herominers: { name: 'HeroMiners', prlFeePct: 1, xmrFeePct: 0.9, regions: REGIONS },
+      herominers: { name: 'HeroMiners', prlFeePct: 0, xmrFeePct: 0.9, regions: REGIONS },
       kryptex: { name: 'Kryptex', prlFeePct: 3, xmrFeePct: 1, regions: KRYPTEX_REGIONS },
     });
     expect(KRYPTEX).toEqual({ prlPort: 7048, xmrPort: 7029, apiBase: 'https://pool.kryptex.com' });
@@ -110,7 +110,6 @@ describe('pools', () => {
   test('the earnings share is what is left after the Pearl fee of the pool', () => {
     expect(feeShare('herominers')).toBe(ECON.FEE);
     expect(feeShare(undefined)).toBe(ECON.FEE);
-    expect(feeShare('herominers')).toBeCloseTo(0.99, 10);
     expect(feeShare('kryptex')).toBeCloseTo(0.97, 10);
   });
 });

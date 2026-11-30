@@ -2164,8 +2164,7 @@ describe('mining', () => {
     const hm = await estimate('herominers', 'us2');
     expect([kx.endpoint, hm.endpoint]).toEqual(['prl-eu.kryptex.network:7048', 'us2.pearl.herominers.com:1200']);
     expect(hm.usd).toBeGreaterThan(1);
-    // Kryptex keeps 3% and HeroMiners 1%, so Kryptex pays 0.97 / 0.99 as much.
-    expect(kx.usd / hm.usd).toBeCloseTo(0.97 / 0.99, 2);
+    expect(kx.usd / hm.usd).toBeCloseTo(0.97, 2);
   });
 
   // The device label names every card that is mining. One name for two working

@@ -64,7 +64,7 @@ function makeFullApi() {
       // Each pool with its servers, the way main sends config POOLS.
       pools: {
         herominers: {
-          name: 'HeroMiners', prlFeePct: 1, xmrFeePct: 0.9, regions: {
+          name: 'HeroMiners', prlFeePct: 0, xmrFeePct: 0.9, regions: {
             us2: { flag: 'US', label: 'us2', name: 'Dallas' },
             eu1: { flag: 'EU', label: 'eu1', name: 'Falkenstein' },
           },
@@ -194,7 +194,7 @@ describe('boot with the full bridge', () => {
     const opts = Array.from($('set-pool').options).map((o) => o.value);
     expect(opts).toEqual(['herominers:us2', 'herominers:eu1', 'kryptex:us', 'kryptex:eu']);
     expect(Array.from($('set-pool').querySelectorAll('optgroup')).map((g) => g.label))
-      .toEqual(['HeroMiners · fees 1% Pearl, 0.9% Monero', 'Kryptex · fees 3% Pearl, 1% Monero']);
+      .toEqual(['HeroMiners · fees 0% Pearl, 0.9% Monero', 'Kryptex · fees 3% Pearl, 1% Monero']);
     expect($('set-pool').options[0].textContent).toBe('US Dallas');
     // A screen reader reads an option without its group, so each names its pool.
     expect($('set-pool').options[0].getAttribute('aria-label')).toBe('HeroMiners, Dallas');
@@ -2103,7 +2103,7 @@ describe('CPU mining', () => {
     api.getConfig.mockResolvedValue({
       defaults: { region: 'us2' }, cpu: CPU,
       pools: {
-        herominers: { name: 'HeroMiners', prlFeePct: 1, xmrFeePct: 0.9, regions: { us2: { flag: 'US', name: 'Dallas' } } },
+        herominers: { name: 'HeroMiners', prlFeePct: 0, xmrFeePct: 0.9, regions: { us2: { flag: 'US', name: 'Dallas' } } },
         kryptex: { name: 'Kryptex', prlFeePct: 3, xmrFeePct: 1, regions: { eu: { flag: 'EU', name: 'Europe' } } },
       },
     });
