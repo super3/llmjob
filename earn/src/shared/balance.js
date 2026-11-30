@@ -58,8 +58,7 @@ function paymentAmount(entry) {
 }
 
 // Reduce the pool payload to the display fields, or null when it's unusable.
-// `pending` is still at the pool, `paid` has reached the wallet, and `earned`
-// is the two together. `minPayout` (when the pool sends one) is the threshold.
+// `earned` is the balance we show: pending payout plus everything already paid.
 // priceUsd (optional) converts the total to USD; omit it to show the coin only.
 //
 // opts:
@@ -101,14 +100,7 @@ function parseBalance(json, priceUsd, opts) {
   const earned = pending + paid;
   const price = Number(priceUsd);
   const usd = Number.isFinite(price) && price >= 0 ? earned * price : null;
-  const out = { pending, paid, earned, usd };
-  // The address's payout threshold, in atomic units like the rest. HeroMiners
-  // sends it as stats.minPayoutEffective since its 18 Nov 2026 relaunch; it is
-  // left out when absent or unreadable.
-  const min = stats.minPayoutEffective == null || stats.minPayoutEffective === ''
-    ? NaN : Number(stats.minPayoutEffective);
-  if (Number.isFinite(min) && min > 0) out.minPayout = min / units;
-  return out;
+  return { pending, paid, earned, usd };
 }
 
 // The pool's own price for its coin. HeroMiners' /api/stats carries it in USD as

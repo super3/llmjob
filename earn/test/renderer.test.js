@@ -84,7 +84,7 @@ function makeFullApi() {
     }),
     detectGpu: jest.fn().mockResolvedValue('RTX 4090'),
     detectRegion: jest.fn().mockResolvedValue('eu1'),
-    getBalance: jest.fn().mockResolvedValue({ pending: 1234.5678, paid: 0, earned: 1234.5678, usd: 12.3 }),
+    getBalance: jest.fn().mockResolvedValue({ earned: 1234.5678, usd: 12.3 }),
     getLlmStatus: jest.fn().mockResolvedValue(null),
     onLlm: jest.fn((cb) => { cbs.llm = cb; }),
     sendChat: jest.fn(),
@@ -179,22 +179,9 @@ afterEach(() => {
 describe('boot with the full bridge', () => {
   it('shows the balance in dollars with a thousands separator', async () => {
     const { api } = makeFullApi();
-    api.getBalance.mockResolvedValue({ pending: 578.559, paid: 0, earned: 578.559, usd: 1110.69 });
+    api.getBalance.mockResolvedValue({ earned: 578.559, usd: 1110.69 });
     await boot({ api });
     expect($('balance-usd').textContent).toBe('≈ $1,110.69');
-  });
-
-  it('shows pending at the pool and paid apart, with the payout threshold of the pool', async () => {
-    const { api } = makeFullApi();
-    api.getBalance.mockResolvedValue({ pending: 0.908, paid: 1.092, earned: 2, usd: 2.84, minPayout: 0.5 });
-    await boot({ api });
-    expect($('balance').textContent).toBe('0.908');
-    expect($('balance-paid').textContent).toBe('1.092');
-    expect($('payout-note').textContent).toBe('Paid to your wallet hourly once it reaches 0.5 PRL');
-    // An invalid address takes the line away with the figures.
-    setInput($('addr-input'), 'nope');
-    expect($('balance-paid').textContent).toBe('—');
-    expect($('payout-note').hidden).toBe(true);
   });
 
   it('populates settings, regions, balances, gpu and version at init', async () => {
@@ -223,12 +210,8 @@ describe('boot with the full bridge', () => {
     expect(api.detectRegion).not.toHaveBeenCalled();
     expect($('device-label').textContent).toBe('RTX 4090');
     expect($('balance').textContent).toBe('1,234.568');
-    expect($('balance-paid').textContent).toBe('0.000');
     expect($('balance-usd').textContent).toBe('≈ $12.30');
     expect($('balance-meta').hidden).toBe(false);
-    // HeroMiners' default threshold when the pool sends none.
-    expect($('payout-note').hidden).toBe(false);
-    expect($('payout-note').textContent).toBe('Paid to your wallet hourly once it reaches 1 PRL');
     expect($('get-wallet').hidden).toBe(true);
     expect($('app-version').textContent).toBe('v9.9.9');
     expect($('chat-suggestions').children).toHaveLength(3);
@@ -269,8 +252,6 @@ describe('boot with the full bridge', () => {
     expect(['--pool-ch', '--pool-ch-max'].map((v) => $('set-pool').style.getPropertyValue(v))).toEqual(['10', '13']);
     expect(api.getBalance).toHaveBeenCalledWith(ADDR, 'kryptex');
     expect($('balance').textContent).toBe('1,234.568');
-    // Kryptex has its own payout terms, so the HeroMiners line stays off.
-    expect($('payout-note').hidden).toBe(true);
 
     const pick = (value) => {
       $('set-pool').value = value;
@@ -284,7 +265,7 @@ describe('boot with the full bridge', () => {
     expect($('pool-name').textContent).toBe('HeroMiners · ');
     expect($('set-pool').getAttribute('aria-label')).toBe('Pool: HeroMiners');
     pick('kryptex:eu');
-    pay({ pending: 99, paid: 0, earned: 99, usd: 1 });
+    pay({ earned: 99, usd: 1 });
     await flush();
     expect($('balance').textContent).toBe('1,234.568');
     const reads = api.getBalance.mock.calls.length;
@@ -841,7 +822,7 @@ describe('boot with the full bridge', () => {
     expect(api.getBalance).toHaveBeenCalledTimes(1);
     expect($('balance').textContent).toBe('1,234.568');
     // missing usd clears the fiat line
-    api.getBalance.mockResolvedValueOnce({ pending: 2, paid: 0, earned: 2, usd: null });
+    api.getBalance.mockResolvedValueOnce({ earned: 2, usd: null });
     setInput($('addr-input'), ADDR);
     jest.advanceTimersByTime(600);
     await flush();
@@ -854,7 +835,7 @@ describe('boot with the full bridge', () => {
     jest.advanceTimersByTime(600);
     await flush();
     setInput($('addr-input'), ADDR);
-    resolveBal({ pending: 99, paid: 0, earned: 99, usd: 1 });
+    resolveBal({ earned: 99, usd: 1 });
     await flush();
     expect($('balance').textContent).not.toBe('99.000');
     // invalid address resets balances and shows the wallet link
@@ -2085,7 +2066,7 @@ describe('CPU mining', () => {
     expect(xmrMeta()).toEqual([false, '1.5000', '≈ $1,234.50']);
 
     // Without a price from the pool it shows the coins alone.
-    api.getXmrBalance.mockResolvedValueOnce({ pending: 0.0098, paid: 0, earned: 0.0098, usd: null });
+    api.getXmrBalance.mockResolvedValueOnce({ earned: 0.0098, usd: null });
     setInput($('set-xmr'), XMR_ADDR + ' ');
     jest.advanceTimersByTime(400);
     await flush();

@@ -134,15 +134,6 @@ describe('parseBalance', () => {
       .toEqual({ pending: 0, paid: 0, earned: 0, usd: 0 });
   });
 
-  // HeroMiners sends each address's payout threshold since its relaunch.
-  test('reads the payout threshold when the pool sends one', () => {
-    const b = parseBalance({ stats: { balance: '0', minPayoutEffective: '50000000' } });
-    expect(b.minPayout).toBe(0.5);
-    for (const v of [undefined, null, '', 'x', '0', '-1']) {
-      expect(parseBalance({ stats: { balance: '0', minPayoutEffective: v } })).not.toHaveProperty('minPayout');
-    }
-  });
-
   test('returns null for unusable payloads', () => {
     expect(parseBalance(null)).toBeNull();
     expect(parseBalance('nope')).toBeNull();

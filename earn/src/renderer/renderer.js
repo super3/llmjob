@@ -15,8 +15,7 @@
     viewSettings: $('view-settings'), viewLogs: $('view-logs'),
     // mine
     addrInput: $('addr-input'), addrStatic: $('addr-static'),
-    balanceMeta: $('balance-meta'), balance: $('balance'), balancePaid: $('balance-paid'), balanceUsd: $('balance-usd'),
-    payoutNote: $('payout-note'),
+    balanceMeta: $('balance-meta'), balance: $('balance'), balanceUsd: $('balance-usd'),
     getWallet: $('get-wallet'), addrError: $('addr-error'),
     llmRewards: $('llm-rewards'), llmrToday: $('llmr-today'), llmrUnpaid: $('llmr-unpaid'), llmrPaid: $('llmr-paid'),
     llmrTokens: $('llmr-tokens'), llmrNext: $('llmr-next'),
@@ -855,9 +854,7 @@
   // the address has earned nothing (Discord, 27 Nov).
   function resetBalance() {
     el.balance.textContent = '—';
-    el.balancePaid.textContent = '—';
     el.balanceUsd.textContent = '';
-    el.payoutNote.hidden = true;
     el.llmRewards.hidden = true;
   }
 
@@ -897,18 +894,8 @@
     refreshLlmRewards(addr);
     const b = await api.getBalance(addr, pool);
     if (!b || addr !== state.address.trim() || pool !== state.pool) return;
-    // Pending at the pool and paid to the wallet, apart: one summed figure
-    // read as money in the wallet when part of it was still at the pool.
-    el.balance.textContent = fmt3(b.pending);
-    el.balancePaid.textContent = fmt3(b.paid);
+    el.balance.textContent = fmt3(b.earned);
     el.balanceUsd.textContent = b.usd != null ? '≈ ' + fmtUsd(b.usd) : '';
-    // HeroMiners pays hourly once the pending balance reaches its threshold:
-    // the address's own (minPayoutEffective) when the pool sends one, else
-    // its 1 PRL default. Kryptex has its own terms, so no line there.
-    const min = b.minPayout > 0 ? b.minPayout : 1;
-    el.payoutNote.hidden = pool === 'kryptex';
-    el.payoutNote.textContent = 'Paid to your wallet hourly once it reaches '
-      + Number(min).toLocaleString('en-US', { maximumFractionDigits: 8 }) + ' PRL';
   }
 
 
