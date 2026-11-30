@@ -293,12 +293,12 @@ const LLM = {
   // Models the fleet can serve, biggest first. A node runs exactly ONE of these:
   // shared/models.pickModel walks this list and takes the first whose VRAM floor
   // the chosen card clears. Nothing is split across cards and nothing is
-  // partially offloaded — see vram.js for why. The founder's call of
-  // 24 Nov 2026, which replaced the IQ4_XS tier of #327:
+  // partially offloaded — see vram.js for why. The founder's calls of
+  // 24 Nov 2026 (which replaced the IQ4_XS tier of #327) and 30 Nov 2026 (one
+  // Qwen quant, Q4_K_XL, mining or not):
   //
-  //   32 GB, GPU to itself   Qwen3.8-27B Q5_K_XL, 131K, vision, MTP
-  //   32 GB, mining          Qwen3.8-27B Q4_K_XL, 131K, vision, MTP
-  //   smaller                Gemma
+  //   32 GB    Qwen3.8-27B Q4_K_XL, 131K, vision, MTP
+  //   smaller  Gemma
   //
   // Order is capability order, not preference-by-size for its own sake: the list
   // is walked top-down and the first fit wins.
@@ -306,34 +306,35 @@ const LLM = {
   // A tier meant to run BESIDE the miner carries `minReserveMb:
   // MINING_RESERVE_MB`. vram.requiredFreeMb then offers it only where it fits
   // next to the miner, even when no miner runs, so the cards that get it are
-  // the same in every mode.
+  // the same in every mode, and the miner joining a running model never needs
+  // it reloaded.
   tiers: [
     // Qwen3.8-27B (Alibaba, Apache-2.0, released 2026-08-14): 27B dense with a
-    // vision tower and a 262,144-token native context, at Unsloth's UD-Q5_K_XL
+    // vision tower and a 262,144-token native context, at Unsloth's UD-Q4_K_XL
     // quant. Vision needs the separate mmproj projector alongside the weights —
     // llama-server loads it with --mmproj and without it the model runs
     // text-only.
     //
-    // These are a user's settings, copied whole on the founder's call of
-    // 24 Nov 2026. Aushyro runs this on an RTX PRO 4500 Blackwell (32 GB):
-    // UD-Q5_K_XL, the projector on, 131,072 context, MTP on (70 of 159 drafted
-    // tokens accepted, 44%), and the CUDA build of llama-server, which took
-    // decode from ~42 tok/s on our Vulkan build to ~55. It replaced the
-    // Q4_K_XL tier at 262,144 context.
-    //
-    // File sizes are READ FROM THE HUB: the weights are 20,976,962,464 bytes
-    // (20,005 MiB) and mmproj-F16 927,607,488 (885 MiB).
+    // The settings are a user's, copied on the founder's call of 24 Nov 2026.
+    // Aushyro runs this model on an RTX PRO 4500 Blackwell (32 GB): the
+    // projector on, 131,072 context, MTP on (70 of 159 drafted tokens accepted,
+    // 44%), and the CUDA build of llama-server, which took decode from
+    // ~42 tok/s on our Vulkan build to ~55. He ran it at UD-Q5_K_XL; that tier
+    // served 32 GB cards with the GPU to themselves until 30 Nov 2026, when the
+    // founder settled on this one quant for every card, mining or not. One
+    // download, and no reload when the miner joins.
     {
       key: 'qwen3.8-27b',
-      name: 'Qwen3.8-27B-UD-Q5_K_XL',
-      file: 'Qwen3.8-27B-UD-Q5_K_XL.gguf',
-      url: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q5_K_XL.gguf',
+      name: 'Qwen3.8-27B-UD-Q4_K_XL',
+      file: 'Qwen3.8-27B-UD-Q4_K_XL.gguf',
+      url: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf',
       // From the Hub's file listing (LFS oid). Not checked at download time; kept
       // so a node's copy can be checked by hand.
-      bytes: 20976962464,
-      sha256: 'a9c4a1d9f7298dfb00c95dd83241530bc07b141ee01ec6962cd31b39d746837c',
+      bytes: 17659407264,
+      sha256: '2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211',
       // The vision projector. Separate download, separate file, loaded with
-      // --mmproj; the weights alone are a text-only model.
+      // --mmproj; the weights alone are a text-only model. 927,607,488 bytes
+      // (885 MiB), read from the Hub.
       mmproj: {
         file: 'Qwen3.8-27B-mmproj-F16.gguf',
         url: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf',
@@ -371,9 +372,10 @@ const LLM = {
       //                          was tuned for.
       //   --spec-type draft-mtp  self-speculative decoding via the MTP head that
       //   --spec-draft-n-max 3   ships INSIDE this GGUF, so there is no draft
-      //                          model to download. The Q5_K_XL header (read from
-      //                          the Hub) has qwen35.nextn_predict_layers and the
-      //                          blk.64.nextn tensors. The repo's separate
+      //                          model to download. The Unsloth GGUFs (headers
+      //                          read from the Hub) carry
+      //                          qwen35.nextn_predict_layers and the blk.64.nextn
+      //                          tensors. The repo's separate
       //                          MTP/mtp-Qwen3.8-27B-Q4_0.gguf repeats that layer
       //                          and is not downloaded.
       //
@@ -386,62 +388,15 @@ const LLM = {
         '--jinja',
         '--spec-type', 'draft-mtp', '--spec-draft-n-max', '3',
       ],
-      // MEASURED by the user above on the CUDA build: 29.1 GB of his 32 GB card
-      // in use at 131,072 context with the projector and MTP on. 29.1 GiB is
-      // 29,798 MiB. That is the whole card, so it may hold a little besides
-      // llama-server; it is used as is, which errs towards gating a card rather
-      // than OOMing one.
-      //
-      // For comparison, the old Q4_K_XL tier's five-point sweep on a 5090
-      // (fixed 18,967 MiB plus 0.042659 MiB a token of q8_0 KV), with the
-      // weights swapped for these, predicts ~27,700 MiB for llama-server alone.
-      //
-      // It does NOT fit beside the miner: 29,800 plus the 2,600 mining reserve
-      // is 32,400 of the 32,607 MiB a 5090 reports, and CUDA sees only ~32,149
-      // of those. So a 32 GB card serves this with the GPU to itself (LLM-only
-      // mode, CLI auto's demand mode) and the Q4_K_XL tier below while it mines.
-      // A card with room for both, like a 96 GB one, co-runs it.
-      vramFullMb: 29800,
-      minVramMb: 30370,   // measurement + ~570 MiB so we never spawn at the edge.
-      quant: 'Q5_K_XL',
-    },
-    // The same Qwen3.8-27B at UD-Q4_K_XL, with the same settings as the tier
-    // above, for a 32 GB card that mines (founder, 24 Nov 2026). Q5_K_XL plus
-    // the miner does not fit 32 GB; this does.
-    //
-    // VRAM: the old Q4_K_XL tier's sweep on a 5090 measured 24,518 MiB at
-    // 131,072 with the projector and MTP on (CUDA b10453, no miner). Not yet
-    // measured BESIDE the miner, nor on the pinned b9902 build. 25,100 is that
-    // plus ~580 MiB. With the 2,600 reserve it needs 27,700 free, which a
-    // 32 GB card has and a 24 GB card does not.
-    {
-      key: 'qwen3.8-27b-corun',
-      name: 'Qwen3.8-27B-UD-Q4_K_XL',
-      file: 'Qwen3.8-27B-UD-Q4_K_XL.gguf',
-      url: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf',
-      bytes: 17659407264,
-      sha256: '2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211',
-      // The same projector file as the tier above, so a card that has one has both.
-      mmproj: {
-        file: 'Qwen3.8-27B-mmproj-F16.gguf',
-        url: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf',
-      },
-      vision: true,
-      minCompletionTokens: 512,
-      ctxSize: 131072,
-      ctxLadder: [131072, 65536, 32768],
-      // The flags of the tier above. This GGUF carries the MTP layer too.
-      extraArgs: [
-        '-fa', '1',
-        '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0',
-        '--kv-unified',
-        '--jinja',
-        '--spec-type', 'draft-mtp', '--spec-draft-n-max', '3',
-      ],
+      // VRAM: a sweep on a 5090 measured 24,518 MiB at 131,072 with the
+      // projector and MTP on (CUDA b10453, no miner). Not yet measured BESIDE
+      // the miner, nor on the pinned b9902 build. 25,100 is that plus ~580 MiB.
+      // With the 2,600 reserve it needs 27,700 free, which a 32 GB card has and
+      // a 24 GB card does not.
       vramFullMb: 25100,
       minVramMb: 25670,
       // Offered only where it fits beside the miner, even with no miner (see
-      // the note above the list). A card with the GPU to itself gets Q5_K_XL.
+      // the note above the list).
       minReserveMb: MINING_RESERVE_MB,
       quant: 'Q4_K_XL',
     },

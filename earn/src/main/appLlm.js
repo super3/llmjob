@@ -19,7 +19,7 @@ const { llmEngine, llmCudaEngine, makeLlmFleet, llmRunOptions, probeLlmHealth } 
 const { createLanShare } = require('./lanShare');
 const { progressThrottle } = require('../shared/progressThrottle');
 const { LLM } = require('../shared/config');
-const { pickLlmGpu, beforeMiner, waitForFreeVram } = require('../shared/vram');
+const { pickLlmGpu, beforeMiner } = require('../shared/vram');
 const { planLlmInstances, vramShortfall } = require('../shared/llmPlan');
 const { allModels, pickModel, ctxLadder } = require('../shared/models');
 const gpuLoss = require('../shared/gpuLoss');
@@ -76,8 +76,8 @@ let llmStatus = { ready: false, endpoint: null, webUrl: null, tokensPerSec: 0, m
 // with the default so a report before the first start is still truthful.
 let servingModel = LLM.model;
 // What the running fleet's model was chosen on: the best card, its free VRAM,
-// the mining reserve, and the models left out there (see llmReplan): the ones
-// it kept losing its GPU under and the ones that failed to load this session.
+// the mining reserve, and the models left out there: the ones it kept losing
+// its GPU under and the ones that failed to load this session (see fallBack).
 let llmPlannedOn = { index: null, freeMb: null, reserveMb: 0, lost: [] };
 // Models that never loaded on a card this session, in gpuLoss's record shape
 // (see rememberLoadFailure). Kept in memory only: a reboot or an update may
@@ -635,46 +635,6 @@ function warmUpLlm(baseUrl) {
   } catch (e) { /* best effort — never blocks startup */ }
 }
 
-// The model a run that mines should serve in place of the running one, or null
-// to keep it. A model planned for the card alone (Compute Mode LLM) can be
-// joined by the miner with no STOP between: Auto picked in Settings, then START
-// LLM. With the mining reserve the same card may get another model: the 27B
-// plus the miner does not fit a 32 GB card, which serves Gemma. Judged on what the fleet was
-// planned on, because a reading now counts the fleet itself, and with the same
-// models left out, so a card held to Gemma (see rememberGpuLoss) keeps it.
-//
-// Only a fleet we spawned. An adopted server has no manager, so stopping the
-// fleet would not stop it, and the next plan would adopt it again.
-function llmReplan() {
-  if (!fleet || !fleet.hasSpawned()) return null;
-  const next = modelFor(llmPlannedOn.freeMb, LLM.miningReserveMb, llmPlannedOn.lost);
-  const same = next.name === servingModel.name && ctxLadder(next)[0] === ctxLadder(servingModel)[0];
-  return same ? null : next;
-}
-
-// Stop the running fleet for a fresh plan, and wait until the card is back.
-// stopAndWait stops the fleet itself; stopLlm then does the rest of a STOP. A
-// fleet says no 'stopped' for a stop it was asked for, so its handler neither
-// ends the session nor shows an error.
-async function stopLlmForReplan(needMb, epoch) {
-  const exited = fleet.stopAndWait();
-  stopLlm();
-  await exited;
-  // An exited server can still hold its VRAM for a moment (shared/vram
-  // waitForFreeVram). A miner started then fails to build its core, and a plan
-  // made then reads the card as full. About 8s at most, as the CLI waits; a
-  // card that is really short is left for the plan to refuse. The card the
-  // model was planned on, not the emptiest: on a rig with a second card, that
-  // one has room at once.
-  await waitForFreeVram({
-    needMb,
-    read: detectGpusVram,
-    pick: (cards) => pickLlmGpu(cards.filter((c) => c.index === llmPlannedOn.index)),
-    tries: 32,
-    stillWanted: () => epoch === ctx.miningEpoch,
-  });
-}
-
 function stopLlm() {
   cancelChat('the local LLM was stopped');
   // Nothing is left to answer a prompt, so every card mines now rather than
@@ -740,6 +700,6 @@ share({
   llmStatus: { get: () => llmStatus },
   servingModel: { get: () => servingModel },
   serveLogged: { get: () => serveLogged, set: (v) => { serveLogged = v; } },
-}, { startLlm, stopLlm, llmReplan, stopLlmForReplan });
+}, { startLlm, stopLlm });
 
 module.exports = { syncLanShare, llmChat };
