@@ -496,7 +496,7 @@ async function startMining(settings, llmCoRuns) {
   // ignored, so a typo keeps the default rather than silently dropping it. Not
   // while the LLM co-runs: llama-server is memory-bandwidth-bound, and here
   // 'auto' always co-runs (resolvePlan gives { miner, llm } and runPlan starts
-  // both; the GUI has no demand mode), so plan.llm is the whole of the GUI's
+  // both), so plan.llm is the whole of the GUI's
   // co-run condition. The plan rides on the start call, not on `settings`,
   // so persistSettings never writes it to disk.
   // nvidia-smi's cards only: the lock is nvidia-smi's. Given the AMD plan, it

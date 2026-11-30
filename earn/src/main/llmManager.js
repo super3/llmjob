@@ -404,9 +404,8 @@ class LlmManager extends EventEmitter {
   // A stop with a live process gets its 'stopped' from the exit (_onExit).
   // Between restarts there is none: the old server has exited and the next is
   // waiting to spawn, so nothing would ever exit and nothing said 'stopped'.
-  // LlmFleet.stopAndWait waited out its whole timeout for it, and the CLI's auto
-  // mode handed the card back to the miner 45 s late, logging that the LLM "did
-  // not exit". A spawn that failed outright has no 'exit' either; its 'error'
+  // A caller waiting for it waited out its whole timeout (the CLI's old demand
+  // mode handed the card back to the miner 45 s late). A spawn that failed outright has no 'exit' either; its 'error'
   // says 'stopped' instead (see _spawn).
   stop() {
     if (!this.running && !this.proc) return false;

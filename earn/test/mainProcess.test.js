@@ -1667,7 +1667,7 @@ describe('mining', () => {
       expect(store.get(KEY)).toEqual(answer);
     });
 
-    // 'auto' co-runs the LLM in the GUI, always: there is no demand mode here.
+    // 'auto' co-runs the LLM in the GUI, always.
     // A served model is memory-bandwidth-bound, so the card keeps its clock.
     it('is left to the driver when the LLM co-runs, and says why', async () => {
       const ctx = await boot();

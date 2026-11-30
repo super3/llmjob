@@ -327,7 +327,6 @@ function load() {
     m.cpuFacts = require('../src/main/cpuFacts');
     m.xmrWorker = require('../src/main/xmrWorker');
     m.autoGate = require('../src/main/autoGate');
-    m.autoGate.createAutoGate.instances = [];
     m.autoGate.createServeGate.instances = [];
     m.pearlCore = require('../src/main/pearlCore');
     m.LlmManager = require('../src/main/llmManager').LlmManager;
@@ -337,22 +336,6 @@ function load() {
     m.run = require('../src/cli/earn-cli').run;
     m.config = require('../src/shared/config');
   });
-  return m;
-}
-
-// CLI auto goes demand-driven only for a tier that fits a card alone and not
-// beside the miner. No shipped tier does that since 30 Nov 2026 (every card
-// that gets Qwen gets Q4_K_XL, which carries the mining reserve), so the demand
-// tests add one: the retired Q5_K_XL tier's figures, with no mining floor. On
-// an idle 5090 (32,149 MiB) it fits alone (30,370) but not beside the miner.
-const ALONE = Object.assign({}, LLM.tiers[0], {
-  key: 'test-alone', name: 'Test-Alone-27B', file: 'Test-Alone-27B.gguf',
-  url: 'https://example.invalid/Test-Alone-27B.gguf', vramFullMb: 29800, minVramMb: 30370,
-  minReserveMb: undefined,
-});
-function loadDemand() {
-  const m = load();
-  m.config.LLM.tiers.unshift(Object.assign({}, ALONE));
   return m;
 }
 
@@ -1045,9 +1028,8 @@ describe('mining', () => {
   });
 
   // HiveOS reads the stats file, and it must agree with the board. The real
-  // engine also answers poolConnected() false once it has stopped, which is how
-  // demand mode leaves it while the LLM serves. The file used to keep the last
-  // hashrate through both.
+  // engine also answers poolConnected() false once it has stopped. The file
+  // used to keep the last hashrate through both.
   test('the stats file reports no hashrate while the pool hears none', async () => {
     const m = load();
     const p = m.run(['-a', ADDR, '--mode', 'mining', '--no-update', '--stats-file', '/tmp/s.json']);
@@ -2114,7 +2096,6 @@ describe('local LLM', () => {
     const p = m.run(argvCoRun);
     await settle();
 
-    expect(m.autoGate.createAutoGate.instances).toHaveLength(0);   // nothing to switch
     const gate = m.autoGate.createServeGate.instances[0];
     expect(gate.started).toBe(true);
     expect(gate.opts.port).toBe(LLM.gate.port);
@@ -2410,22 +2391,6 @@ describe('local LLM', () => {
     }));
 
     fire('SIGINT');
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('--llm-model in auto co-runs its file instead of going demand-driven for the tier', async () => {
-    // Auto on a 5090 goes demand-driven for the tier. An operator's own small
-    // model has no bigger choice to wait for, so it co-runs as it always has.
-    const m = load();
-    fiveNinety(m, 0);
-    const p = m.run(['-a', ADDR, '--no-update', '--no-report', '--no-serve', '--llm-binary', '/lb',
-      '--llm-model', '/models/my-gemma.gguf']);
-    await settle();
-
-    expect(allOut()).not.toContain('needs the GPU to itself');
-    expect(m.autoGate.createAutoGate.instances).toHaveLength(0);
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
     await expect(p).resolves.toBe(0);
   });
 
@@ -3459,37 +3424,15 @@ describe('the node a --gpu-index instance reports', () => {
   });
 });
 
-// ── demand-driven auto ───────────────────────────────────────────────────────
-
 // autoGate binds a real HTTP server, and this suite mocks `net` down to
 // `connect` — so http can never listen here. Same treatment as llmManager and
 // the fleet: the wiring is asserted, and autoGate's own lifecycle is covered by
 // test/autoGate.test.js against a real socket.
 jest.mock('../src/main/autoGate', () => {
-  const createAutoGate = jest.fn((opts) => {
-    const inst = {
-      opts,
-      started: false,
-      switching: false,
-      // The real createAutoGate returns its LlmGate; anything reading node state
-      // (the stats file, and the watch view) goes through it.
-      gate: { state: 'MINING', inFlight: 0, quietMs: 60000, quietFor: () => 0 },
-      isSwitching() { return this.switching; },
-      setCtxSize: jest.fn(),
-      start() { this.started = true; return this; },
-      stop: jest.fn(),
-    };
-    createAutoGate.instances.push(inst);
-    return inst;
-  });
-  createAutoGate.instances = [];
-  // llm mode stands up the same server with nothing to switch, so the CLI can
-  // keep one `auto` variable and one teardown path.
   const createServeGate = jest.fn((opts) => {
     const inst = {
       opts,
       started: false,
-      isSwitching() { return false; },
       gate: { state: 'SERVING', inFlight: 0, quietMs: Infinity, quietFor: () => 0 },
       setCtxSize: jest.fn(),
       start() { this.started = true; return this; },
@@ -3499,50 +3442,9 @@ jest.mock('../src/main/autoGate', () => {
     return inst;
   });
   createServeGate.instances = [];
-  return { createAutoGate, createServeGate };
+  return { createServeGate };
 });
 
-
-describe('--gate-quiet', () => {
-  const demandRig = (m) => {
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    m.LlmEngineManager.mmprojInstalled = true;
-  };
-
-  test('the product default is used when the flag is absent', async () => {
-    const m = loadDemand();
-    demandRig(m);
-    m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-    await settle();
-    expect(m.autoGate.createAutoGate.instances[0].opts.quietMs).toBe(60000);
-    expect(allOut()).toContain('60s with no requests hands the GPU back to mining');
-  });
-
-  // The reason the flag exists: an agent pauses between turns to think or run a
-  // tool, and a release drops the prompt cache, so the next turn re-prefills the
-  // whole context.
-  test('an explicit window reaches the gate and is announced', async () => {
-    const m = loadDemand();
-    demandRig(m);
-    m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0',
-      '--gate-quiet', '900']);
-    await settle();
-    expect(m.autoGate.createAutoGate.instances[0].opts.quietMs).toBe(900000);
-    expect(allOut()).toContain('900s with no requests hands the GPU back to mining');
-  });
-
-  test('0 pins the card to serving and says so in words', async () => {
-    const m = loadDemand();
-    demandRig(m);
-    m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0',
-      '--gate-quiet', '0']);
-    await settle();
-    expect(m.autoGate.createAutoGate.instances[0].opts.quietMs).toBe(Infinity);
-    expect(allOut()).toContain('no amount of quiet with no requests hands the GPU back to mining');
-  });
-});
 
 // The lock itself is PearlMiner's (see pearlMiner.test.js) and the per-card
 // plan is shared/memClock's; the CLI's part is feeding the plan what it knows
@@ -3741,52 +3643,6 @@ describe('--mine-mem-clock', () => {
     });
   });
 
-  // Demand mode never serves while mining: the miner's stop() releases the lock
-  // before the gate starts llama-server, and every restart after serving asks
-  // for it again.
-  test('demand mode keeps it, on the first start and every restart', async () => {
-    const m = loadDemand();
-    oneCard(m, RTX5090, 'NVIDIA GeForce RTX 5090');
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    m.LlmEngineManager.mmprojInstalled = true;
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--no-report', '--gate-port', '0',
-      '--mine-mem-clock', '7001']);
-    await settle();
-
-    expect(allOut()).toContain('mining until a request arrives');
-    const miner = m.PearlEngine.instances[0];
-    expect(miner.settings.mineMemClockByIndex).toEqual({ 0: 7001 });
-    expect(m.autoGate.createAutoGate.instances[0].opts.startMinerArgs().mineMemClockByIndex).toEqual({ 0: 7001 });
-    expect(allErr()).not.toContain(IGNORED);
-    miner.emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  // With no flag, demand mode gives the RTX 5090 its default: the trial, on
-  // the first start and again on every restart after serving. A mining run
-  // shorter than the trial ends at the driver's clock.
-  test('demand mode puts an RTX 5090 on trial by default, on the first start and every restart', async () => {
-    const m = loadDemand();
-    oneCard(m, RTX5090, 'NVIDIA GeForce RTX 5090');
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    m.LlmEngineManager.mmprojInstalled = true;
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--no-report', '--gate-port', '0']);
-    await settle();
-
-    expect(allOut()).toContain('mining until a request arrives');
-    expect(allOut()).toContain('trying a memory clock lock of 7001 MHz on GPU 0 by default (RTX 5090)');
-    const miner = m.PearlEngine.instances[0];
-    const planOf = (s) => [s.mineMemClockByIndex, s.mineMemClockDefault, s.mineMemClockTrial];
-    expect(planOf(miner.settings)).toEqual([{ 0: 7001 }, true, [0]]);
-    expect(planOf(m.autoGate.createAutoGate.instances[0].opts.startMinerArgs())).toEqual([{ 0: 7001 }, true, [0]]);
-    miner.emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
   test('a co-running LLM drops it, and says so once', async () => {
     const m = load();
     oneCard(m, RTX4090, 'NVIDIA GeForce RTX 4090');
@@ -3929,30 +3785,6 @@ describe('--mine-core-offset', () => {
     });
   });
 
-  // Demand mode never serves while mining: the miner's stop() puts the card
-  // back at offset 0 before the gate starts llama-server, and each restart
-  // after serving runs the trial again.
-  test('demand mode keeps it, on the first start and every restart', async () => {
-    const m = loadDemand();
-    m.probe.detectMinerGpus.mockResolvedValue([{ index: 0, name: 'NVIDIA GeForce RTX 5090' }]);
-    m.probe.detectCudaCards.mockResolvedValue([{ index: 0, major: 12, minor: 0, driverMajor: 610 }]);
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    m.LlmEngineManager.mmprojInstalled = true;
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--no-report', '--gate-port', '0',
-      '--mine-core-offset', 'auto']);
-    await settle();
-
-    expect(allOut()).toContain('mining until a request arrives');
-    const miner = m.PearlEngine.instances[0];
-    expect(miner.settings.mineCoreOffsetTrial).toEqual([0]);
-    expect(m.autoGate.createAutoGate.instances[0].opts.startMinerArgs().mineCoreOffsetTrial).toEqual([0]);
-    expect(allErr()).not.toContain(IGNORED);
-    miner.emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
   test('a co-running LLM drops it, and says so once', async () => {
     const m = load();
     oneCard(m);
@@ -3972,218 +3804,6 @@ describe('--mine-core-offset', () => {
     miner.emit('stopped', 0);
     await expect(p).resolves.toBe(0);
   });
-});
-
-describe('auto mode on a card that cannot co-run its best model', () => {
-  test('mines first and does not start the LLM until something asks for it', async () => {
-    const m = loadDemand();
-    // An idle 5090: 32,149 MiB is what CUDA exposes. The test tier needs 30,370,
-    // which fits alone but not alongside the mining reserve -- so auto goes
-    // demand-driven instead of quietly downgrading to Q4_K_XL.
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    m.LlmEngineManager.mmprojInstalled = true;
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-    await settle();
-
-    expect(allOut()).toContain('needs the GPU to itself');
-    expect(allOut()).toContain('mining until a request arrives');
-    // The point of demand mode: the miner runs, the model does not.
-    expect(m.PearlEngine.instances).toHaveLength(1);
-    expect(m.PearlEngine.instances[0].start).toHaveBeenCalled();
-    expect(m.LlmManager.instances).toHaveLength(0);
-
-    // The gate was handed working callbacks, not just constructed. Drive them the
-    // way a request would, and check the LLM is sized against the WHOLE card --
-    // no mining reserve, because nothing is co-resident in demand mode.
-    const gate = m.autoGate.createAutoGate.instances[0];
-    expect(gate.started).toBe(true);
-    expect(gate.opts.modelName).toBe(ALONE.name);
-    expect(gate.opts.quietMs).toBe(LLM.gate.quietMs);
-    expect(gate.opts.startMinerArgs()).toEqual(expect.objectContaining({ endpoint: expect.any(String) }));
-    expect(gate.opts.isLlmReady()).toBe(false);
-
-    const waking = gate.opts.startLlm();
-    await settle();
-    const llm = m.LlmManager.instances[0];
-    expect(llm.start).toHaveBeenCalledWith(expect.objectContaining({ ctxSize: 131072 }));
-    // The gate holds the request until the server actually reports ready, which
-    // is what lets the proxy park a caller through the ~4s load.
-    llm.emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
-    await waking;
-    expect(gate.opts.isLlmReady()).toBe(true);
-
-    // An LLM that dies on its own, NOT during a switch, must still tear serving
-    // down — the switching flag is what tells those apart.
-    llm.emit('stopped', 1);
-    await settle();
-
-    await gate.opts.stopLlm();
-    expect(llm.stop).toHaveBeenCalled();
-    expect(gate.opts.isLlmReady()).toBe(false);
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-    expect(gate.stop).toHaveBeenCalled();   // torn down with everything else
-  });
-
-  test('a card whose best model co-runs is untouched — it still serves immediately', async () => {
-    const m = loadDemand();
-    // 24 GB free: the same model wins with and without the reserve, so nothing
-    // about this node's behaviour changes.
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 4090', usedMb: 2000, totalMb: 24000 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve']);
-    await settle();
-
-    expect(allOut()).not.toContain('needs the GPU to itself');
-    expect(m.LlmManager.instances.length).toBeGreaterThan(0);   // co-running as before
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-});
-
-describe('demand-driven auto: the model is fetched while mining', () => {
-  test('downloads the model beside the miner, and a wake waits on that download', async () => {
-    const m = loadDemand();
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.mmprojInstalled = true;
-    let release;
-    m.LlmEngineManager.modelHold = new Promise((r) => { release = r; });
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-    await settle(8);
-
-    const miner = m.PearlEngine.instances[0];
-    const model = m.LlmEngineManager.instances.find((e) => e.ensureModel.mock.calls.length);
-    expect(miner.start.mock.invocationCallOrder[0]).toBeLessThan(model.ensureModel.mock.invocationCallOrder[0]);
-    // Whole lines beside the miner, never the foreground's \r redraw.
-    expect(allOut()).toContain('downloading model… 20%\n');
-    expect(allOut()).not.toContain('\r  downloading');
-
-    // The gate's hook hands back the same download, so a wake that arrives
-    // mid-download waits for it while the miner keeps the card, instead of
-    // stopping the miner and starting a second download.
-    const gate = m.autoGate.createAutoGate.instances[0];
-    let ready = false;
-    const waiting = gate.opts.prepareLlm().then(() => { ready = true; });
-    await settle();
-    expect(ready).toBe(false);   // still downloading
-
-    release();
-    await waiting;
-    expect(allOut()).toContain(ALONE.name + ' is on disk; a request now waits only for it to load');
-    const downloads = m.LlmEngineManager.instances.reduce((n, e) => n + e.ensureModel.mock.calls.length, 0);
-    expect(downloads).toBe(1);
-    expect(m.LlmManager.instances).toHaveLength(0);   // fetched, not loaded
-
-    miner.emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('a failed download is logged and left for the first request to retry', async () => {
-    const m = loadDemand();
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverError = new Error('HTTP 404');
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-    await settle(8);
-
-    expect(allErr()).toContain('LLM download failed: HTTP 404');
-    expect(allErr()).toContain('it will be tried again when a request arrives');
-    expect(m.PearlEngine.instances[0].start).toHaveBeenCalled();   // still mining
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-});
-
-describe('demand-driven auto: the switching flag and failure paths', () => {
-  test('a deliberate stop is ignored, a real one is not; and the default port is used', async () => {
-    const m = loadDemand();
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    m.LlmEngineManager.mmprojInstalled = true;
-    // No --gate-port: the configured default is what a real node uses.
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve']);
-    await settle();
-    const gate = m.autoGate.createAutoGate.instances[0];
-    expect(gate.opts.port).toBe(LLM.gate.port);
-
-    // stopLlm before anything started must be a no-op, not a crash.
-    await gate.opts.stopLlm();
-
-    // While switching, an engine's exit is the gate's doing and must NOT tear the
-    // process down — otherwise every wake would end the run.
-    gate.switching = true;
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await settle();
-    let done = false;
-    p.then(() => { done = true; });
-    await settle();
-    expect(done).toBe(false);
-
-    // The same event with the flag clear is a genuine exit.
-    gate.switching = false;
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('an LLM that fails to come up surfaces as an error the gate can report', async () => {
-    const m = loadDemand();
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    m.LlmEngineManager.mmprojInstalled = true;
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-    await settle();
-    const gate = m.autoGate.createAutoGate.instances[0];
-
-    // A card that no longer has room: the planner returns no instances, so the
-    // callback hands back null. Turning that into an error is the gate's job
-    // (test/autoGate.test.js), not the CLI's.
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'A4000', usedMb: 7900, totalMb: 8000 }]);
-    await expect(gate.opts.startLlm()).resolves.toBeNull();
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-    // Slow on purpose: this exercises the real VRAM-release wait giving up.
-  }, 20000);
-
-});
-
-test('an LLM stopping during a switch does not tear serving down', async () => {
-  const m = loadDemand();
-  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-  m.LlmEngineManager.serverInstalled = true;
-  m.LlmEngineManager.modelInstalled = true;
-  m.LlmEngineManager.mmprojInstalled = true;
-  const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-  await settle();
-  const gate = m.autoGate.createAutoGate.instances[0];
-
-  const waking = gate.opts.startLlm();
-  await settle();
-  const llm = m.LlmManager.instances[0];
-  llm.emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
-  await waking;
-
-  // The gate stopping the LLM to hand the card back is not the LLM dying: the
-  // handler must take the early return and leave the node's serve registration
-  // alone, rather than unregistering it on every idle flip.
-  gate.switching = true;
-  llm.emit('stopped', 0);
-  await settle();
-  let ended = false;
-  p.then(() => { ended = true; });
-  await settle();
-  expect(ended).toBe(false);
-  gate.switching = false;
-
-  m.PearlEngine.instances[0].emit('stopped', 0);
-  await expect(p).resolves.toBe(0);
 });
 
 test('an engine that cannot start exits non-zero, not 0', async () => {
@@ -4213,160 +3833,20 @@ test('a fatal engine start ends an auto run before any LLM comes up', async () =
   expect(m.LlmManager.instances).toHaveLength(0);
 });
 
-test('a fatal engine start closes the demand gate rather than leaking its port', async () => {
+test('a fatal engine start closes the gate rather than leaking its port', async () => {
   // The gate binds the public port. Created after the miner start, a fatal start
   // would call finish() while `auto` was still null and the gate would bind
   // afterwards on a run that had already resolved.
-  const m = loadDemand();
-  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
+  const m = load();
+  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 4090', usedMb: 3000, totalMb: 24000 }]);
   m.LlmEngineManager.serverInstalled = true;
   m.LlmEngineManager.modelInstalled = true;
-  m.LlmEngineManager.mmprojInstalled = true;
   m.PearlEngine.startReturns = false;
   const code = await m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
   expect(code).toBe(1);
-  const gate = m.autoGate.createAutoGate.instances[0];
+  const gate = m.autoGate.createServeGate.instances[0];
   expect(gate.started).toBe(true);
   expect(gate.stop).toHaveBeenCalled();
-});
-
-test('the gate proxies to the port the fleet actually bound, not the default', async () => {
-  // llmFleet probes upward from LLM.port when it is busy, so a gate pinned to the
-  // constant can dial a port the model is not on. Worse than a 502: a foreign
-  // process sitting on 8080 answers in the model's place, through our endpoint.
-  const m = loadDemand();
-  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-  m.LlmEngineManager.serverInstalled = true;
-  m.LlmEngineManager.modelInstalled = true;
-  m.LlmEngineManager.mmprojInstalled = true;
-  const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-  await settle();
-  const gate = m.autoGate.createAutoGate.instances[0];
-
-  // Nothing serving yet: fall back to the configured port.
-  expect(gate.opts.upstreamPort()).toBe(LLM.port);
-
-  const waking = gate.opts.startLlm();
-  await settle();
-  const llm = m.LlmManager.instances[0];
-  llm.emit('ready', { baseUrl: 'http://127.0.0.1:8087' });   // walked past a busy 8080
-  await waking;
-  expect(gate.opts.upstreamPort()).toBe(8087);
-
-  gate.switching = false;
-  m.PearlEngine.instances[0].emit('stopped', 0);
-  await expect(p).resolves.toBe(0);
-});
-
-test('a miner that fails to restart after serving exits non-zero', async () => {
-  // The same contract as the up-front start: a false return means the core did
-  // not construct. Swallowed, the node reported the last hashrate forever while
-  // the card did nothing, and the supervisor saw a healthy process.
-  const m = loadDemand();
-  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-  m.LlmEngineManager.serverInstalled = true;
-  m.LlmEngineManager.modelInstalled = true;
-  m.LlmEngineManager.mmprojInstalled = true;
-  const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-  await settle();
-  const gate = m.autoGate.createAutoGate.instances[0];
-
-  const waking = gate.opts.startLlm();
-  await settle();
-  m.LlmManager.instances[0].emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
-  await waking;
-
-  gate.opts.onMinerFailed();
-  await expect(p).resolves.toBe(1);
-  expect(allErr()).toContain('engine failed to restart after serving');
-  expect(m.LlmManager.instances[0].stop).toHaveBeenCalled();
-});
-
-test('a failed restart with no model loaded still exits non-zero', async () => {
-  // The release path stops the LLM before restarting the miner, so the failure
-  // can land with nothing to tear down.
-  const m = loadDemand();
-  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-  m.LlmEngineManager.serverInstalled = true;
-  m.LlmEngineManager.modelInstalled = true;
-  m.LlmEngineManager.mmprojInstalled = true;
-  const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-  await settle();
-  const gate = m.autoGate.createAutoGate.instances[0];
-
-  expect(m.LlmManager.instances).toHaveLength(0);   // never woke
-  gate.opts.onMinerFailed();
-  await expect(p).resolves.toBe(1);
-  expect(allErr()).toContain('engine failed to restart after serving');
-});
-
-// A request during a crash restart: the gate is SERVING with no card ready, so
-// it wakes the model again. That planned a second fleet on top of the one
-// restarting and lost the handle to the first, which nothing could then stop.
-test('a wake during a crash restart waits for the same fleet instead of starting another', async () => {
-  const m = loadDemand();
-  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-  m.LlmEngineManager.serverInstalled = true;
-  m.LlmEngineManager.modelInstalled = true;
-  m.LlmEngineManager.mmprojInstalled = true;
-  const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-  await settle();
-  const gate = m.autoGate.createAutoGate.instances[0];
-
-  const waking = gate.opts.startLlm();
-  await settle();
-  const llm = m.LlmManager.instances[0];
-  llm.emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
-  const fleet = await waking;
-  expect(gate.setCtxSize).toHaveBeenLastCalledWith(131072);
-
-  llm.emit('crashed', { code: 139, restartInMs: 3000, attempt: 1 });
-  expect(gate.opts.isLlmReady()).toBe(false);
-  m.probe.detectGpusVram.mockClear();
-  await expect(gate.opts.startLlm()).resolves.toBe(fleet);
-  expect(m.LlmManager.instances).toHaveLength(1);
-  expect(m.probe.detectGpusVram).not.toHaveBeenCalled();   // nothing planned
-
-  // The restart could not load at the top rung: the gate is told the real window.
-  llm.emit('ctx-downgrade', { from: 262144, to: 131072 });
-  expect(gate.setCtxSize).toHaveBeenLastCalledWith(131072);
-  llm.emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
-  expect(gate.opts.isLlmReady()).toBe(true);
-
-  gate.switching = false;
-  m.PearlEngine.instances[0].emit('stopped', 0);
-  await expect(p).resolves.toBe(0);
-});
-
-test('handing the card back waits for the model to actually release its VRAM', async () => {
-  // LlmFleet.stop() signals llama-server and returns; it does not join. Restarting
-  // the miner straight away put it on a card still holding ~30 GB, and its core
-  // failed to construct -- fatal, now that a failed restart is reported. Observed
-  // on a 5090: 1,469 MiB free at the restart against the ~2,081 MiB it needed.
-  const m = loadDemand();
-  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-  m.LlmEngineManager.serverInstalled = true;
-  m.LlmEngineManager.modelInstalled = true;
-  m.LlmEngineManager.mmprojInstalled = true;
-  const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-  await settle();
-  const gate = m.autoGate.createAutoGate.instances[0];
-
-  const waking = gate.opts.startLlm();
-  await settle();
-  const llm = m.LlmManager.instances[0];
-  llm.emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
-  await waking;
-
-  m.probe.detectGpusVram.mockClear();
-  await gate.opts.stopLlm();
-  expect(llm.stop).toHaveBeenCalled();
-  // The card was read before the gate handed control back to the miner.
-  expect(m.probe.detectGpusVram).toHaveBeenCalled();
-
-  gate.switching = false;
-  m.PearlEngine.instances[0].emit('stopped', 0);
-  await expect(p).resolves.toBe(0);
 });
 
 test('the engine is given a temperature reader, as the GUI has always been', async () => {
@@ -4386,13 +3866,11 @@ test('the engine is given a temperature reader, as the GUI has always been', asy
 
 test('the stats file records what the node is doing, not just its counters', async () => {
   // It used to live inside `if (plan.miner)`, so --mode llm wrote nothing, and it
-  // could not see the gate or the model even when both were up. A rig reading
-  // 0 TH/s in demand mode is busy serving, not broken -- the file has to say so.
-  const m = loadDemand();
-  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
+  // could not see the gate or the model even when both were up.
+  const m = load();
+  m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 4090', usedMb: 3000, totalMb: 24000 }]);
   m.LlmEngineManager.serverInstalled = true;
   m.LlmEngineManager.modelInstalled = true;
-  m.LlmEngineManager.mmprojInstalled = true;
   const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0',
     '--stats-file', '/tmp/s.json']);
   await settle();
@@ -4401,8 +3879,8 @@ test('the stats file records what the node is doing, not just its counters', asy
   intervalFor(10000).fn();
   const written = JSON.parse(m.fs.writeFileSync.mock.calls[0][1]);
   expect(written.mode).toBe('auto');
-  expect(written.strategy).toBe('demand');
-  expect(written.gate).toBe('MINING');
+  expect(written).not.toHaveProperty('strategy');
+  expect(written.gate).toBe('SERVING');
   expect(written.schema).toBe(1);
 
   m.PearlEngine.instances[0].emit('stopped', 0);
@@ -4457,7 +3935,6 @@ test('llm mode serves on the gate port, not on llama-server\'s own', async () =>
   llm.emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
   await settle();
 
-  expect(m.autoGate.createAutoGate.instances).toHaveLength(0);   // nothing to switch
   const gate = m.autoGate.createServeGate.instances[0];
   expect(gate.started).toBe(true);
   expect(gate.opts.port).toBe(0);
@@ -4534,204 +4011,6 @@ test('the llm-mode gate falls back to the configured port before the fleet is up
   await expect(p).resolves.toBe(1);
 });
 
-describe('demand mode still serves the cluster', () => {
-  // Cluster work is PULLED, outbound, so a NAT'd node can serve with no inbound
-  // networking. But a JobWorker is only built per READY llama-server instance,
-  // and demand mode has none while mining -- so the best cards in the fleet
-  // stopped pulling jobs entirely and served only what reached :8000 directly.
-  function serving(m) {
-    m.nodeStore.loadNode.mockReturnValue(makeNode({ connected: true }));
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
-    m.LlmEngineManager.serverInstalled = true;
-    m.LlmEngineManager.modelInstalled = true;
-    m.LlmEngineManager.mmprojInstalled = true;
-  }
-
-  test('polls for cluster jobs while mining, before any model exists', async () => {
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-
-    expect(m.LlmManager.instances).toHaveLength(0);      // nothing loaded
-    expect(m.JobWorker.instances).toHaveLength(1);       // yet a poller exists
-    expect(m.JobWorker.instances[0].start).toHaveBeenCalled();
-    expect(allOut()).toContain('polling for cluster jobs while mining');
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('a cluster job wakes the model and holds the card for its whole run', async () => {
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-    const gate = m.autoGate.createAutoGate.instances[0];
-    const worker = m.JobWorker.instances[0];
-
-    // Drive runJob the way JobWorker does when a job is assigned.
-    let ensured = false;
-    gate.gate.ensureServing = jest.fn(async () => { ensured = true; });
-    gate.gate.begin = jest.fn();
-    gate.gate.end = jest.fn();
-    m.io.streamChatCompletion.mockReturnValue({ done: Promise.resolve() });
-
-    await worker.opts.runJob({ messages: [] }, { onDelta: () => {}, onReasoning: () => {} });
-
-    expect(ensured).toBe(true);
-    // begin()/end() bracket the WHOLE job: shouldRelease() needs inFlight === 0,
-    // so without them the quiet timer kills a long generation mid-flight.
-    expect(gate.gate.begin).toHaveBeenCalled();
-    expect(gate.gate.end).toHaveBeenCalled();
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('the card is released even when the job throws', async () => {
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-    const gate = m.autoGate.createAutoGate.instances[0];
-    const worker = m.JobWorker.instances[0];
-    gate.gate.ensureServing = jest.fn(async () => {});
-    gate.gate.begin = jest.fn();
-    gate.gate.end = jest.fn();
-    m.io.streamChatCompletion.mockReturnValue({ done: Promise.reject(new Error('model died')) });
-
-    await expect(worker.opts.runJob({ messages: [] }, { onDelta: () => {} })).rejects.toThrow('model died');
-    expect(gate.gate.end).toHaveBeenCalled();   // or the node never mines again
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('the fleet does not arm a second poller when the model wakes', async () => {
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-    const gate = m.autoGate.createAutoGate.instances[0];
-
-    const waking = gate.opts.startLlm();
-    await settle();
-    m.LlmManager.instances[0].emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
-    await waking;
-
-    // Two pollers would double-poll and race each other for the same jobs.
-    expect(m.JobWorker.instances).toHaveLength(1);
-
-    // And the one poller now resolves the port the fleet actually bound, rather
-    // than the null it correctly reported while nothing was loaded.
-    const gate2 = m.autoGate.createAutoGate.instances[0];
-    gate2.gate.ensureServing = jest.fn(async () => {});
-    gate2.gate.begin = jest.fn(); gate2.gate.end = jest.fn();
-    m.io.streamChatCompletion.mockReturnValue({ done: Promise.resolve() });
-    await m.JobWorker.instances[0].opts.runJob({ messages: [] }, { onDelta: () => {} });
-    expect(m.io.streamChatCompletion.mock.calls[0][0]).toBe('http://127.0.0.1:8080');
-
-    gate.switching = false;
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('stays online on the board while mining, not only while serving', async () => {
-    // The fleet's ping loop is armed on its first ready card, so in demand mode
-    // the node only appeared online during the seconds it happened to be
-    // serving and went stale the rest of the time.
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-
-    const pinger = intervalFor(NODE.pingIntervalMs);
-    expect(pinger).toBeTruthy();
-    expect(m.LlmManager.instances).toHaveLength(0);   // pinging with no model loaded
-    m.io.postJson.mockClear();
-    await pinger.fn();
-    expect(m.io.postJson).toHaveBeenCalled();
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  // A demand wake starts its fleet without workers: jobs run on demand mode's
-  // own worker. Counting the fleet alone reported 0 active jobs all along.
-  test('counts the jobs on its own worker in the telemetry', async () => {
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-    m.io.postJson.mockClear();
-    await intervalFor(NODE.pingIntervalMs).fn();
-    expect(m.io.postJson.mock.calls[0][1].activeJobs).toBe(2);   // the mock worker runs 2
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  // Demand mode resolves its identity up front. A disk that refused node.json
-  // ended the run with 'fatal'; it mines on, serving nothing.
-  test('an identity that cannot be written leaves it mining, with no poller', async () => {
-    const m = loadDemand();
-    serving(m);
-    m.nodeStore.loadNode.mockReturnValue(null);
-    m.nodeStore.getOrCreateNode.mockImplementation(() => { throw new Error('ENOSPC: no space left on device'); });
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-    expect(allErr()).toContain('could not set up this node\'s identity (ENOSPC: no space left on device)');
-    expect(m.JobWorker.instances).toHaveLength(0);
-    expect(m.PearlEngine.instances[0].start).toHaveBeenCalled();
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('the keep-alive handle is unrefed', async () => {
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-    expect(intervalFor(NODE.pingIntervalMs).unref).toHaveBeenCalled();
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('advertises the tier it will serve, not the default it has loaded', async () => {
-    // Nothing is loaded while mining, so serveLlmState kept the small default --
-    // and that is what the ping publishes and the server now ROUTES on. The board
-    // named a model this node never serves, a job asking for the tier was never
-    // offered to the one node running it, and a job asking for the default would
-    // have been answered by the tier.
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-
-    expect(m.LlmManager.instances).toHaveLength(0);   // nothing loaded
-    const pinger = intervalFor(NODE.pingIntervalMs);
-    m.io.postJson.mockClear();
-    await pinger.fn();
-    const body = m.io.postJson.mock.calls[0][1];
-    expect(body.model).toBe(ALONE.name);
-    expect(body.model).not.toBe(LLM.model.name);
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('--no-serve still means no poller', async () => {
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
-    await settle();
-    expect(m.JobWorker.instances).toHaveLength(0);
-    expect(allOut()).not.toContain('polling for cluster jobs');
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-});
-
 describe('shutdown and startup edges the gate introduced', () => {
   const serving = (m) => {
     m.nodeStore.loadNode.mockReturnValue(makeNode({ connected: true }));
@@ -4741,83 +4020,27 @@ describe('shutdown and startup edges the gate introduced', () => {
     m.LlmEngineManager.mmprojInstalled = true;
   };
 
-  test('a signal while the gate is serving resolves the run', async () => {
-    // The gate has already stopped the miner, and PearlEngine.stop() on a stopped
-    // miner emits nothing -- but `miner` was still truthy, so the else arm never
-    // ran and finish() was never called. The process sat until TimeoutStopSec
-    // while its release timer restarted the miner underneath the shutdown. A
-    // self-update IS a restart, so the rollout mechanism hit this every time.
-    const m = loadDemand();
+  test('a signal with the miner already stopped still resolves the run', async () => {
+    // PearlEngine.stop() on a stopped miner emits nothing, but `miner` is still
+    // truthy. Checking truthiness, finish() was never called and the process
+    // sat until TimeoutStopSec.
+    const m = load();
     serving(m);
     const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
     await settle();
-    const gate = m.autoGate.createAutoGate.instances[0];
+    const gate = m.autoGate.createServeGate.instances[0];
 
-    const waking = gate.opts.startLlm();
-    await settle();
-    m.LlmManager.instances[0].emit('ready', { baseUrl: 'http://127.0.0.1:8080' });
-    await waking;
-
-    // What the gate leaves behind: the engine is down but the object remains.
+    // The engine is down but the object remains.
     m.PearlEngine.instances[0].isRunning.mockReturnValue(false);
     fire('SIGTERM');
     await expect(p).resolves.toBe(0);
     expect(gate.stop).toHaveBeenCalled();     // and the public port is released
   });
 
-  test('the board keeps showing the model a demand node serves while it mines', async () => {
-    // In demand mode nothing is loaded between requests, so keying the board row
-    // off a live fleet left the model column blank for a node whose whole purpose
-    // is to serve that model -- it appeared only for the seconds either side of a
-    // request. Not resident is not the same as not available.
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-
-    expect(m.LlmManager.instances).toHaveLength(0);   // nothing loaded
-    m.probe.postMinerReport.mockClear();
-    await intervalFor(NETWORK.reportIntervalMs).fn();
-    const rows = m.probe.postMinerReport.mock.calls.map((c) => c[0]);
-    const withModel = rows.filter((r) => r && r.llmModel);
-    expect(withModel.length).toBeGreaterThan(0);
-    expect(withModel[0].llmModel).toBe(ALONE.name);
-    expect(withModel[0].nodeId).toBeTruthy();
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('--no-report skips the board row without tripping the demand refresh', async () => {
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--no-report', '--gate-port', '0']);
-    await settle();
-    expect(m.probe.postMinerReport).not.toHaveBeenCalled();
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
-  test('a demand node with no readable card reports no serving index', async () => {
-    // pickLlmGpu can come back empty (no driver, unreadable VRAM); the row is
-    // then posted without a card tagged rather than throwing.
-    const m = loadDemand();
-    serving(m);
-    const p = m.run(['--address', ADDR, '--no-update', '--gate-port', '0']);
-    await settle();
-    m.probe.detectGpusVram.mockResolvedValue([]);
-    m.probe.postMinerReport.mockClear();
-    await expect(intervalFor(NETWORK.reportIntervalMs).fn()).resolves.toBeDefined();
-
-    m.PearlEngine.instances[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(0);
-  });
-
   test('a card that cannot mine still serves instead of exiting 1', async () => {
-    // plan.miner stays true when the mining core fails to load, so the node
-    // believed it was in demand mode, skipped the up-front LLM start, never built
-    // the gate (which needs a miner) and fell through to "nothing to run".
-    const m = loadDemand();
+    // plan.miner stays true when the mining core fails to load; the LLM must
+    // still start up front, with nothing else on the card.
+    const m = load();
     serving(m);
     m.pearlCore.coreFactory.mockReturnValue(null);   // the mining core will not load
     const p = m.run(['--address', ADDR, '--no-update', '--no-serve', '--gate-port', '0']);
@@ -5332,7 +4555,6 @@ describe('--gpu-index keeps the rest of the run on the chosen cards', () => {
     m.probe.detectLlmDevices.mockResolvedValue(VULKAN);
     const p = m.run(['-a', ADDR, '--mode', 'auto', '--no-update', '--no-serve', '--gpu-index', '1']);
     await settle(8);
-    expect(m.autoGate.createAutoGate.instances).toHaveLength(0);
     expect(allOut()).toContain('preparing local LLM (' + pickModel(12282 - 300, LLM.miningReserveMb).name + ')');
     expect(m.LlmManager.instances[0].start).toHaveBeenCalledWith(
       expect.objectContaining({ mainGpu: 1, device: 'Vulkan1' }));
@@ -5510,17 +4732,6 @@ describe('the LLM guard under HiveOS', () => {
     await settle(8);
     expect(allOut()).not.toContain('LLM off');
     expect(lastRow(m)).toMatchObject({ mode: 'mine', llm: 'off' });
-    await end(m, p);
-  });
-
-  test('the model shares the card under HiveOS, never stopping the miner for it (no demand mode)', async () => {
-    const m = hiveLoad();
-    // 64 GB free: off HiveOS this card would mine until a request arrives.
-    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX PRO 6000', usedMb: 1000, totalMb: 65000 }]);
-    const p = m.run(['-a', ADDR, '--no-update', '--no-serve', '--llm-binary', '/lb']);
-    await settle(8);
-    expect(allOut()).not.toContain('needs the GPU to itself');
-    expect(m.autoGate.createAutoGate.instances).toHaveLength(0);
     await end(m, p);
   });
 

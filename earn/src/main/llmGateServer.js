@@ -1,15 +1,9 @@
 'use strict';
 
-// The public endpoint for demand-driven auto mode.
+// The public endpoint for the local LLM.
 //
 // It owns the port callers use (8000 by default) and puts llama-server behind it,
-// so the model can be stopped and started underneath without the endpoint ever
-// going away. A caller sees one stable address whether the card is currently
-// mining or serving; the only visible difference is that the first request after
-// a quiet period takes ~4 s while the model loads.
-//
-// The request is HELD during that load rather than refused. Returning a connection
-// error and asking callers to retry would push the switch into every client.
+// so callers have one stable address whatever port llama-server landed on.
 
 const http = require('http');
 const { LlmGate, classifyPath } = require('../shared/llmGate');

@@ -226,68 +226,6 @@ describe('config-shape fallbacks', () => {
   });
 });
 
-describe('planAutoMode', () => {
-  const { planAutoMode } = require('../src/shared/models');
-  const big = { key: 'big', minVramMb: 30720, vramFullMb: 30150 };
-  const small = { key: 'small', minVramMb: 6000, vramFullMb: 5000 };
-
-  test('a card that can serve a bigger model alone than while mining goes demand-driven', () => {
-    const p = planAutoMode(32133, 2048, [big, small]);
-    expect(p.strategy).toBe('demand');
-    expect(p.model.key).toBe('big');
-  });
-
-  test('when both choices agree it co-runs, so small cards are undisturbed', () => {
-    const p = planAutoMode(8000, 2048, [big, small]);
-    expect(p.strategy).toBe('corun');
-    expect(p.model.key).toBe('small');
-  });
-
-  test('unknown VRAM falls back rather than guessing demand', () => {
-    const p = planAutoMode(null, 2048, [big, small]);
-    expect(p.strategy).toBe('corun');
-  });
-
-  test('defaults the mining reserve to zero when not given', () => {
-    const p = planAutoMode(32133);
-    expect(p.strategy).toBe('corun');   // no reserve means both choices agree
-  });
-
-  test('uses the shipped model list when none is passed', () => {
-    const p = planAutoMode(32133, 2048);
-    expect(['demand', 'corun']).toContain(p.strategy);
-    expect(p.model).toBeTruthy();
-  });
-
-  test('a 32 GB card in CLI auto co-runs Q4_K_XL beside the miner', () => {
-    // The one Qwen tier is sized for the miner in every mode, so the card's
-    // two choices agree and nothing has to switch.
-    const p = planAutoMode(32607 - 1000, LLM.miningReserveMb);
-    expect(p.strategy).toBe('corun');
-    expect(p.model.key).toBe('qwen3.8-27b');
-  });
-
-  test('cards below 32 GB co-run Gemma in CLI auto', () => {
-    for (const free of [8188 - 300, 12282 - 300, 16376 - 300, 20475 - 300, 24564 - 300]) {
-      const p = planAutoMode(free, LLM.miningReserveMb);
-      expect(p.strategy).toBe('corun');
-      expect(p.model).toBe(LLM.model);
-    }
-  });
-
-  test('a 96 GB card co-runs the big model beside the miner', () => {
-    const p = planAutoMode(97887 - 500, LLM.miningReserveMb);
-    expect(p.strategy).toBe('corun');
-    expect(p.model.key).toBe('qwen3.8-27b');
-  });
-
-  test('an empty model list yields corun with no model rather than throwing', () => {
-    const p = planAutoMode(32133, 2048, []);
-    expect(p.strategy).toBe('corun');
-    expect(p.model).toBeNull();
-  });
-});
-
 // The founder's calls of 24 and 30 Nov 2026: a user's setup for 32 GB cards,
 // at one quant whether the card mines or not. Qwen3.8-27B at UD-Q4_K_XL,
 // 131072 context, the projector on, MTP on. Its VRAM figure is not yet

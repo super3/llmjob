@@ -174,24 +174,11 @@ const LLM = {
   startRetryMs: 2000,
   // Keep this much VRAM free for the miner when co-running (the budgeter caps
   // GPU layers so the model fits in whatever's left).
-  // Demand-driven auto mode (see shared/llmGate). The gate owns this port and
-  // keeps llama-server behind it, so callers have one stable address whether the
-  // card is currently mining or serving.
-  //
-  // 8000 rather than the LLM's own 8080: the gate is the public endpoint and the
-  // model stays where it already listens, so nothing that talks to llama-server
-  // directly has to move.
-  //
-  // 60s of quiet before handing the card back. Long enough that a conversational
-  // caller does not pay the ~4s reload between turns, short enough that a node
-  // nobody is calling is mining within a minute. The reload cost is real: a
-  // restart drops the prompt cache, so a follow-up in a long conversation
-  // re-prefills.
-  //
-  // "quiet", not "idle": the node is never idle. It is running the card flat out
-  // either way -- the axis is whether anything is ASKING for tokens, not whether
-  // the GPU has work.
-  gate: { port: 8000, quietMs: 60000 },
+  // The LLM gate (main/autoGate createServeGate): the public endpoint, with
+  // llama-server behind it. 8000 rather than the LLM's own 8080: the gate is
+  // the public endpoint and the model stays where it already listens, so
+  // nothing that talks to llama-server directly has to move.
+  gate: { port: 8000 },
   // Pausing mining while a co-running LLM answers a prompt (shared/promptPause).
   // A card stops mining as soon as its llama-server starts a request, and mines
   // again `resumeAfterMs` after the last one ends: long enough that a chat turn

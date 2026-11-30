@@ -66,33 +66,4 @@ function needsMmproj(model) {
   return !!(model && model.mmproj && model.mmproj.file && model.mmproj.url);
 }
 
-// Which shape auto mode should take on this card.
-//
-// Auto has always meant "co-run the LLM and the miner", and pickModel is given the
-// mining reserve so it only ever picks a model that fits ALONGSIDE mining. On a
-// card big enough for a large tier but not for that tier PLUS the miner, that
-// would silently downgrade.
-//
-// So compare the two choices. If the card could serve a bigger model with the GPU
-// to itself than it can while mining, auto becomes demand-driven -- mine until
-// something asks for tokens, then switch. If they are the same model, nothing
-// changes and the node co-runs exactly as before, which is what keeps small cards
-// undisturbed. Every shipped tier carries the mining reserve itself (see
-// config.js), so today the two choices always match and auto co-runs; the
-// demand path is for a tier that does not.
-function planAutoMode(freeMb, reserveMb = 0, models = null) {
-  const shared = pickModel(freeMb, reserveMb, models);
-  const exclusive = pickModel(freeMb, 0, models);
-  const bigger = !!(exclusive && shared && exclusive.key !== shared.key);
-  // Only `model` is returned. Both candidates are computed to make the choice
-  // above, but a node runs ONE model: in 'corun' it is loaded alongside the
-  // miner, in 'demand' the miner is stopped first and nothing is co-resident.
-  // An earlier version also returned the losing candidate as `coRunModel`,
-  // which nothing ever loaded and which read as though two models ran at once.
-  return bigger
-    ? { strategy: 'demand', model: exclusive }
-    : { strategy: 'corun', model: shared };
-}
-
-module.exports = {
-  planAutoMode, allModels, pickModel, ctxLadder, needsMmproj };
+module.exports = { allModels, pickModel, ctxLadder, needsMmproj };

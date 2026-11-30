@@ -1298,9 +1298,7 @@ class PearlMiner extends EventEmitter {
   }
 
   // Release every lock this run took. Synchronous, and done before 'stopped' is
-  // emitted: the demand gate starts llama-server as soon as it hears the miner
-  // stopped, and shutdown exits soon after, and the lock must be gone before
-  // either. Said out loud, because "was the card still locked when the model
+  // emitted: shutdown exits soon after, and the lock must be gone before it. Said out loud, because "was the card still locked when the model
   // came up?" is the question a slow LLM on this rig raises, and the log is
   // where it gets answered.
   _releaseMemClocks() {

@@ -273,8 +273,7 @@ describe('LlmManager', () => {
     expect(m.running).toBe(true);
 
     // Nothing is left to exit, so 'stopped' can't come from an exit. Without it,
-    // a caller waiting for the LLM to stop (LlmFleet.stopAndWait) waited out
-    // its whole budget.
+    // a caller waiting for the LLM to stop waited out its whole budget.
     expect(m.stop()).toBe(true);
     expect(stopped).toHaveBeenCalledTimes(1);
     expect(stopped).toHaveBeenCalledWith(null);
@@ -376,7 +375,7 @@ describe('LlmManager spawn failure', () => {
   });
 
   test('a stop() before the error still gets its stopped', () => {
-    // LlmFleet.stopAndWait waits on this. The kill does nothing to a process
+    // A caller waiting for the LLM to stop waits on this. The kill does nothing to a process
     // that never started, so no exit is coming.
     const { m, children, seen } = failing();
     m.start({});

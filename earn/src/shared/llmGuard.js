@@ -277,7 +277,7 @@ const CODES = {
 
 // The board's two fields, { mode, llm }:
 //   mode  the owner's setting: auto, llm or mine (null for anything else)
-//   llm   on (running, starting, or waiting for a request in demand mode),
+//   llm   on (running or starting),
 //         off (not wanted: mine), vram, cpu or error (see CODES)
 // `off` is the reason code the LLM is off, or null.
 function llmState({ mode, off }) {

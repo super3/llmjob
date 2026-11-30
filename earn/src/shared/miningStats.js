@@ -42,9 +42,9 @@ function bucketFor(stats, index) {
 
 // The engine's share counters are cumulative PER ENGINE SESSION, not for the life
 // of the rig: PearlEngine.start() zeroes them. That was invisible while the miner
-// ran once and ran forever, but demand mode stops and restarts it on every flip
-// back to mining, so the counts fell to 0 several times an hour while uptime kept
-// climbing -- the rig looked like it had stopped earning.
+// ran once and ran forever, but a miner that stops and restarts (the CLI's old
+// demand mode did, on every flip back to mining) zeroed the counts while uptime
+// kept climbing -- the rig looked like it had stopped earning.
 //
 // A counter moving BACKWARDS is therefore a new session, not a correction: bank
 // what the old session finished with and keep counting from there.

@@ -1,9 +1,11 @@
 'use strict';
 
-// Demand-driven auto mode: mine while nobody is asking for tokens, serve the LLM
-// when they are. This is the "Phase 4" resolvePlan refers to.
+// The state behind the LLM gate. Today every gate is a serve gate
+// (main/autoGate createServeGate): it starts SERVING and never releases. The
+// switching below was written for the CLI's demand mode, which mined until a
+// request arrived; that mode was removed on 30 Nov 2026.
 //
-// Why it cannot simply co-run. A node co-runs the LLM and the miner whenever both
+// Why demand mode could not simply co-run. A node co-runs the LLM and the miner whenever both
 // fit, and for the default model on a big card they do. They do not for a large
 // tier: Qwen3.8 at 262144 takes 30,150 MiB of a 5090's 32,607, leaving ~2,457
 // against the ~2,581 the miner's rank-128 profile plus its CUDA context need. The

@@ -41,7 +41,9 @@ const ALIASES = {
   '-v': '--version',
 };
 
-// Options that consume a following value.
+// Options that consume a following value. --gate-quiet set how long the old
+// demand mode waited before mining again. That mode is gone, so the flag is
+// read and ignored, which keeps a flight sheet that still passes it starting.
 const VALUE_FLAGS = new Set([
   '--address', '--mdl', '--region', '--pool', '--hive-pool-url', '--worker',
   '--gpu', '--gpu-index', '--core', '--gpu-wait',
@@ -83,10 +85,6 @@ const USAGE = [
   '      --gate-port <port>   Port the LLM gate serves on (default: 8000). The gate',
   '                           runs whenever a local LLM does: in llm mode and',
   '                           in auto mode.',
-  '      --gate-quiet <secs>  Seconds of no requests before the GPU goes back to',
-  '                           mining (default: 60). Raise it for agent workloads:',
-  '                           a release drops the prompt cache, so the next turn',
-  '                           re-prefills the whole context.',
   '      --gate-host <addr>   Address the gate binds (default: 0.0.0.0, every',
   '                           interface). Set 127.0.0.1 to keep it to this box.',
   '      --llm-max-instances <n>  Cap how many llama-servers run (default: one per',
@@ -217,14 +215,14 @@ function oneOf(flag, raw, choices, errors, { lower = false, shown = raw }) {
   return null;
 }
 
-// A number: whole unless `integer` is false, from `min` up to `max`. Empty is
+// A whole number from `min` up to `max`. Empty is
 // refused, not read as 0: Number('') is 0, and a cleared setting must not
-// quietly mean 0 (for --gate-port, a random port no client knows; for
-// --gate-quiet, "never release the card"). `rule` is the error's reason.
-function num(flag, raw, errors, { integer = true, min, max = Infinity, rule }) {
+// quietly mean 0 (for --gate-port, a random port no client knows). `rule` is
+// the error's reason.
+function num(flag, raw, errors, { min, max = Infinity, rule }) {
   const text = String(raw).trim();
   const n = text === '' ? NaN : Number(text);
-  if ((integer ? Number.isInteger(n) : Number.isFinite(n)) && n >= min && n <= max) return n;
+  if (Number.isInteger(n) && n >= min && n <= max) return n;
   errors.push('invalid ' + flag + ': ' + raw + ' (' + rule + ')');
   return null;
 }
@@ -389,15 +387,6 @@ function buildSettings(opts, errors, report, update, serve) {
   // 0 asks the OS to pick a port (the tests use it).
   const gatePort = opts['--gate-port'] != null
     ? num('--gate-port', opts['--gate-port'], errors, { min: 0, max: 65535, rule: 'must be 0-65535' }) : null;
-  // Seconds in, milliseconds out: the flag is in the unit an operator thinks in,
-  // the gate is in the unit it compares against. 0 is allowed and means "never
-  // release", which is what a rig dedicated to inference wants.
-  let gateQuietMs = null;
-  if (opts['--gate-quiet'] != null) {
-    const secs = num('--gate-quiet', opts['--gate-quiet'], errors,
-      { integer: false, min: 0, rule: 'must be 0 or more seconds' });
-    if (secs !== null) gateQuietMs = secs === 0 ? Infinity : Math.round(secs * 1000);
-  }
   // Empty string is rejected rather than silently meaning "all interfaces":
   // `--gate-host ""` reading as 0.0.0.0 would be the opposite of what someone
   // clearing the setting expects.
@@ -457,7 +446,7 @@ function buildSettings(opts, errors, report, update, serve) {
 
   return {
     address, mdlAddress, region, legacyRegion, endpoint: pool, endpointFrom, poolUrl, worker, gpu, gpuIndices, core, gpuWait, statsFile, xmrAddress, xmrEndpoint, cpuThreads, cpuPriority,
-    mode, llmBinary, llmModel, llmMaxInstances, llmPort, gatePort, gateHost, gateQuietMs, mineMemClockMhz, mineCoreOffset,
+    mode, llmBinary, llmModel, llmMaxInstances, llmPort, gatePort, gateHost, mineMemClockMhz, mineCoreOffset,
     rotationFold,
     report, update, serve: serve !== false, regionProvided, gpuProvided, workerProvided, modeProvided,
     warnings,

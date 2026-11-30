@@ -28,10 +28,8 @@ function statsFilePayload(snap, meta) {
     // `schema` exists so a consumer can tell an old writer from a new one
     // without inferring it from which keys happen to be present.
     schema: 1,
-    // What the node is DOING, which the counters above cannot express: a rig in
-    // demand mode with 0 TH/s is not a broken miner, it is a busy one.
+    // What the node is DOING, which the counters above cannot express.
     mode: m.mode || null,
-    strategy: m.strategy || null,   // 'demand' | 'corun' | null (not auto)
     gate: m.gate || null,           // MINING | SERVING | SWITCHING->* | null
     mining: !!m.mining,
     // null rather than 0 -- "never" and "at the epoch" are different, and a

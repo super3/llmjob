@@ -943,9 +943,7 @@ several cards it pauses the card the model really loaded on, by the PCI bus id
 of the card it was matched to (see the GPU section), and pauses nothing if it
 can't tell, as with two same-name cards whose bus ids could not be read. If
 something else takes the card's memory during a pause, the card stays paused
-and tries again every 30 s. Demand-driven
-`auto` is unchanged: there the miner already stops for as long as the model
-serves.
+and tries again every 30 s.
 
 **The LLM restarts when the GPU drops out** — if the driver resets or loses
 the card, `llama-server` logs `ErrorDeviceLost` and keeps running, but fails
@@ -1138,7 +1136,6 @@ Usage: llmjob-earn-cli --address <prl1p…> [options]
       --gate-port <port>   Port the LLM gate serves on (default: 8000), in llm mode
                            and in auto mode
       --gate-host <addr>   Address the gate binds (default: 0.0.0.0)
-      --gate-quiet <secs>  Seconds with no requests before the GPU goes back to mining (default: 60)
       --no-report          Do not publish live status to the public network board
       --no-serve           Do not serve inference jobs for the LLMJob network
       --no-update          Do not auto-update the CLI to a newer release on start
@@ -1256,9 +1253,8 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-mem-clock auto  # other 
 - **`--mine-mem-clock <MHz>` locks at once, with no trial,** on every mining
   card, a 5090 included, whatever is remembered for it. Use it on a card you
   have measured, or on a rig whose mining runs are all shorter than the five
-  minutes a trial takes (demand-driven `auto` that serves often): a run that
-  ends before its trial does leaves no answer, so such a rig would start a
-  trial every time and never finish one.
+  minutes a trial takes: a run that ends before its trial does leaves no
+  answer, so such a rig would start a trial every time and never finish one.
 - **`--mine-mem-clock auto` runs the same trial on more cards.** It covers RTX
   40 cards (tried at 5001 MHz) and every RTX 50 card (tried at 7001 MHz). On an
   RTX 4090, 5001 MHz measured +0.8% at a 450 W limit and +1.3 to +1.7% at 300
@@ -1285,8 +1281,7 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-mem-clock auto  # other 
   the log says so.
 - **Skipped while an LLM co-runs.** `llama-server` is memory-bandwidth-bound, so
   a card that serves a model alongside mining keeps the driver's clock: no lock
-  and no trial. Demand mode releases the lock, and ends a trial, before the
-  model starts, so it keeps the default.
+  and no trial.
 - **Needs root.** Setting clocks does, so either run the CLI as root or give its
   user a sudoers rule for `nvidia-smi`. The CLI calls it through `sudo -n`, which
   never waits for a password. The desktop app needs the same: root or that rule
@@ -1300,7 +1295,7 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-mem-clock auto  # other 
   ```
 
 - **Released whenever the miner stops**, before anything else happens: on
-  shutdown, and in demand-driven `auto` before the LLM starts. The desktop app
+  shutdown. The desktop app
   also releases it the moment START LLM joins a running miner, before the model
   loads. LLM decode is memory-bandwidth-bound, so a model is never served from a
   locked card. When `auto` co-runs the LLM with the miner, neither the default
@@ -1375,9 +1370,8 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-core-offset auto --mine-
   offset trial starts when it has its answer, so the two never overlap. A lock
   the first one kept stays in place.
 - **Never while an LLM shares the card.** When `auto` co-runs the LLM with the
-  miner the request is dropped, and the log says so. Demand mode puts the card
-  back at offset 0 before the model starts, and the desktop app does the same
-  the moment START LLM joins a running miner. Nothing checks what a model
+  miner the request is dropped, and the log says so. The desktop app puts the
+  card back at offset 0 the moment START LLM joins a running miner. Nothing checks what a model
   computes, so a model is never served from a card with an offset.
 - **Needs root, or administrator rights on Windows.** The call goes to NVML
   from the miner itself, not through `nvidia-smi`, so a sudoers rule for

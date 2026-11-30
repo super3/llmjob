@@ -472,39 +472,18 @@ describe('--gate-host', () => {
   });
 });
 
+// Demand mode is gone, and --gate-quiet with it. A flight sheet that still
+// passes it keeps starting: the flag and its value are read and ignored.
 describe('--gate-quiet', () => {
-  const errs = () => [];
-
-  test('defaults to null, letting the product default stand', () => {
-    expect(buildSettings({}, errs(), true, false).gateQuietMs).toBeNull();
+  test('is read and ignored, value and all', () => {
+    const { settings, errors } = parseCliArgs(['-a', ADDR, '--gate-quiet', '300', '--no-report']);
+    expect(errors).toEqual([]);
+    expect(settings.report).toBe(false);
+    expect(settings).not.toHaveProperty('gateQuietMs');
   });
 
-  test('seconds in, milliseconds out', () => {
-    expect(buildSettings({ '--gate-quiet': '600' }, errs(), true, false).gateQuietMs).toBe(600000);
-    expect(buildSettings({ '--gate-quiet': '1.5' }, errs(), true, false).gateQuietMs).toBe(1500);
-  });
-
-  // A rig dedicated to inference wants the model resident, full stop. Releasing
-  // it drops the prompt cache, so the next turn re-prefills the whole context.
-  test('0 means never hand the card back', () => {
-    expect(buildSettings({ '--gate-quiet': '0' }, errs(), true, false).gateQuietMs).toBe(Infinity);
-  });
-
-  test('rejects a negative or non-numeric value', () => {
-    for (const bad of ['-1', 'soon', '']) {
-      const errors = [];
-      buildSettings({ '--gate-quiet': bad }, errors, true, false);
-      expect(errors.join(' ')).toContain('--gate-quiet');
-    }
-  });
-
-  test('is listed in the usage text', () => {
-    expect(USAGE).toContain('--gate-quiet');
-  });
-
-  test('takes a value, so the next argv item is not read as a flag', () => {
-    const { settings } = parseCliArgs(['-a', ADDR, '--gate-quiet', '300', '--no-report']);
-    expect(settings.gateQuietMs).toBe(300000);
+  test('is not in the usage text', () => {
+    expect(USAGE).not.toContain('--gate-quiet');
   });
 });
 
