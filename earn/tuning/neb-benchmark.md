@@ -237,3 +237,32 @@ made once a warp, and the tile's input rows in shared memory (Kepler faster, TES
 - **RX 7900 XTX.** 110% to 113% of suprminer on one PC with the Kepler table; the faster card of the two PCs
   has only run the older build (91.7%).
 - **Intel Arc.** No NEB miner lists Arc. The device code needs nothing Arc lacks; there is no core yet.
+
+## 1 Dec: NEB + Pearl on one card (`--card-coin N:neb+pearl`)
+
+The swap mines NEB during TESS blocks and Pearl during Kepler blocks, as SRBMiner 3.9.2 does. Raced on Salad
+(llmjob2, high priority) at baffd3b6, 2 rounds of 15-minute legs each: our swap, Pearl only, NEB only, and
+SRBMiner 3.9.2's swap (its legs logged shares only, so it has no figure here).
+
+Blocks on the chain, 18:33 to 19:21 UTC, 57 blocks: strictly one Kepler, then one TESS. Kepler mean 89 s
+(median 46 s), TESS mean 11 s (median 11 s; 10 of 28 under 5 s). TESS was 5.8% to 10.7% of the time; the pool's
+own counts said 4% to 8% an hour. The pool shows about 12 times as much hashrate on TESS as on Kepler.
+
+Priced at PRL $1.69 (the watcher's $0.000677 per TH/s an hour), NEB difficulty about 1.1e14, 19 NEB a block to
+the miner. NEB a day from each leg's accepted-pool attempts; Pearl from the card's shown rate (4090 344 TH/s,
+5070 Ti 159 TH/s, the fleet's median), times the share of time it wasn't on TESS. Pool-credited Pearl over the
+legs swung 280 to 428 TH/s on the 4090, so share counts were only a check.
+
+| Card | TESS share of time | Pearl only | NEB only | Swap (Pearl + NEB) | Swap / Pearl only |
+|---|---|---|---|---|---|
+| RTX 4090, NEB $0.229 (SafeTrade 24 h average) | 5.8% | $5.59/day | $3.05 | $6.85 (5.26 + 1.59) | 1.23 |
+| RTX 4090, NEB $0.185 (last) | 5.8% | $5.59 | $2.46 | $6.55 (5.26 + 1.29) | 1.17 |
+| RTX 5070 Ti, NEB $0.229 | 6.5% | $2.58 | $1.47 | $2.78 (2.41 + 0.37) | 1.08 |
+| RTX 5070 Ti, NEB $0.185 | 6.5% | $2.58 | $1.18 | $2.71 (2.41 + 0.30) | 1.05 |
+
+- The switch takes 37 to 77 ms each way. No share was rejected in any leg.
+- The 4090 did about 8.7 GH/s on TESS within the swap; the 5070 Ti only about 1.7 GH/s, not yet explained
+  (its smaller triple table, or 4 CPU threads for the model build).
+- On Salad a 4090 at low priority ($0.253/hr) needs about 1.28 times Pearl-only to clear the watcher's 5% margin,
+  so at these prices the swap does not bring rented 4090s back. On an owned card it adds $1.0 to $1.3 a day on a
+  4090 and $0.1 to $0.2 on a 5070 Ti.
