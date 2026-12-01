@@ -2323,6 +2323,40 @@ describe('PearlMiner — pausing cards while the LLM answers a prompt', () => {
     expect(b.m.devices()).toEqual(GPUS);
   });
 
+  // NEB and Pearl on one card (main/nebEngine.js, swap cards): NEB holds the card through its TESS blocks.
+  test('a held card is paused, a prompt resume passes it by, and its release opens it again', () => {
+    const b = rig();
+    mining(b);
+    expect(b.m.holdCards([0])).toEqual([GPUS[0]]);
+    expect(b.m.devices()).toEqual([GPUS[1]]);
+    expect(b.m.resumeCards(null)).toEqual([]);
+    expect(b.m.devices()).toEqual([GPUS[1]]);
+    expect(b.m.releaseCards([0])).toEqual([GPUS[0]]);
+    expect(b.m.devices()).toEqual([GPUS[1], GPUS[0]]);
+    expect(b.m.held.size).toBe(0);
+  });
+
+  test('a start opens a held card paused, and mines on it once it is released', () => {
+    const b = rig();
+    const held = new Set([0]);
+    mining(b, GPUS, { held });
+    expect(b.m.held).toBe(held);
+    expect(b.made.map((c) => c.device.index)).toEqual([1]);
+    expect(b.m.cardCount()).toBe(2);
+    expect(b.m.releaseCards([0])).toEqual([GPUS[0]]);
+    expect(coreFor(b, 0).setJob).toHaveBeenCalledTimes(1);
+    expect(held.size).toBe(0);
+  });
+
+  test('a start with every card held still runs: the pool is up for when they come back', () => {
+    const b = rig();
+    mining(b, [GPUS[0]], { held: new Set([0]) });
+    expect(b.m.isRunning()).toBe(true);
+    expect(b.made).toEqual([]);
+    expect(b.events.error).toEqual([]);
+    expect(b.m.releaseCards([0])).toEqual([GPUS[0]]);
+  });
+
   test('a card that is not mining, or a resume of a card not paused, is left alone', () => {
     const b = rig();
     mining(b, [GPUS[1]]);

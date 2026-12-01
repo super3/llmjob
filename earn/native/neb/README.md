@@ -59,6 +59,25 @@ share evaluated was 2.7% to 4.4% on Kepler models and 24% to 31% on TESS models 
 The host evaluates every hit again on the reference before it sends it, and takes a card off after three
 hits that are not hits.
 
+## NEB on TESS blocks, Pearl on the rest
+
+Blocks alternate between the datasets, one Kepler then one TESS, at the same difficulty. A card evaluates
+five to eight times as many TESS attempts a second as Kepler ones, so TESS blocks are short (11 s against
+77 s on average, 1 Dec 2026) and a card earns most of its NEB in them. Through the long Kepler blocks Pearl
+pays more. `--card-coin N:neb+pearl` (or `--neb-swap` for every Pearl card) mines both:
+
+- The card is in the Pearl run and in the NEB engine. NEB stays logged in to its pool the whole time.
+- When the NEB pool sends a TESS job, the NEB engine takes the card: the Pearl engine closes the card's core
+  (`PearlEngine.holdCards`, the same pause the local LLM's prompts use), which frees its memory before NEB
+  loads the model and builds its tables.
+- When a Kepler job comes, or the pool goes quiet, NEB frees its triple table's buffer and gives the card
+  back (`releaseCards`): Pearl opens it on a fresh run of salts and the current job.
+- Shares stay with their pool: each engine sends only its own coin's hits, and a NEB hit found on a TESS
+  block is not sent once the block has changed.
+- A held card stays closed through anything else that would open it: a prompt's resume, or a Pearl restart.
+
+The swap cards take no part in the local LLM. `main/nebEngine.js` (settings.swap) has the details.
+
 ## Files
 
 | File | What it is |
@@ -74,6 +93,7 @@ hits that are not hits.
 | `tools/nebbench.js` | Times a core on the recorded models, with no pool |
 | `tools/nebmine.js` | Mines on a pool with the engine alone |
 | `tools/nebwatch.js` | Prints the pool's models and blocks, for reading another miner's rate against its model |
+| `tools/dualsum.js` | The work each pool accepted in one leg of a NEB + Pearl race, from the relays' logs |
 | `tools/nbox.sh` | The Salad test-box script for both vendors |
 
 The interface is at the top of `src/main/nebCore.js`.

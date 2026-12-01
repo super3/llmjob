@@ -131,6 +131,24 @@ describe('PearlEngine — the surface main.js drives', () => {
     e.stop();
   });
 
+  test('holdCards and releaseCards: noted before a start, given to each start, and passed to the running miner', () => {
+    const { e } = boot();
+    expect(e.holdCards([0])).toEqual([]);
+    expect(e.held).toEqual(new Set([0]));
+    e.start({ address: ADDR, worker: 'rig01', endpoint: 'us.pearl.herominers.com:1200' });
+    expect(e.miner.held).toBe(e.held);
+    const hold = jest.spyOn(e.miner, 'holdCards').mockReturnValue(['h']);
+    const release = jest.spyOn(e.miner, 'releaseCards').mockReturnValue(['r']);
+    expect(e.holdCards([1])).toEqual(['h']);
+    expect(e.releaseCards([0])).toEqual(['r']);
+    expect(hold).toHaveBeenCalledWith([1]);
+    expect(release).toHaveBeenCalledWith([0]);
+    expect(e.held).toEqual(new Set([1]));
+    e.stop();
+    const { e: f } = boot();
+    expect(f.releaseCards([1])).toEqual([]);
+  });
+
   test('cardCount is the running miner\'s, and 0 before a start', () => {
     const { e } = boot();
     expect(e.cardCount()).toBe(0);

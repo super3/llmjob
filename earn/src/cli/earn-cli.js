@@ -1244,6 +1244,26 @@ function runNeb(settings, cards, parts) {
   return nebRun.runAlone(nebDeps(settings, cards, parts));
 }
 
+// The swap cards among the Pearl ones, kept in r.nebSwap. A rig with none says why.
+function planSwap(r, settings, pearl) {
+  const swap = nebRun.swapCards(settings, pearl);
+  if (!swap.length) {
+    log('warning: no Pearl card of this run can mine NEB beside Pearl' + (pearl.some((i) => i == null)
+      ? ': its cards are not listed' : ''), process.stderr);
+    return;
+  }
+  r.nebSwap = swap;
+  const llm = settings.llmGpuIndices || settings.gpus.map((g) => g.index);
+  settings.llmGpuIndices = llm.filter((i) => !swap.includes(i));
+}
+
+// NEB on its own cards and on the swap cards, which it takes from the Pearl engine (r.miner) for TESS blocks.
+function nebSwapDeps(r, settings, parts) {
+  const d = nebDeps(settings, [...(r.nebCards || []), ...(r.nebSwap || [])], parts);
+  d.swap = r.nebSwap ? Object.assign({ cards: r.nebSwap }, nebRun.swapLink(() => r.miner)) : null;
+  return d;
+}
+
 function stopNeb(r) {
   const neb = r.neb;
   r.neb = null;
@@ -2361,6 +2381,9 @@ async function run(argv) {
     // this is a Quantus run after all.
     const coins = splitCoins(r, settings);
     if (!coins.pearl.length) return runQuantus(settings, planCards(coins, coins.quantus), parts, hive);
+    // The Pearl cards that mine NEB on its TESS blocks (--neb-swap, --card-coin N:neb+pearl). NEB has them for
+    // seconds at a time, so the local LLM keeps off them.
+    if (settings.nebSwap) planSwap(r, settings, coins.pearl);
     cudaCards = await setUpMiner(r, settings, rig, parts, gpuPick, hive, xmr);
     if (!cudaCards) return 1;
     forkReady(r, settings, rig, cudaCards, parts, hive);
@@ -2403,7 +2426,7 @@ async function run(argv) {
     if (xmr) startCpuMiner(r, settings, xmr);
     if (r.miner) runMiner(r, settings, llmRun, startCoRun, parts);
     if (quantusBeside) startSide(r, settings, parts, r.coinPlan.quantus);
-    if (r.nebCards) r.neb = nebRun.start(nebDeps(settings, r.nebCards, parts));
+    if (r.nebCards || r.nebSwap) r.neb = nebRun.start(nebSwapDeps(r, settings, parts));
   });
 }
 

@@ -101,6 +101,8 @@ jest.mock('../src/main/pearlEngine', () => {
       this.poolWait = jest.fn(() => null);
       this.pauseCards = jest.fn(() => [{ index: 0, name: 'GPU0' }]);
       this.resumeCards = jest.fn(() => [{ index: 0, name: 'GPU0' }]);
+      this.holdCards = jest.fn(() => []);
+      this.releaseCards = jest.fn(() => []);
       // Every planned card started, unless a test says how many did.
       this.cardCount = jest.fn(() => PearlEngine.startedCards
         ?? Math.max(1, ((this.settings && this.settings.gpus) || []).length));
@@ -5627,6 +5629,69 @@ describe('a coin per card, and the FP8 fork', () => {
     m2.PearlEngine.instances[0].emit('stopped', 0);
     await expect(p2).resolves.toBe(0);
     expect(m2.nebRun.start).toHaveBeenCalledTimes(1);
+  });
+
+  test('--card-coin 1:neb+pearl: Pearl on both cards, NEB takes card 1 from it for TESS blocks, and the LLM keeps off it', async () => {
+    const m = load();
+    two(m);
+    const neb = { isRunning: jest.fn(() => true), stop: jest.fn() };
+    m.nebRun.start.mockReturnValue(neb);
+    const p = m.run(MINING.concat(['--neb-address', NEB, '--card-coin', '1:neb+pearl']));
+    await settle();
+    const miner = m.PearlEngine.instances[0];
+    expect(miner.start.mock.calls[0][0].gpus.map((g) => g.index)).toEqual([0, 1]);
+    expect(m.nebRun.start).toHaveBeenCalledTimes(1);
+    const d = m.nebRun.start.mock.calls[0][0];
+    expect(d.cards).toEqual([1]);
+    expect(d.swap.cards).toEqual([1]);
+    expect(d.settings.llmGpuIndices).toEqual([0]);
+    d.swap.take(1);
+    expect(miner.holdCards).toHaveBeenCalledWith([1]);
+    d.swap.give(1);
+    expect(miner.releaseCards).toHaveBeenCalledWith([1]);
+    fire('SIGINT');
+    expect(neb.stop).toHaveBeenCalledTimes(1);
+    miner.emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('--neb-swap beside a NEB card: both cards to the NEB engine, only the Pearl one swaps', async () => {
+    const m = load();
+    two(m);
+    m.nebRun.start.mockReturnValue(null);
+    const p = m.run(MINING.concat(['--neb-address', NEB, '--neb-swap', '--card-coin', '1:neb', '--gpu-index', '0,1']));
+    await settle();
+    const d = m.nebRun.start.mock.calls[0][0];
+    expect(d.cards).toEqual([1, 0]);
+    expect(d.swap.cards).toEqual([0]);
+    expect(d.settings.llmGpuIndices).toEqual([]);
+    fire('SIGINT');
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('--neb-swap on a rig whose cards are not listed: Pearl only, and says why', async () => {
+    const m = load();
+    m.probe.detectMinerGpus.mockResolvedValue([]);
+    const p = m.run(MINING.concat(['--neb-address', NEB, '--neb-swap']));
+    await settle();
+    expect(allErr()).toContain('warning: no Pearl card of this run can mine NEB beside Pearl: its cards are not listed');
+    expect(m.nebRun.start).not.toHaveBeenCalled();
+    fire('SIGINT');
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('neb+pearl on a card this run does not mine: nothing swaps', async () => {
+    const m = load();
+    two(m);
+    const p = m.run(MINING.concat(['--neb-address', NEB, '--card-coin', '5:neb+pearl']));
+    await settle();
+    expect(allErr()).toContain('warning: no Pearl card of this run can mine NEB beside Pearl');
+    expect(m.nebRun.start).not.toHaveBeenCalled();
+    fire('SIGINT');
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
   });
 
   test('every card on NEB, or no Pearl address: a NEB run of its own', async () => {

@@ -23,17 +23,40 @@ const DATASET_SOURCE = 'https://github.com/SilasEigen/neb/releases';
 // The gap between two NEB status lines.
 const LOG_MS = 10000;
 
-// --card-coin's value with its NEB pairs taken out: { neb: [card, ...], rest: 'the other pairs' }.
-// shared/forkPlan plans Pearl and Quantus, in the desktop app too, and knows nothing of NEB.
+// --card-coin's value with its NEB pairs taken out: { neb: [card, ...], swap: [card, ...], rest: 'the other pairs' }.
+// `neb` is the cards on NEB alone (2:neb), `swap` the ones that mine NEB on TESS blocks and Pearl on the rest
+// (2:neb+pearl). shared/forkPlan plans Pearl and Quantus, in the desktop app too, and knows nothing of NEB.
 function splitNebPairs(text) {
   const neb = [];
+  const swap = [];
   const rest = [];
+  const sorted = (list) => [...new Set(list)].sort((a, b) => a - b);
   for (const part of String(text == null ? '' : text).split(',').map((p) => p.trim()).filter(Boolean)) {
-    const m = /^(\d+)\s*[:=]\s*neb$/i.exec(part);
-    if (m) neb.push(Number(m[1]));
-    else rest.push(part);
+    const m = /^(\d+)\s*[:=]\s*(neb|neb\+pearl|pearl\+neb)$/i.exec(part);
+    if (!m) rest.push(part);
+    else if (m[2].length > 3) swap.push(Number(m[1]));
+    else neb.push(Number(m[1]));
   }
-  return { neb: [...new Set(neb)].sort((a, b) => a - b), rest: rest.join(',') };
+  return { neb: sorted(neb), swap: sorted(swap), rest: rest.join(',') };
+}
+
+// The Pearl cards that swap with NEB: the ones --card-coin set to neb+pearl, or every Pearl card with
+// --neb-swap. `pearl` is the coin plan's Pearl cards (null for a rig planned as one unknown card, which
+// cannot swap: NEB needs the card's index).
+function swapCards(settings, pearl) {
+  const listed = pearl.filter((i) => i != null);
+  if (settings.nebSwap === true) return listed;
+  const want = Array.isArray(settings.nebSwap) ? settings.nebSwap : [];
+  return listed.filter((i) => want.includes(i));
+}
+
+// What a swap card's two engines do with each other: NEB takes the card from Pearl for its TESS jobs
+// and gives it back after (main/nebEngine.js, settings.swap). `pearl()` is the Pearl engine now, or null.
+function swapLink(pearl) {
+  return {
+    take: (index) => { const p = pearl(); if (p) p.holdCards([index]); },
+    give: (index) => { const p = pearl(); if (p) p.releaseCards([index]); },
+  };
 }
 
 // Which of the rig's cards mine NEB. `settings.gpus` is the rig's listed cards
@@ -84,7 +107,8 @@ function loadDatasets(file, fs) {
 
 // Starts NEB on `cards` (null: every card the core lists). Returns the engine,
 // or null when it could not start; the log says why.
-//   d = { settings, cards, dataDir, engineFor, coreFactory, fs, log, err, logAt, now, resourcesPath }
+//   d = { settings, cards, dataDir, engineFor, coreFactory, fs, log, err, logAt, now, resourcesPath, swap }
+//   swap: null, or settings.swap of main/nebEngine.js for the cards among `cards` that share with Pearl
 function start(d) {
   const { settings, cards } = d;
   let data;
@@ -117,8 +141,10 @@ function start(d) {
   engine.on('stopped', (code) => d.log('neb engine exited (code ' + code + ')'));
   const endpoint = settings.nebEndpoint || DEFAULT_ENDPOINT;
   d.log('neb:        ' + (cards ? 'GPU ' + cards.join(', ') : 'every card') + ' → ' + shortenNebAddress(settings.nebAddress) + ' on ' + endpoint);
+  if (d.swap) d.log('neb+pearl:  GPU ' + d.swap.cards.join(', ') + ' mine NEB on TESS blocks and Pearl on Kepler ones');
   const ok = engine.start({
     address: settings.nebAddress, worker: settings.worker, endpoint, cards, datasets: data.datasets, datasetHash: data.hash,
+    swap: d.swap || null,
   });
   if (!ok) {
     d.err('neb engine failed to start — see the error above');
@@ -149,4 +175,7 @@ function runAlone(d) {
   });
 }
 
-module.exports = { DEFAULT_ENDPOINT, DATASET_FILE, DATASET_SOURCE, LOG_MS, splitNebPairs, takeNebCards, splitLines, loadDatasets, start, runAlone };
+module.exports = {
+  DEFAULT_ENDPOINT, DATASET_FILE, DATASET_SOURCE, LOG_MS, splitNebPairs, swapCards, swapLink, takeNebCards, splitLines, loadDatasets, start,
+  runAlone,
+};

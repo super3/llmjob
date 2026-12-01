@@ -163,8 +163,11 @@ const USAGE = [
   '                           0:pearl,1:quantus. A card not listed mines --coin.',
   '                           The cards on Quantus mine only; the local LLM uses',
   '                           the Pearl cards. A card can also mine NEB (Neural',
-  '                           Engine Byte): 2:neb. Experimental: NEB cards show',
-  '                           in the log only, not on the board.',
+  '                           Engine Byte): 2:neb. Or NEB on its TESS blocks and',
+  '                           Pearl the rest of the time: 2:neb+pearl. Experimental:',
+  '                           NEB shows in the log only, not on the board.',
+  '      --neb-swap           Every Pearl card mines NEB on TESS blocks and Pearl',
+  '                           on Kepler blocks (2:neb+pearl for each card).',
   '      --neb-address <neb1…>  Your NEB payout address, for the cards --card-coin',
   '                           gives to NEB.',
   '      --neb-pool <host:port>  Mine NEB on this pool instead of',
@@ -436,10 +439,21 @@ function buildSettings(opts, errors, report, update, serve) {
   const nebDataset = opts['--neb-dataset'] != null ? String(opts['--neb-dataset']).trim() || null : null;
   let cardCoins = null;
   let nebCards = null;
+  // The Pearl cards that mine NEB on its TESS blocks: true for all of them (--neb-swap), else a list or null.
+  let nebSwap = null;
+  const split = splitNebPairs(opts['--card-coin']);
+  const swapWanted = !!opts['--neb-swap'] || split.swap.length > 0;
+  if (swapWanted) {
+    if (mode === 'llm') warnings.push('--neb-swap and neb+pearl do nothing with --mode llm: no card mines');
+    else if (opts['--neb-address'] == null) errors.push('NEB and Pearl on one card needs --neb-address (your neb1… payout address)');
+    else if (!address) errors.push('NEB and Pearl on one card needs --address (your prl1p… payout address)');
+    else if (coin === 'quantus') errors.push('NEB and Pearl on one card cannot run beside --coin quantus');
+    else nebSwap = opts['--neb-swap'] ? true : split.swap;
+  }
   if (opts['--card-coin'] != null) {
     // The NEB pairs come out first: the coin plan (shared/forkPlan) is Pearl's and Quantus's.
-    const split = splitNebPairs(opts['--card-coin']);
-    const parsed = split.rest || !split.neb.length ? parseCardCoins(split.rest) : { map: {} };
+    const nebPicked = split.neb.length || split.swap.length;
+    const parsed = split.rest || !nebPicked ? parseCardCoins(split.rest) : { map: {} };
     const picked = parsed.map ? Object.values(parsed.map) : [];
     if (parsed.error) errors.push('invalid --card-coin: ' + parsed.error);
     else if (mode === 'llm') warnings.push('--card-coin does nothing with --mode llm: no card mines');
@@ -556,7 +570,7 @@ function buildSettings(opts, errors, report, update, serve) {
   return {
     address, mdlAddress, region, legacyRegion, endpoint: pool, endpointFrom, poolUrl, worker, gpu, gpuIndices, core, gpuWait, statsFile, xmrAddress, xmrEndpoint, cpuThreads, cpuPriority,
     coin, quantusAddress, quantusEndpoint, quantusEndpointFrom, cardCoins,
-    nebAddress, nebEndpoint, nebDataset, nebCards,
+    nebAddress, nebEndpoint, nebDataset, nebCards, nebSwap,
     mode, llmBinary, llmModel, llmMaxInstances, gatePort, gateHost, gateQuietMs, mineMemClockMhz, mineCoreOffset,
     rotationFold,
     report, update, serve: serve !== false, regionProvided, gpuProvided, workerProvided, modeProvided,
@@ -597,7 +611,7 @@ function parseCliArgs(argv) {
     if (flag === '--no-report') { report = false; continue; }
     if (flag === '--no-serve') { serve = false; continue; }
     if (flag === '--no-update') { update = false; continue; }
-    if (flag === CLI_ROTATION_FOLD_FLAG || flag === CLI_NO_ROTATION_FOLD_FLAG) {
+    if (flag === CLI_ROTATION_FOLD_FLAG || flag === CLI_NO_ROTATION_FOLD_FLAG || flag === '--neb-swap') {
       // A switch: `--rotation-fold=0` must not read as "on".
       if (value != null) errors.push(flag + ' takes no value');
       else opts[flag] = true;
