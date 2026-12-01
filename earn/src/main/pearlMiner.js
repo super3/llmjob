@@ -505,7 +505,7 @@ class PearlMiner extends EventEmitter {
       // A card another coin holds now (see holdCards) starts paused: opened here, it would find that coin's
       // memory taken, or take memory that coin is about to need.
       if (card && this.held.has(card.index)) {
-        this.paused.set(slot, { index: card.index, name: card.name || null });
+        this.paused.set(slot, { index: card.index, name: card.name });
         continue;
       }
       let device;
