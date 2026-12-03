@@ -138,7 +138,7 @@ With `yield: "auto"` the rules count on that credit ratio. On that day it would 
    sometimes fails for minutes at a time (6 in a row once), so both clocks count only up to the last
    log read that worked, and neither leaves a PC the pool got a share from in the last 6 min. After 10
    min of failed reads there's one `WARN` event. A PC's lines can also reach the log service minutes late, so
-   each read starts `log_overlap_min` (10) before the last one ended, and a line read twice counts once.
+   each read starts `log_overlap_min` (5; 10 until 3 December) before the last one ended, and a line read twice counts once.
    Until 28 October that overlap was 2 min, and 5070-97's lines came 2.5 to 4 min late: the ledger had no
    reading of it for 30 min and the table showed it at 0 TH/s at a loss, while the log service had a line a
    minute at 132 TH/s (only its pool shares kept it on its PC). A PC that sends no log lines at all has no
@@ -526,6 +526,13 @@ Base `https://api.salad.com/api/public/organizations/<org>`, key in the `Salad-A
 - `POST /log-entries`: `page_size` must be 1 to 100. A call takes 1 to 10 s and sometimes returns 408 or
   500. A query per group made a round take 11 minutes, so the watcher reads all container lines in one
   query a round.
+- **Log queries are limited** since 2 December: 3,000 a day an org and 6,000 an account, counting
+  `log-entries` and system-log calls from the API, CLI and Portal; past that they return 429 and
+  containers log as normal. Reading every minute with a 10 min overlap, 20 boxes took 5 to 7 queries a
+  read and went past it. So the watcher reads every `log_every_s` (120) at most, failed reads too, with
+  a 5 min overlap, and cuts a window the last read says holds more than `log_chunk` (80) lines into
+  pieces up front: about 2 queries a read, some 1,500 a day an org with 20 boxes. `amdtest.py logs`
+  counts too: test boxes in llmjob2 share that org's 3,000.
 - **When more lines match than `page_size`, which ones come back isn't reliable**, whatever
   `sort_order` says. Asking for the last 12 lines of a group over 40 minutes returned lines from 19:43
   to 19:54 and missed 19:57 to 20:02; asking for 100 returned all 34. Only a reply with fewer lines

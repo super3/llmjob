@@ -3190,6 +3190,7 @@ class TestRound(Base):
                                                                "lastShare": int(T0) + 400, "hashes": str(2 ** 22)}]}))
         g["created"] = T0 - 3600
         self.clock[0] = T0 + 500
+        w.save(w.CFG, dict(w.load(w.CFG, {}), log_every_s=0))   # read every round, so the second reads the same lines
         self.x.round()
         self.x.round()  # the same log lines again are not counted twice
         self.assertAlmostEqual(g["prl"], 398 / 60 * USD_TH_HR / PRICE)
@@ -3250,6 +3251,7 @@ class TestRound(Base):
                               "time": w.iso(tm), "resource": {"labels": {"container_group_name": "biz-rtx4080",
                                                                          "machine_id": "m1"}}}
         lines = [line(T0 - 30, 1)]
+        self.x.cfg["log_every_s"] = 0
         self.http.on("POST", "/log-entries", lambda b: (200, {"items": [
             x for x in lines if w.parse_iso(b["start_time"]) <= w.parse_iso(x["time"]) <= w.parse_iso(b["end_time"])]}))
         self.assertEqual(len(self.x.logs([g])), 1)
@@ -3257,6 +3259,47 @@ class TestRound(Base):
         lines.append(line(T0 - 240, 2))                    # stamped 4 min before the last read, arriving only now
         got = self.x.logs([g])
         self.assertEqual([x[0] for x in got], [T0 - 240])  # read now, and the line read before isn't counted again
+
+    def test_logs_are_read_every_two_minutes_at_most(self):
+        # Salad's daily log query limit (2 December): 3,000 an org. A read a minute with 20 boxes went past it.
+        g = self.group()
+        self.x.logs([g])
+        n = len(self.http.made("POST", "/log-entries"))
+        self.clock[0] += 60
+        self.assertEqual(self.x.logs([g]), [])
+        self.assertEqual(len(self.http.made("POST", "/log-entries")), n)   # too soon: no query
+        self.clock[0] += 60
+        self.x.logs([g])
+        self.assertEqual(len(self.http.made("POST", "/log-entries")), 2 * n)
+
+    def test_a_failed_read_waits_its_turn_too(self):
+        g = self.group()
+        self.http.on("POST", "/log-entries", (429, {}))
+        self.x.logs([g])
+        n = len(self.http.made("POST", "/log-entries"))
+        self.clock[0] += 60
+        self.x.logs([g])
+        self.assertEqual(len(self.http.made("POST", "/log-entries")), n)   # no retry a minute later past the limit
+
+    def test_a_busy_window_is_cut_up_front_so_no_full_answer_is_thrown_away(self):
+        g = self.group()
+        g["created"] = T0 - 3600
+        lab = {"labels": {"container_group_name": "biz-rtx4080", "machine_id": "m1"}}
+        lines = [{"text_log": f"[mining g0] {i} 199.0 TH/s · {i} accepted · 0 rejected · up 1h", "time": w.iso(T0 - 1800 + 3 * i),
+                  "resource": lab} for i in range(1200)]   # 20 boxes' worth: a line every 3 s
+        def page(b):
+            start, end = w.parse_iso(b["start_time"]), w.parse_iso(b["end_time"])
+            return 200, {"items": [x for x in lines if start <= w.parse_iso(x["time"]) <= end][-b["page_size"]:]}
+        self.http.on("POST", "/log-entries", page)
+        self.x.logs([g])                                     # the first read learns the rate
+        self.clock[0] += 120
+        lines += [dict(lines[-1], text_log=f"new {i}", time=w.iso(T0 + 3 * i)) for i in range(1, 41)]
+        made = len(self.http.made("POST", "/log-entries"))
+        got = self.x.logs([g])
+        self.assertEqual(len([x for x in got if x[3].startswith("new")]), 40)
+        calls = self.http.made("POST", "/log-entries")[made:]
+        # 7 min at a line every 3 s is 140 lines in each org: 2 pieces under 100, read once each, in both orgs.
+        self.assertLessEqual(len(calls), 4)
 
     def test_a_failed_read_is_tried_again_next_round(self):
         g = self.group()
@@ -5603,6 +5646,7 @@ class TestGemma(Base):
                  {"text_log": "[mining g0] 08:07:00 paused for a prompt", "time": "2027-01-15T08:07:00Z", "resource": lab}]
         self.http.on("POST", "/log-entries", (200, {"items": items}))
         self.clock[0] = T0 + 500
+        w.save(w.CFG, dict(w.load(w.CFG, {}), log_every_s=0))   # round() re-reads config.json
         self.x.round()
         self.assertEqual((g["pause_since"], g["paused_t"]), (T0 + 360, T0 + 420))
         self.assertEqual(self.events().count("PAUSED biz-rtx4080: mining stopped on PC m1 while Gemma answers a prompt"), 1)

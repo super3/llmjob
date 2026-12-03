@@ -169,8 +169,9 @@ DEFAULT_CFG = {"max_active": 1, "search": True, "search_token": 0, "restart_toke
                "search_pct": 0.35,
                "drop_count": 3, "drop_min": 10, "drop_unmined_min": 30, "drop_hours": 24,
                # How far back each log read starts before the last one ended: a PC's lines can reach Salad minutes
-               # late (see logs). Lines read twice count once.
-               "log_overlap_min": 10,
+               # late (see logs). Lines read twice count once. Reads come every log_every_s at most, and a window
+               # expected to hold more than log_chunk lines is read in pieces: Salad's daily log query limit (logs).
+               "log_overlap_min": 5, "log_every_s": 120, "log_chunk": 80,
                # The Solana wallet that tops up Salad's credit: SafeTrade withdrawals to it are "to Salad", not bank.
                "salad_wallet": "3v3e89FeHu2wUFdqAwN5MFeMUB6roQrxGJzQis5Qqy9d",
                # The Clore business account's deposit address (USDT/USDC on Ethereum): withdrawals to it are "to Clore".
@@ -980,18 +981,39 @@ class W:
         5070-97's lines came 2.5 to 4 min late: the ledger got one reading in 5 min and then none for 30, so it
         showed 0 TH/s at a loss while Salad's log had a line a minute at 132 TH/s (its pool shares kept it on its PC).
         Lines read twice count once (seen). A busy window is split (see read_logs); a failed read is tried again next
-        round, up to 30 min back."""
+        read, up to 30 min back.
+
+        Since 2 December Salad allows 3,000 log queries a day an org and 6,000 an account, and answers 429 past that.
+        Reading every round (1 min) with a 10 min overlap took 5 to 7 queries a read with 20 boxes: about 1 a minute
+        to start, and full windows split in half and read again. So reads come every log_every_s (2 min) at most,
+        failed ones too, with a 5 min overlap (the latest lines seen came 4 min late), and a window the last read
+        says holds more than log_chunk lines is cut into pieces up front, so no full answer is thrown away. That's
+        about 2 queries a read, some 1,500 a day an org with 20 boxes. The rules that judge a PC on missing readings
+        count only to the last read that worked (seen_to in check), so a read 2 min apart leaves nothing early."""
         st = self.st
         t = now()
+        if t - (st.get("last_log_try") or 0) < self.cfg.get("log_every_s", 120) - 5:
+            return []
+        st["last_log_try"] = t
         start = max(min(g["created"] for g in active) - 60,
-                    (st["last_log_end"] or 0) - 60 * self.cfg.get("log_overlap_min", 10), t - 1800)
+                    (st["last_log_end"] or 0) - 60 * self.cfg.get("log_overlap_min", 5), t - 1800)
+        rates, chunk = st.setdefault("log_rate", {}), self.cfg.get("log_chunk", 80)
         # Every org groups run in, and any a live group is in: a box deleted there can mine on (see ghost_line).
         items = []
         for org in dict.fromkeys(list(self.orgs()) + [g.get("org") or ORG for g in active]):
-            got = self.read_logs(start, t, 'resource.type = "container"', org=org)
+            n = max(1, min(16, math.ceil(rates.get(org, 0) * (t - start) / chunk)))
+            got = []
+            for i in range(n):
+                part = self.read_logs(start + (t - start) * i / n, start + (t - start) * (i + 1) / n,
+                                      'resource.type = "container"', org=org)
+                if part is None:
+                    got = None
+                    break
+                got += part
             if got is None:
                 items = None
                 break
+            rates[org] = len(got) / max(1, t - start)
             items += got
         if items is None:
             ok = st.get("last_log_ok") or t
