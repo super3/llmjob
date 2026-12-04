@@ -5,7 +5,7 @@
 # Salad's NVIDIA PCs run Linux containers under WSL2, which has a CUDA driver
 # and no NVIDIA Vulkan one. There the Vulkan build ran Gemma on the CPU.
 #
-#   scripts/build-llama-cuda.sh OUT_DIR
+#   scripts/build-llama-cuda.sh OUT_DIR [TAG]
 #
 # Writes OUT_DIR/<LLM.cudaServer.asset>: one folder holding llama-server and
 # the CUDA runtime libraries it needs (cudart, cuBLAS, cuBLASLt), with its run
@@ -20,10 +20,16 @@
 # llama.cpp's own list for the toolkit.
 set -euo pipefail
 
-# The tag and the archive name are LLM.cudaServer in src/shared/config.js;
-# test/llamaCuda.test.js checks they match.
+# The default tag and its archive name are LLM.cudaServer in
+# src/shared/config.js. TAG builds another one, for a model with its own
+# llama.cpp build (LLM.servers); CI builds every tag config names.
+# test/llama.test.js checks they match.
 TAG=b9902
 ASSET=llama-b9902-bin-ubuntu-cuda-12.8-x64.tar.gz
+if [ -n "${2:-}" ]; then
+  TAG=$2
+  ASSET=llama-$TAG-bin-ubuntu-cuda-12.8-x64.tar.gz
+fi
 
 out=${1:?usage: build-llama-cuda.sh OUT_DIR}
 cuda=${CUDA_HOME:-/usr/local/cuda}
@@ -36,11 +42,14 @@ rm -rf "$work/llama.cpp"
 git clone -q --depth 1 -b "$TAG" https://github.com/ggml-org/llama.cpp "$work/llama.cpp"
 cd "$work/llama.cpp"
 
-# The server's web page, from the same release. The build embeds
-# tools/ui/dist; without it, and without npm to build one, it fails.
-mkdir -p tools/ui/dist
+# The server's web page, from the same release. The build embeds it from
+# tools/ui/dist, or ui/apps/chat/dist since the UI moved (b12969 has it there);
+# without it, and without npm to build one, it fails.
+ui=tools/ui/dist
+[ -d ui/apps/chat ] && ui=ui/apps/chat/dist
+mkdir -p "$ui"
 curl -fsSL --retry 3 "https://github.com/ggml-org/llama.cpp/releases/download/$TAG/llama-$TAG-ui.tar.gz" \
-  | tar -xz -C tools/ui/dist --strip-components=1
+  | tar -xz -C "$ui" --strip-components=1
 
 archs=()
 [ -n "${CUDA_ARCHS:-}" ] && archs=(-DCMAKE_CUDA_ARCHITECTURES="$CUDA_ARCHS")

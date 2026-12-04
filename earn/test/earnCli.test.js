@@ -2365,13 +2365,13 @@ describe('local LLM', () => {
   // Gemma's name, which jobs are routed on, without the tier's flags.
   test('--llm-model naming the tier skips the LLM where the tier does not fit, and mines', async () => {
     const m = load();
-    // 5 GB in use leaves 27,149 MB: short of the 27,700 Q4_K_XL needs.
-    fiveNinety(m, 5000);
+    // 7 GB in use leaves 25,149 MB: short of the 26,100 Qwen4 needs.
+    fiveNinety(m, 7000);
     const p = m.run([...argvCoRun, '--llm-model', '/models/' + LLM.tiers[0].file]);
     await settle();
 
     expect(m.LlmManager.instances).toHaveLength(0);
-    expect(allErr()).toContain('not enough free VRAM on any single GPU for --llm-model: 27149 MB free on GPU 0');
+    expect(allErr()).toContain('not enough free VRAM on any single GPU for --llm-model: 25149 MB free on GPU 0');
     expect(allErr()).toContain('MB for ' + LLM.tiers[0].name + ' — skipping the LLM.');
     expect(m.PearlEngine.instances[0].start).toHaveBeenCalled();
 

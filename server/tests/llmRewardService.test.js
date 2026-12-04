@@ -14,6 +14,7 @@ const at = (day) => Date.parse(day + 'T06:00:00Z');
 describe('llmRewardService helpers', () => {
   it('prices Qwen 3.8 27B and Gemma 4 E4B, and nothing else', () => {
     expect(rateFor('Qwen3.8-27B-UD-Q4_K_XL')).toMatchObject({ label: 'Qwen 3.8 27B', inUsd: 0.06, outUsd: 1.96 });
+    expect(rateFor('Qwen4-35B-A3B-UD-IQ4_XS')).toMatchObject({ label: 'Qwen4 35B A3B', inUsd: 0.06, outUsd: 0.36 });
     expect(rateFor('Gemma-4-E4B-it-Q4_K_M')).toMatchObject({ label: 'Gemma 4 E4B', inUsd: 0.0675, outUsd: 0.225 });
     expect(rateFor('llama-3')).toBeNull();
     expect(rateFor(undefined)).toBeNull();

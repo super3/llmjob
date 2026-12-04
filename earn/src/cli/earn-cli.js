@@ -332,14 +332,14 @@ function downloadProgress(label, background) {
 // only then download the llama.cpp release and unpack it (io.extractLlamaZip:
 // tar for Linux's .tar.gz). If that fails, the error names the tool that failed
 // and points at --llm-binary as the escape hatch.
-async function resolveLlmBinary(settings, dir, background) {
+async function resolveLlmBinary(settings, dir, background, model) {
   if (settings.llmBinary) {
     if (!fs.existsSync(settings.llmBinary)) {
       throw new Error('llama-server binary not found: ' + settings.llmBinary);
     }
     return settings.llmBinary;
   }
-  const engine = llmEngine(dir, (zip, dest) => extractLlamaZip(zip, dest));
+  const engine = llmEngine(dir, (zip, dest) => extractLlamaZip(zip, dest), model);
   if (engine.isServerInstalled()) {
     log('LLM server found: ' + engine.serverBinaryPath());
     // Through ensureServer, not straight to the path: it puts the execute bit
@@ -347,7 +347,7 @@ async function resolveLlmBinary(settings, dir, background) {
     // and such a binary failed with EACCES on every start.
     return engine.ensureServer();
   }
-  log('downloading llama-server from ' + resolveServerUrl(process.platform, process.arch) + ' …');
+  log('downloading llama-server from ' + resolveServerUrl(process.platform, process.arch, model) + ' …');
   const progress = downloadProgress('downloading…', background);
   try {
     return await engine.ensureServer(progress.onPct);
@@ -361,12 +361,12 @@ async function resolveLlmBinary(settings, dir, background) {
 // The CUDA build of llama-server, the first choice when nvidia-smi lists cards
 // (llama.wantsCudaServer). Downloaded once into its own folder. Resolves its
 // path, or null when it can't be had, and the Vulkan build runs instead.
-// Never throws.
-async function fetchCudaServer(dir, background) {
-  const engine = llmCudaEngine(dir, extractLlamaZip, pkg.version);
+// Never throws. `model` picks the build (shared/llama.modelServer).
+async function fetchCudaServer(dir, background, model) {
+  const engine = llmCudaEngine(dir, extractLlamaZip, pkg.version, model);
   try {
     if (engine.isServerInstalled()) return await engine.ensureServer();
-    log('downloading llama-server (CUDA) from ' + cudaServerUrl(pkg.version, process.platform) + ' …');
+    log('downloading llama-server (CUDA) from ' + cudaServerUrl(pkg.version, process.platform, model) + ' …');
     const progress = downloadProgress('downloading…', background);
     try {
       return await engine.ensureServer(progress.onPct);
@@ -693,10 +693,10 @@ async function launchLlm(settings, planned, background, onBusy) {
   // On NVIDIA cards the CUDA build comes first and the Vulkan build is the
   // fallback (LLM.cudaServer says why).
   const cuda = !settings.llmBinary && wantsCudaServer(process.platform, cards)
-    ? await fetchCudaServer(dir, background) : null;
+    ? await fetchCudaServer(dir, background, model) : null;
   let binaryPath, modelPath, mmprojPath = null;
   try {
-    binaryPath = cuda || await resolveLlmBinary(settings, dir, background);
+    binaryPath = cuda || await resolveLlmBinary(settings, dir, background, model);
     ({ modelPath, mmprojPath } = await resolveLlmModel(settings, dir, model, background));
   } catch (e) {
     log('LLM setup failed: ' + e.message, process.stderr);
@@ -716,7 +716,7 @@ async function launchLlm(settings, planned, background, onBusy) {
   if (cuda && !hasNvidiaDevice(devices)) {
     log('LLM: the CUDA build of llama-server lists no NVIDIA card; using the Vulkan build', process.stderr);
     try {
-      binaryPath = await resolveLlmBinary(settings, dir, background);
+      binaryPath = await resolveLlmBinary(settings, dir, background, model);
     } catch (e) {
       log('LLM setup failed: ' + e.message, process.stderr);
       noteLlmOff('start-failed', e.message);

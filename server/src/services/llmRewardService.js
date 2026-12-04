@@ -23,6 +23,7 @@ const { estimateTokens, joinContent } = require('../controllers/gatewayShared');
 // discounts. Matched against the model name the node reports, in order.
 // Gemma 4 E4B isn't on OpenRouter; its smallest Gemma 4 is the ceiling.
 const RATES = [
+  { match: /qwen4-35b-a3b/i, label: 'Qwen4 35B A3B', inUsd: 0.06, outUsd: 0.36 },
   { match: /qwen3\.8-27b/i, label: 'Qwen 3.8 27B', inUsd: 0.06, outUsd: 1.96 },
   { match: /gemma-4-e4b/i, label: 'Gemma 4 E4B', inUsd: 0.0675, outUsd: 0.225 },
 ];

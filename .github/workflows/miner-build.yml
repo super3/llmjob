@@ -589,10 +589,17 @@ jobs:
   # it, and nothing else changes the output. Optional: without it, such a rig serves on the
   # CPU as before, and every other rig is unaffected. Not in vendor/native, so the installers
   # and the HiveOS package don't carry its ~600 MB.
+  #
+  # One build per llama.cpp tag config names: LLM.cudaServer's, and each of LLM.servers' for a
+  # model that needs a newer one (test/llama.test.js checks this list).
   llama-cuda:
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [ b9902, b12969 ]
     steps:
       - uses: actions/checkout@v4
 
@@ -601,7 +608,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: llama-cuda
-          key: llama-cuda-${{ hashFiles('earn/scripts/build-llama-cuda.sh') }}
+          key: llama-cuda-${{ matrix.tag }}-${{ hashFiles('earn/scripts/build-llama-cuda.sh') }}
 
       # NVIDIA's devel image has the toolkit with cuBLAS; the runner has room for it once the
       # preinstalled SDKs are gone.
@@ -613,7 +620,7 @@ jobs:
             set -e
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git cmake g++ make curl ca-certificates patchelf > /dev/null
-            bash earn/scripts/build-llama-cuda.sh /w/llama-cuda
+            bash earn/scripts/build-llama-cuda.sh /w/llama-cuda ${{ matrix.tag }}
             chown -R '"$(id -u):$(id -g)"' /w/llama-cuda'
 
       # It must start on a machine with no GPU as far as the driver: it needs libcuda.so.1 and
@@ -630,7 +637,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: llama-server-cuda-linux
+          name: llama-server-cuda-linux-${{ matrix.tag }}
           path: llama-cuda/*.tar.gz
           if-no-files-found: error
           compression-level: 0
@@ -646,7 +653,8 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: llama-server-cuda-linux
+          pattern: llama-server-cuda-linux-*
+          merge-multiple: true
           path: llama-cuda
 
       - name: Attach the CUDA llama-server to the release

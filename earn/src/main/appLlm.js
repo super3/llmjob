@@ -198,14 +198,14 @@ function fallBack(reason) {
 
 // What fetches llama-server, the model and its projector into `dir`. None of
 // them is bundled: each is downloaded on first use.
-function llmFiles(dir) {
+function llmFiles(dir, model) {
   // The server ships as a folder of shared libraries + the binary, so extraction
   // must keep them together: Windows flattens the zip with PowerShell; elsewhere
   // extractLlamaZip sniffs the archive (tar.gz on Linux/macOS, so `tar
   // --strip-components=1`) and flattens it the same way. macOS needs exactly
   // that: llama-server's only LC_RPATH is `@loader_path`, so it finds its
   // dylibs — including libggml-metal — beside itself and nowhere else.
-  return llmEngine(dir, extractor());
+  return llmEngine(dir, extractor(), model);
 }
 
 // What unpacks a llama.cpp archive here (see llmFiles).
@@ -413,11 +413,11 @@ async function startLlm(reserveMb, epoch, fellBack) {
   // On NVIDIA cards the CUDA build comes first and the Vulkan build is the
   // fallback (LLM.cudaServer says why).
   setLlmNote('Preparing…');
-  const engine = llmFiles(dir);
+  const engine = llmFiles(dir, model);
   let cuda = null;
   if (wantsCudaServer(process.platform, cards)) {
     try {
-      cuda = await llmCudaEngine(dir, extractor(), app.getVersion())
+      cuda = await llmCudaEngine(dir, extractor(), app.getVersion(), model)
         .ensureServer(progressReporter('downloading llama-server (CUDA)…'));
     } catch (e) {
       send('miner:log', { level: 'warn', line: 'could not get the CUDA build of llama-server (' + e.message + '); using the Vulkan build' });

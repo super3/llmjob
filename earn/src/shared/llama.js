@@ -22,22 +22,44 @@ function resolveServerBinary(binaryPath, platform) {
 // key when config has one. Handing an Intel Mac the arm64 build would install a
 // binary the kernel refuses to exec, and the LLM is the whole point of the Mac
 // build. Unknown platforms fall back to Linux, mirroring resolveServerBinary.
-function resolveServerUrl(platform, arch) {
-  return LLM.serverUrl[platform + '-' + arch] || LLM.serverUrl[platform] || LLM.serverUrl.linux;
+//
+// `model` picks the build: one whose `server` names an entry in LLM.servers
+// gets that build, and any other model the default one.
+function resolveServerUrl(platform, arch, model) {
+  const urls = (modelServer(model) || LLM).serverUrl;
+  return urls[platform + '-' + arch] || urls[platform] || urls.linux;
+}
+
+// The LLM.servers entry a model asks for, or null for the default build.
+function modelServer(model) {
+  const tag = model && model.server;
+  return (tag && LLM.servers[tag]) || null;
+}
+
+// The folders the Vulkan and CUDA builds for `model` unpack into, under the
+// LLM folder. The default Vulkan build sits in the LLM folder itself ('').
+function serverDirs(model) {
+  const s = modelServer(model);
+  return s ? { vulkan: s.dir, cuda: s.cudaServer.dir } : { vulkan: '', cuda: LLM.cudaServer.dir };
 }
 
 // Where the CUDA build of llama-server (LLM.cudaServer) is downloaded from. On
 // Windows, llama.cpp's own build. On Linux, the release of this client's own
-// version, which CI attaches it to.
-function cudaServerUrl(version, platform) {
-  if (platform === 'win32') return LLM.cudaServer.win32.url;
-  return 'https://github.com/super3/llmjob/releases/download/v' + version + '/' + LLM.cudaServer.asset;
+// version, which CI attaches it to. A model with its own build (LLM.servers)
+// gets that build's.
+function cudaServerUrl(version, platform, model) {
+  const s = modelServer(model);
+  const cuda = s ? s.cudaServer : LLM.cudaServer;
+  if (platform === 'win32') return cuda.win32.url;
+  return 'https://github.com/super3/llmjob/releases/download/v' + version + '/' + cuda.asset;
 }
 
 // The CUDA runtime archive to unpack beside the CUDA build, or null when the
 // build carries its own (Linux).
-function cudaServerRuntime(platform) {
-  return platform === 'win32' ? LLM.cudaServer.win32.runtime : null;
+function cudaServerRuntime(platform, model) {
+  if (platform !== 'win32') return null;
+  const s = modelServer(model);
+  return (s ? s.cudaServer : LLM.cudaServer).win32.runtime;
 }
 
 // Whether to try the CUDA build first: on Windows and Linux, when nvidia-smi
@@ -506,7 +528,7 @@ function parseServedModel(body) {
 }
 
 module.exports = {
-  resolveServerBinary, resolveServerUrl, cudaServerUrl, cudaServerRuntime, wantsCudaServer, hasNvidiaDevice, describeLlmDevice, serverBaseUrl, buildServerArgs, buildServerEnv, isServerReady,
+  resolveServerBinary, resolveServerUrl, modelServer, serverDirs, cudaServerUrl, cudaServerRuntime, wantsCudaServer, hasNvidiaDevice, describeLlmDevice, serverBaseUrl, buildServerArgs, buildServerEnv, isServerReady,
   parseTiming, parseSlotEvent, isDeviceLost, isOutOfMemory, isPortInUse, parseUsingDevice, parseUsingDeviceLine,
   parseDeviceList, matchLlmDevices, placeLlmPlan, restrictLlmPlan, describeLlmStart, parseServedModel,
 };

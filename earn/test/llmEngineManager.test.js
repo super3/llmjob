@@ -212,6 +212,68 @@ describe('LlmEngineManager', () => {
 // tier, so paths, install checks and downloads are all per-model. Every method
 // keeps its old zero-argument meaning (the fleet default) so existing callers
 // are untouched.
+// A model with its own llama.cpp build keeps it in a folder of its own
+// (serverDir), and the models stay in `dir`.
+describe('LlmEngineManager — a server folder of its own', () => {
+  test('puts the server, its runtime and the archive in serverDir', async () => {
+    const fs = fsMock();
+    const download = jest.fn().mockResolvedValue();
+    const extract = jest.fn().mockResolvedValue();
+    const m = new LlmEngineManager({
+      dir: '/llm', serverDir: '/llm/v', platform: 'win32', serverUrl: 'http://x/s.zip',
+      runtime: { url: 'http://x/rt.zip', file: 'rt.dll' }, fs, download, extract, chmod: jest.fn(),
+    });
+    expect(m.serverBinaryPath()).toBe(path.join('/llm/v', 'llama-server.exe'));
+    expect(m.modelPath()).toBe(path.join('/llm', LLM.model.file));
+    expect(await m.ensureServer()).toBe(path.join('/llm/v', 'llama-server.exe'));
+    expect(fs.mkdirSync).toHaveBeenCalledWith('/llm/v', { recursive: true });
+    expect(download.mock.calls.map((c) => c[1])).toEqual([
+      path.join('/llm/v', 'llama-download.archive'), path.join('/llm/v', 'llama-download.archive'),
+    ]);
+    expect(extract.mock.calls.map((c) => c[1])).toEqual([
+      path.join('/llm/v', 'rt.dll'), path.join('/llm/v', 'llama-server.exe'),
+    ]);
+  });
+});
+
+// A split GGUF: llama-server is given the first part and finds the rest
+// beside it by name.
+describe('LlmEngineManager — a model in parts', () => {
+  const split = {
+    name: 'split', file: 's-00001-of-00002.gguf', url: 'http://h/s-00001-of-00002.gguf',
+    parts: [{ file: 's-00002-of-00002.gguf', url: 'http://h/s-00002-of-00002.gguf' }],
+  };
+  const p1 = path.join('/llm', split.file);
+  const p2 = path.join('/llm', split.parts[0].file);
+
+  test('a model with no parts is one file, the default when none is named', () => {
+    const m = new LlmEngineManager({ dir: '/llm', fs: fsMock(new Set([path.join('/llm', LLM.model.file)])) });
+    expect(m.modelFiles()).toEqual([{ url: LLM.model.url, dest: path.join('/llm', LLM.model.file) }]);
+    expect(m.isModelInstalled()).toBe(true);
+  });
+
+  test('is installed only when every part is there', () => {
+    const m = (files) => new LlmEngineManager({ dir: '/llm', fs: fsMock(new Set(files)) });
+    expect(m([p1, p2]).isModelInstalled(split)).toBe(true);
+    expect(m([p1]).isModelInstalled(split)).toBe(false);
+    expect(m([p2]).isModelInstalled(split)).toBe(false);
+  });
+
+  test('downloads each missing part, and returns the first part\'s path', async () => {
+    const download = jest.fn().mockResolvedValue();
+    const m = new LlmEngineManager({ dir: '/llm', fs: fsMock(), download });
+    expect(await m.ensureModel(null, split)).toBe(p1);
+    expect(download.mock.calls.map((c) => [c[0], c[1]])).toEqual([[split.url, p1], [split.parts[0].url, p2]]);
+  });
+
+  test('a part already on disk is not fetched again', async () => {
+    const download = jest.fn().mockResolvedValue();
+    const m = new LlmEngineManager({ dir: '/llm', fs: fsMock(new Set([p1])), download });
+    expect(await m.ensureModel(null, split)).toBe(p1);
+    expect(download.mock.calls.map((c) => c[0])).toEqual([split.parts[0].url]);
+  });
+});
+
 describe('LlmEngineManager — per-model paths and the vision projector', () => {
   const { LLM } = require('../src/shared/config');
   const VISION = {

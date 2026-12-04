@@ -17,7 +17,7 @@ const http = require('http');
 const { spawn } = require('child_process');
 const { LLM } = require('../shared/config');
 const { ctxLadder } = require('../shared/models');
-const { resolveServerUrl, cudaServerUrl, cudaServerRuntime } = require('../shared/llama');
+const { resolveServerUrl, serverDirs, cudaServerUrl, cudaServerRuntime } = require('../shared/llama');
 const { LlmEngineManager } = require('./llmEngineManager');
 const { LlmManager } = require('./llmManager');
 const { LlmFleet } = require('./llmFleet');
@@ -28,10 +28,13 @@ const { resetMemoryClock } = require('./gpuClocks');
 // What fetches llama-server, the model and its projector into `dir`, each only
 // when it is missing. ensureServer also puts the execute bit back on a cached
 // binary. `extract` unpacks the llama.cpp archive; each shell brings its own,
-// since the GUI unzips with PowerShell on Windows.
-function llmEngine(dir, extract) {
+// since the GUI unzips with PowerShell on Windows. `model` picks the
+// llama-server build (shared/llama.modelServer): a model with its own build
+// keeps it in its own folder, and the models stay in `dir`.
+function llmEngine(dir, extract, model) {
   return new LlmEngineManager({
-    dir, platform: process.platform, serverUrl: resolveServerUrl(process.platform, process.arch),
+    dir, serverDir: serverDirs(model).vulkan ? path.join(dir, serverDirs(model).vulkan) : dir, platform: process.platform,
+    serverUrl: resolveServerUrl(process.platform, process.arch, model),
     fs, download: downloadFile, extract, chmod: fs.chmodSync,
   });
 }
@@ -39,10 +42,10 @@ function llmEngine(dir, extract) {
 // The same for the CUDA build (LLM.cudaServer), in its own folder under `dir`
 // (llama.cudaServerUrl; on Linux from the release of `version`). Windows and
 // Linux only. On Windows the CUDA runtime zip is unpacked beside it first.
-function llmCudaEngine(dir, extract, version) {
+function llmCudaEngine(dir, extract, version, model) {
   return new LlmEngineManager({
-    dir: path.join(dir, LLM.cudaServer.dir), platform: process.platform,
-    serverUrl: cudaServerUrl(version, process.platform), runtime: cudaServerRuntime(process.platform),
+    dir: path.join(dir, serverDirs(model).cuda), platform: process.platform,
+    serverUrl: cudaServerUrl(version, process.platform, model), runtime: cudaServerRuntime(process.platform, model),
     fs, download: downloadFile, extract, chmod: fs.chmodSync,
   });
 }

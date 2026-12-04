@@ -2626,10 +2626,9 @@ describe('local LLM', () => {
     expect(ctx.JobWorker.instances[0].opts.servingModel()).toBe(tier);
   });
 
-  // A card that mines serves the 27B at Q4_K_XL and 131072, with vision, on
-  // Windows and Linux alike.
+  // A card that mines serves Qwen4 at 131072, on Windows and Linux alike.
   for (const platform of ['win32', 'linux']) {
-    it('a 32 GB card that mines on ' + platform + ' serves Q4_K_XL', async () => {
+    it('a 32 GB card that mines on ' + platform + ' serves Qwen4', async () => {
       const ctx = await boot({
         platform,
         before: (c) => {
@@ -2646,11 +2645,12 @@ describe('local LLM', () => {
       ctx.PearlEngine.instances[0].emit('event', { type: 'status', hashrate: '2.5' });
       await flush(30);
 
-      const corun = ctx.config.LLM.tiers.find((t) => t.key === 'qwen3.8-27b');
+      const corun = ctx.config.LLM.tiers.find((t) => t.key === 'qwen4-35b-a3b');
       const opts = ctx.LlmManager.instances[0].start.mock.calls[0][0];
       expect(ctx.sent('llm:status').pop()).toMatchObject({ model: corun.name, vramMb: corun.vramFullMb, ctxSize: 131072 });
       expect(opts).toMatchObject({ alias: corun.name, ctxSize: 131072, extraArgs: corun.extraArgs });
-      expect(opts.mmprojPath).toBe('/tmp/llm/mmproj.gguf');
+      // Qwen4 has no vision projector.
+      expect(opts.mmprojPath).toBeNull();
     });
   }
 
@@ -2660,7 +2660,7 @@ describe('local LLM', () => {
   // the 8 GB card no LLM at all. Each card's miner is now counted once
   // (vram.beforeMiner). The usedMb figures are read with the miner running.
   for (const [name, totalMb, usedMb, key, before] of [
-    ['RTX 5090', 32607, 5600, 'qwen3.8-27b', 'Gemma'],
+    ['RTX 5090', 32607, 5600, 'qwen4-35b-a3b', 'Gemma'],
     ['RTX 4090', 24564, 3100, null, 'Gemma'],
     ['RTX 4000 Ada', 20475, 3100, null, 'Gemma'],
     ['RTX 3060 Ti', 8192, 3100, null, 'no LLM'],
@@ -2680,17 +2680,17 @@ describe('local LLM', () => {
 
   // The same reading with no miner running counts nothing back: the 8 GB card
   // in LLM-only mode really has only 5 GB free, which is still enough for Gemma
-  // without a reserve, and a 32 GB card with 5.6 GB in use is short for Q4_K_XL.
+  // without a reserve, and a 32 GB card with 7 GB in use is short for Qwen4.
   it('gives nothing back when the miner is not running', async () => {
     const ctx = await boot({
       before: (c) => {
-        c.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 5600, totalMb: 32607 }]);
+        c.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 7000, totalMb: 32607 }]);
       },
     });
     ctx.emit('miner:start', { mode: 'llm' });
     await flush(30);
-    // 27,007 free: Q4_K_XL is only offered where it fits beside a miner
-    // (27,700), miner or not.
+    // 25,607 free: Qwen4 is only offered where it fits beside a miner
+    // (26,100), miner or not, and Qwen3.8 (27,700) does not fit either.
     expect(ctx.LlmManager.instances[0].start.mock.calls[0][0].alias).toBe(ctx.config.LLM.model.name);
   });
 
@@ -2703,7 +2703,7 @@ describe('local LLM', () => {
     const card = (usedMb) => [{ index: 0, name: CARD, usedMb, totalMb: 32623 }];
 
     for (const platform of ['win32', 'linux']) {
-      it('on ' + platform + ', keeps the 27B a 32 GB card serves alone', async () => {
+      it('on ' + platform + ', keeps the Qwen4 a 32 GB card serves alone', async () => {
         const ctx = await boot({
           platform,
           before: (c) => {
@@ -2714,7 +2714,7 @@ describe('local LLM', () => {
         ctx.emit('miner:start', { address: VALID_ADDR, mode: 'llm' });
         await flush(30);
         const big = ctx.LlmManager.instances[0];
-        expect(big.start.mock.calls[0][0]).toMatchObject({ alias: 'Qwen3.8-27B-UD-Q4_K_XL', ctxSize: 131072 });
+        expect(big.start.mock.calls[0][0]).toMatchObject({ alias: 'Qwen4-35B-A3B-UD-IQ4_XS', ctxSize: 131072 });
         ctx.probe.detectGpusVram.mockResolvedValue(card(3600));
 
         ctx.emit('miner:start', { address: VALID_ADDR, mode: 'auto' });
@@ -2824,9 +2824,13 @@ describe('local LLM', () => {
       const ctx = await start(servers(() => Promise.resolve(CUDA_BIN), vulkan),
         [[{ device: 'CUDA0', name: 'NVIDIA GeForce RTX 5090' }]]);
       const cuda = ctx.LlmEngineManager.instances.find((e) => isCuda(e.opts));
+      // Qwen4 on the 5090 brings its own build (LLM.servers), in its own folders.
+      const own = ctx.config.LLM.servers.b12969;
       expect(cuda.opts).toMatchObject({
-        serverUrl: ctx.config.LLM.cudaServer.win32.url, runtime: ctx.config.LLM.cudaServer.win32.runtime,
+        dir: expect.stringContaining('cuda-b12969'), serverUrl: own.cudaServer.win32.url, runtime: own.cudaServer.win32.runtime,
       });
+      expect(ctx.LlmEngineManager.instances.find((e) => !isCuda(e.opts)).opts.serverDir)
+        .toEqual(expect.stringContaining('vulkan-b12969'));
       expect(vulkan).not.toHaveBeenCalled();
       expect(ctx.LlmManager.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({
         binaryPath: CUDA_BIN, device: 'CUDA0',
@@ -3396,8 +3400,8 @@ describe('a card that keeps losing its GPU', () => {
   it('remembers the card, and the next START serves the next model down there', async () => {
     const ctx = await bootWith([PRO], null, BUS);
     const tier = ctx.config.LLM.tiers[0];
-    // The next model down on a 32 GB card is Gemma.
-    const next = ctx.config.LLM.model;
+    // The next model down on a 32 GB card is Qwen3.8.
+    const next = ctx.config.LLM.tiers[1];
     ctx.emit('miner:start', { mode: 'llm' });
     await flush();
     const first = ctx.LlmManager.instances[0];
@@ -3463,7 +3467,7 @@ describe('a card that keeps losing its GPU', () => {
     } }, {});
     ctx.emit('miner:start', { mode: 'llm' });
     await flush();
-    expect(ctx.LlmManager.instances[0].start.mock.calls[0][0].alias).toBe(ctx.config.LLM.model.name);
+    expect(ctx.LlmManager.instances[0].start.mock.calls[0][0].alias).toBe(ctx.config.LLM.tiers[1].name);
   });
 
   // On a rig nvidia-smi can't read, only llama-server may name the card's bus
@@ -3511,17 +3515,17 @@ describe('a card that keeps losing its GPU', () => {
     expect(ctx.LlmManager.instances[0].start.mock.calls[0][0].alias).toBe(tier.name);
   });
 
-  // The miner joining a running model never reloads it: Gemma, run there in
-  // place of the 27B, stays. A 48 GB card, which holds the 27B beside the miner.
+  // The miner joining a running model never reloads it: Qwen3.8, run there in
+  // place of Qwen4, stays. A 48 GB card, which holds either beside the miner.
   it('keeps the model it fell back to when the miner joins', async () => {
     const tier = require('../src/shared/config').LLM.tiers[0];
     const big = { index: 0, name: 'NVIDIA RTX 6000 Ada Generation', usedMb: 0, totalMb: 49140 };
     const ctx = await bootWith([big], { version: '0.0.0-test', cards: { '0:1:0.0': [tier.name] } }, BUS);
     ctx.emit('miner:start', { address: VALID_ADDR, mode: 'llm' });
     await flush();
-    // The next model down: Gemma.
+    // The next model down: Qwen3.8.
     const fellBack = ctx.LlmManager.instances[0];
-    expect(fellBack.start.mock.calls[0][0].alias).toBe(ctx.config.LLM.model.name);
+    expect(fellBack.start.mock.calls[0][0].alias).toBe(ctx.config.LLM.tiers[1].name);
     ctx.emit('miner:start', { address: VALID_ADDR, mode: 'auto' });
     await flush(30);
     ctx.PearlEngine.instances[0].emit('event', { type: 'status', hashrate: '2.5' });
@@ -3614,10 +3618,10 @@ describe('a model that fails to load', () => {
   const alias = (ctx, i) => ctx.LlmManager.instances[i].start.mock.calls[0][0].alias;
   const logs = (ctx) => ctx.sent('miner:log').map((l) => l.line);
 
-  it('falls back to Gemma, says why once, and reports the LLM on', async () => {
+  it('falls back to the next model down, says why once, and reports the LLM on', async () => {
     const ctx = await bootWith([BUSY5090]);
     const iq4 = ctx.config.LLM.tiers[0].name;
-    const gemma = ctx.config.LLM.model.name;
+    const gemma = ctx.config.LLM.tiers[1].name;
     ctx.emit('miner:start', { mode: 'llm' });
     await flush();
     expect(alias(ctx, 0)).toBe(iq4);
@@ -3637,9 +3641,9 @@ describe('a model that fails to load', () => {
     expect(ctx.sent('llm:status').pop()).toMatchObject({ ready: true, model: gemma, error: null });
   });
 
-  it('beside the miner: mining carries on, and the board hears Gemma and that the LLM runs', async () => {
+  it('beside the miner: mining carries on, and the board hears the next model down and that the LLM runs', async () => {
     const ctx = await bootWith([BUSY5090]);
-    const gemma = ctx.config.LLM.model.name;
+    const gemma = ctx.config.LLM.tiers[1].name;
     ctx.emit('miner:start', { address: VALID_ADDR, mode: 'auto' });
     await flush(30);
     const miner = ctx.PearlEngine.instances[0];
@@ -3663,26 +3667,30 @@ describe('a model that fails to load', () => {
 
   it('walks down every tier, and stops at Gemma', async () => {
     const ctx = await bootWith([PRO]);
-    const [q4] = ctx.config.LLM.tiers.map((m) => m.name);
+    const [qwen4, q38] = ctx.config.LLM.tiers.map((m) => m.name);
     const gemma = ctx.config.LLM.model.name;
     ctx.emit('miner:start', { mode: 'llm' });
     await flush();
-    expect(alias(ctx, 0)).toBe(q4);
+    expect(alias(ctx, 0)).toBe(qwen4);
     failLoad(ctx.LlmManager.instances[0], 'exited');
     await flush();
-    expect(alias(ctx, 1)).toBe(gemma);
-    expect(logs(ctx)).toContain(q4 + ' didn\'t fit on this PC (it stopped before it was ready); using ' + gemma + ' instead');
-    // Nothing is smaller than Gemma: it fails as it always did.
-    failLoad(ctx.LlmManager.instances[1], 'oom');
+    expect(alias(ctx, 1)).toBe(q38);
+    expect(logs(ctx)).toContain(qwen4 + ' didn\'t fit on this PC (it stopped before it was ready); using ' + q38 + ' instead');
+    failLoad(ctx.LlmManager.instances[1], 'exited');
     await flush();
-    expect(ctx.LlmManager.instances).toHaveLength(2);
+    expect(alias(ctx, 2)).toBe(gemma);
+    expect(logs(ctx)).toContain(q38 + ' didn\'t fit on this PC (it stopped before it was ready); using ' + gemma + ' instead');
+    // Nothing is smaller than Gemma: it fails as it always did.
+    failLoad(ctx.LlmManager.instances[2], 'oom');
+    await flush();
+    expect(ctx.LlmManager.instances).toHaveLength(3);
     expect(ctx.sent('miner:stopped')).toHaveLength(1);
   });
 
-  it('remembers the failure for the session, so a later START goes straight to Gemma', async () => {
+  it('remembers the failure for the session, so a later START goes straight to the next model down', async () => {
     const ctx = await bootWith([BUSY5090]);
     const iq4 = ctx.config.LLM.tiers[0].name;
-    const gemma = ctx.config.LLM.model.name;
+    const gemma = ctx.config.LLM.tiers[1].name;
     ctx.emit('miner:start', { mode: 'llm' });
     await flush();
     failLoad(ctx.LlmManager.instances[0], 'oom');

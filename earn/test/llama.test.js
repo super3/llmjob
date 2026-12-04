@@ -6,7 +6,7 @@ const { LLM } = require('../src/shared/config');
 
 const {
   resolveServerBinary, resolveServerUrl, serverBaseUrl, buildServerArgs, buildServerEnv, isServerReady,
-  cudaServerUrl, cudaServerRuntime, wantsCudaServer, hasNvidiaDevice, describeLlmDevice,
+  cudaServerUrl, cudaServerRuntime, wantsCudaServer, hasNvidiaDevice, describeLlmDevice, modelServer, serverDirs,
 } = require('../src/shared/llama');
 
 describe('resolveServerBinary', () => {
@@ -669,6 +669,51 @@ describe('isOutOfMemory', () => {
   });
 });
 
+// A model that needs a newer llama.cpp than the default (LLM.servers) gets
+// that build, in its own folders; every other model gets the default.
+describe('a model with its own llama.cpp build', () => {
+  const qwen4 = LLM.tiers.find((m) => m.server);
+  const own = LLM.servers[qwen4.server];
+
+  test('modelServer finds the build a model names, else null', () => {
+    expect(modelServer(qwen4)).toBe(own);
+    expect(modelServer(LLM.model)).toBeNull();
+    expect(modelServer({ server: 'b1' })).toBeNull();
+    expect(modelServer()).toBeNull();
+  });
+
+  test('its Vulkan and Metal builds', () => {
+    expect(resolveServerUrl('win32', 'x64', qwen4)).toBe(own.serverUrl.win32);
+    expect(resolveServerUrl('linux', 'x64', qwen4)).toBe(own.serverUrl.linux);
+    expect(resolveServerUrl('darwin', 'x64', qwen4)).toBe(own.serverUrl['darwin-x64']);
+    expect(resolveServerUrl('sunos', 'x64', qwen4)).toBe(own.serverUrl.linux);
+    expect(resolveServerUrl('win32', 'x64', LLM.model)).toBe(LLM.serverUrl.win32);
+  });
+
+  test('its Linux CUDA build is ours, from this version\'s release, and its Windows one llama.cpp\'s', () => {
+    expect(cudaServerUrl('0.8.0', 'linux', qwen4))
+      .toBe('https://github.com/super3/llmjob/releases/download/v0.8.0/llama-b12969-bin-ubuntu-cuda-12.8-x64.tar.gz');
+    expect(cudaServerUrl('0.8.0', 'win32', qwen4)).toBe(own.cudaServer.win32.url);
+    expect(cudaServerRuntime('win32', qwen4)).toBe(own.cudaServer.win32.runtime);
+    expect(cudaServerRuntime('linux', qwen4)).toBeNull();
+    expect(cudaServerUrl('0.8.0', 'linux', LLM.model)).toBe(cudaServerUrl('0.8.0', 'linux'));
+  });
+
+  test('unpacks into folders of its own, so the default build stays', () => {
+    expect(serverDirs(qwen4)).toEqual({ vulkan: own.dir, cuda: own.cudaServer.dir });
+    expect(serverDirs(LLM.model)).toEqual({ vulkan: '', cuda: LLM.cudaServer.dir });
+    expect(own.dir).not.toBe(own.cudaServer.dir);
+  });
+
+  test('every URL names its tag, b12969', () => {
+    const urls = [...Object.values(own.serverUrl), own.cudaServer.win32.url, own.cudaServer.win32.runtime.url];
+    for (const u of urls) expect(u).toMatch(/^https:\/\/github\.com\/ggml-org\/llama\.cpp\/releases\/download\/b12969\//);
+    expect(own.cudaServer.asset).toBe('llama-b12969-bin-ubuntu-cuda-12.8-x64.tar.gz');
+    expect(own.dir).toContain('b12969');
+    expect(own.cudaServer.dir).toContain('b12969');
+  });
+});
+
 describe('cudaServerUrl', () => {
   test('on Linux, the CUDA build from this version\'s release', () => {
     expect(cudaServerUrl('0.8.0', 'linux')).toBe('https://github.com/super3/llmjob/releases/download/v0.8.0/'
@@ -696,6 +741,19 @@ describe('cudaServerUrl', () => {
     const lines = script.split(/\r?\n/);
     expect(lines).toContain('TAG=' + LLM.cudaServer.tag);
     expect(lines).toContain('ASSET=' + LLM.cudaServer.asset);
+    // Another tag's archive is named the same way, from the tag.
+    expect(lines).toContain('  ASSET=llama-$TAG-bin-ubuntu-cuda-12.8-x64.tar.gz');
+    for (const [tag, s] of Object.entries(LLM.servers)) {
+      expect(s.cudaServer.asset).toBe('llama-' + tag + '-bin-ubuntu-cuda-12.8-x64.tar.gz');
+    }
+  });
+  // CI builds one archive per tag: the default's and each of LLM.servers'.
+  test('CI builds every tag config names', () => {
+    const wf = require('fs').readFileSync(require('path').join(__dirname, '..', '..', '.github', 'workflows', 'miner-build.yml'), 'utf8');
+    const m = wf.match(/^ {8}tag: \[([^\]]*)\]/m);
+    expect(m).not.toBeNull();
+    const tags = m[1].split(',').map((t) => t.trim()).sort();
+    expect(tags).toEqual([LLM.cudaServer.tag, ...Object.keys(LLM.servers)].sort());
   });
 });
 

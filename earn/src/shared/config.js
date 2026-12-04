@@ -276,6 +276,37 @@ const LLM = {
       },
     },
   },
+  // Other llama.cpp builds, named by tag, for a model that needs a newer one
+  // than the default above (a tier's `server`). Each has the same parts as the
+  // default: Vulkan, Metal and CUDA builds, unpacked into their own folders
+  // under the LLM folder. A model without `server` uses the default.
+  //
+  // The Linux CUDA build is ours, like the default's: llama.cpp's own needs
+  // glibc 2.38, and Salad's and HiveOS's Ubuntu 22.04 images have 2.35. CI
+  // builds one per tag (scripts/build-llama-cuda.sh) and attaches it to each
+  // release as `asset`.
+  servers: {
+    b12969: {
+      dir: 'vulkan-b12969',
+      serverUrl: {
+        win32: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-vulkan-x64.zip',
+        linux: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-vulkan-x64.tar.gz',
+        darwin: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-macos-arm64.tar.gz',
+        'darwin-x64': 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-macos-x64.tar.gz',
+      },
+      cudaServer: {
+        dir: 'cuda-b12969',
+        asset: 'llama-b12969-bin-ubuntu-cuda-12.8-x64.tar.gz',
+        win32: {
+          url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-cuda-13.5-x64.zip',
+          runtime: {
+            url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/cudart-llama-bin-win-cuda-13.5-x64.zip',
+            file: 'cudart64_13.dll',
+          },
+        },
+      },
+    },
+  },
   // Models the fleet can serve, biggest first. A node runs exactly ONE of these:
   // shared/models.pickModel walks this list and takes the first whose VRAM floor
   // the chosen card clears. Nothing is split across cards and nothing is
@@ -283,7 +314,8 @@ const LLM = {
   // 24 Nov 2026 (which replaced the IQ4_XS tier of #327) and 30 Nov 2026 (one
   // Qwen quant, Q4_K_XL, mining or not):
   //
-  //   32 GB    Qwen3.8-27B Q4_K_XL, 131K, vision, MTP
+  //   32 GB    Qwen4-35B-A3B UD-IQ4_XS, 128K, MTP (founder, 4 Dec 2026)
+  //   32 GB    Qwen3.8-27B Q4_K_XL, 131K, vision, MTP, where Qwen4 is left out
   //   smaller  Gemma
   //
   // Order is capability order, not preference-by-size for its own sake: the list
@@ -295,6 +327,70 @@ const LLM = {
   // the same in every mode, and the miner joining a running model never needs
   // it reloaded.
   tiers: [
+    // Qwen4-35B-A3B (Alibaba): a mixture of experts with 3B of its 35B active
+    // per token, an MTP head, and a 20B n-gram embedding table. Unsloth's
+    // UD-IQ4_XS quant comes in two files: part 1 holds the weights (20.5 GB)
+    // and part 2 the n-gram table (11.5 GB). llama-server is given part 1 and
+    // finds part 2 beside it by name, so both keep their Hub names.
+    //
+    // The settings are the founder's of 4 Dec 2026:
+    //   -fa 1, q8_0 K and V    flash attention and a quantised KV cache
+    //   -np 2 --kv-unified     two slots sharing one 131,072-token pool
+    //   --cache-ram 0          no prompt cache in system RAM
+    //   -lm mmap               the files are memory-mapped, so the n-gram table
+    //                          (~11 GiB) is read from system RAM and never
+    //                          copied to the card
+    //   --jinja                the model's own chat template
+    //   --spec-type draft-mtp  self-speculation from the MTP head in the GGUF
+    //   sampling               Qwen's thinking-mode values: temp 1.0,
+    //                          top-p 0.95, top-k 20, min-p 0
+    // All layers on one card, and the port, come from the shared arg list
+    // (shared/llama.buildServerArgs), as for every model.
+    //
+    // Qwen4 needs llama.cpp b12969 (3 Dec 2026, "model: qwen4", #33626). Every
+    // other model stays on b9902, so this tier brings its own llama-server
+    // (`server`, see LLM.servers).
+    {
+      key: 'qwen4-35b-a3b',
+      name: 'Qwen4-35B-A3B-UD-IQ4_XS',
+      file: 'Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf',
+      url: 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf',
+      // From the Hub's file listing (LFS oid), as for the tier below.
+      bytes: 20516282464,
+      sha256: '513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c',
+      // The rest of a split GGUF, downloaded beside `file`.
+      parts: [
+        {
+          file: 'Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf',
+          url: 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf',
+          bytes: 11520258240,
+          sha256: '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4',
+        },
+      ],
+      server: 'b12969',
+      // A reasoning model, like the tier below (see minCompletionTokens there).
+      minCompletionTokens: 512,
+      ctxSize: 131072,
+      ctxLadder: [131072, 65536, 32768],
+      extraArgs: [
+        '-fa', '1',
+        '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0',
+        '-np', '2', '--kv-unified',
+        '--cache-ram', '0',
+        '-lm', 'mmap',
+        '--jinja',
+        '--spec-type', 'draft-mtp',
+        '--temp', '1.0', '--top-p', '0.95', '--top-k', '20', '--min-p', '0',
+      ],
+      // VRAM: part 1 is 19,566 MiB of weights, all on the card. The KV cache is
+      // small, since most of Qwen4's attention is linear. 23,500 allows ~4 GB
+      // for the cache and compute buffers. With the 2,600 reserve it needs
+      // 26,100 free, which a 32 GB card has and a 24 GB card does not.
+      vramFullMb: 23500,
+      minVramMb: 24070,
+      minReserveMb: MINING_RESERVE_MB,
+      quant: 'IQ4_XS',
+    },
     // Qwen3.8-27B (Alibaba, Apache-2.0, released 2026-08-14): 27B dense with a
     // vision tower and a 262,144-token native context, at Unsloth's UD-Q4_K_XL
     // quant. Vision needs the separate mmproj projector alongside the weights —

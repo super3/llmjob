@@ -37,6 +37,28 @@ describe('llmEngine', () => {
   });
 });
 
+describe('the engines for a model with its own llama.cpp build', () => {
+  const qwen4 = LLM.tiers.find((m) => m.server);
+  const own = LLM.servers[qwen4.server];
+
+  it('keeps that build in its own folders, and the models in the LLM folder', () => {
+    const vulkan = llmEngine('/llm', jest.fn(), qwen4);
+    expect(vulkan).toMatchObject({
+      dir: '/llm', serverDir: path.join('/llm', own.dir),
+      serverUrl: resolveServerUrl(process.platform, process.arch, qwen4),
+    });
+    const cuda = llmCudaEngine('/llm', jest.fn(), '0.8.0', qwen4);
+    expect(cuda).toMatchObject({
+      dir: path.join('/llm', own.cudaServer.dir),
+      serverUrl: cudaServerUrl('0.8.0', process.platform, qwen4), runtime: cudaServerRuntime(process.platform, qwen4),
+    });
+  });
+
+  it('gives any other model the default build, in the LLM folder', () => {
+    expect(llmEngine('/llm', jest.fn(), LLM.model)).toMatchObject({ dir: '/llm', serverDir: '/llm' });
+  });
+});
+
 describe('llmCudaEngine', () => {
   // The CUDA build lives in its own folder, named for the llama.cpp tag, and
   // comes from this client's own release.
