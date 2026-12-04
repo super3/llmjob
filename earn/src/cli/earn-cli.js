@@ -944,10 +944,11 @@ function setUpCpuMining(settings, parts) {
 // What a mining run's rig is, worked out and logged before anything starts:
 // the knobs the user didn't pin (worker, region, card name), which cards get a
 // core (shared/gpu planMiningCards), the pool, and the lines that say so.
-// Returns { endpoint, amdGpus, intelGpus, intelCards, amdListed }:
+// Returns { endpoint, amdGpus, intelGpus, intelCards, amdListed, nvidiaListed }:
 //   amdGpus, intelGpus  planAmdGpus' and planIntelGpus' cards
 //   intelCards  the Intel Arc cards the system lists on a rig with no NVIDIA or AMD card
 //   amdListed   the AMD cards the OS lists, for the core's error when HIP lists none
+//   nvidiaListed the NVIDIA cards Windows lists when nvidia-smi lists none: their driver is down
 // Sets settings.worker, region, gpu, gpus and gpuCount as it goes.
 async function prepareMiningRig(settings, gpuPick, hive) {
   // Auto-detect the knobs the user didn't pin. Best-effort: any failure falls
@@ -1053,12 +1054,12 @@ async function prepareMiningRig(settings, gpuPick, hive) {
       log(wait.line);
     }
   }
-  return { endpoint, amdGpus, intelGpus, intelCards, amdListed };
+  return { endpoint, amdGpus, intelGpus, intelCards, amdListed, nvidiaListed: det && det.nvidia };
 }
 
 // No mining run: nothing planned.
 function noRig() {
-  return { endpoint: null, amdGpus: [], intelGpus: [], intelCards: 0, amdListed: null };
+  return { endpoint: null, amdGpus: [], intelGpus: [], intelCards: 0, amdListed: null, nvidiaListed: null };
 }
 
 // The mining core this rig loads (pearlCore coreFactory, wrapped with the
@@ -1066,7 +1067,7 @@ function noRig() {
 // { createCore, cudaCards }. createCore is null when no core loads; the loader
 // has said why, and this adds where the file goes. `rig` is prepareMiningRig's.
 async function loadMiningCore(settings, rig, parts, hive) {
-  const { intelCards, amdListed } = rig;
+  const { intelCards, amdListed, nvidiaListed } = rig;
   const cudaCards = await probe.detectCudaCards();
   // Set when the loader found a core that would not load. It has said why
   // (a missing library, too old a glibc), and "not found" would contradict it.
@@ -1083,6 +1084,7 @@ async function loadMiningCore(settings, rig, parts, hive) {
     cards: cudaCards,
     intel: intelCards,
     amd: amdListed,
+    nvidia: nvidiaListed,
     coreFlag: !!settings.core,
     log: coreLog,
   }), {

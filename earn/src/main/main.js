@@ -536,6 +536,7 @@ async function startMining(settings, llmCoRuns) {
       cards: cudaCards,
       intel: intelCount(amdCards),
       amd: amdCards && amdCards.amd,
+      nvidia: amdCards && amdCards.nvidia,
       log: coreLog,
     }), {
       store: parts.shapeStore(),
