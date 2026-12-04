@@ -49,6 +49,9 @@ class PearlEngine extends EventEmitter {
     this.tempPollMs = tempPollMs || TEMP_POLL_MS;
     this.tempTimer = null;
     this.miner = null;
+    // The cards another coin holds (see holdCards), kept across starts: a card NEB has when the miner starts
+    // again is opened only when NEB gives it back.
+    this.held = new Set();
     // One entry per mining card, keyed by card index:
     //   { name, hashrate, accepted, rejected, temp }
     // The UI, the stats accumulator and the network board are all per card
@@ -143,6 +146,11 @@ class PearlEngine extends EventEmitter {
       }
     });
 
+    // The pool sent a job of Pearl's FP8 scheme: { certVersion, height }. The
+    // shells replan their cards on it (shared/forkPlan). The miner stops itself
+    // right after unless its cores are FP8 ones.
+    m.on('fork', (info) => this.emit('event', Object.assign({ type: 'fork' }, info)));
+
     // Forwarded as a parsed event because that is the shape main.js's DNS hint
     // reads, and a name that does not resolve is worth saying plainly.
     m.on('connect-failed', (e) => this.emit('event', Object.assign({ type: 'connect-failed' }, e)));
@@ -167,7 +175,7 @@ class PearlEngine extends EventEmitter {
     // emits 'error' but NOT 'stopped', because nothing ever started. Discarding
     // this return dropped the only signal that the engine is dead rather than
     // merely quiet.
-    const ok = m.start(Object.assign({}, settings, { profile: this.profile }));
+    const ok = m.start(Object.assign({}, settings, { profile: this.profile, held: this.held }));
     // A start that failed mines on no card, so there is nothing to name and no
     // temperature to read. Nothing stops the engine after it in the app, so a
     // poller started here ran nvidia-smi every few seconds until STOP.
@@ -215,6 +223,18 @@ class PearlEngine extends EventEmitter {
 
   resumeCards(indices) {
     return this.miner ? this.miner.resumeCards(indices) : [];
+  }
+
+  // Hand cards to another coin and take them back (see PearlMiner.holdCards).
+  // Before a start this only notes them.
+  holdCards(indices) {
+    for (const i of indices) this.held.add(i);
+    return this.miner ? this.miner.holdCards(indices) : [];
+  }
+
+  releaseCards(indices) {
+    for (const i of indices) this.held.delete(i);
+    return this.miner ? this.miner.releaseCards(indices) : [];
   }
 
   // How long the miner has gone without a pool job, and why (see

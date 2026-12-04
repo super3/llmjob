@@ -20,6 +20,7 @@ const foldCheck = require('../shared/foldCheck');
 const kTrial = require('../shared/kTrial');
 const { TRIAL_SECS: SHAPE_TRIAL_SECS } = require('../shared/shapePick');
 const { DEFAULTS, wireEndpoint } = require('../shared/config');
+const { isFp8Job } = require('../shared/forkPlan');
 
 // The host for our own Pearl miner: it owns the pool socket and the job/lifecycle
 // state machine, and drives a PearlCore (the CUDA addon) for the actual search.
@@ -275,6 +276,10 @@ class PearlMiner extends EventEmitter {
     // and saying so each time filled the log (see _openSocket).
     this.poolFails = 0;
     this.lastSockError = null;
+    // Whether this run's cores mine Pearl's FP8 scheme (settings.fp8), and
+    // whether the pool has sent an FP8 job in this run (see _onFp8Job).
+    this.fp8 = false;
+    this.forked = false;
     this.job = null;          // the current parsed job the core is searching
     this.prevJob = null;      // the job it replaced: { jobId, height, until } (see _onJob)
     // The current job's job_key for each mining configuration a card mines,
@@ -339,6 +344,8 @@ class PearlMiner extends EventEmitter {
     // slot -> device (see pauseCards). Not in `cores`, so jobs, hashrate ticks
     // and stop() pass them by, but still this run's cards.
     this.paused = new Map();
+    // Card indices another coin holds (see holdCards); start() takes the engine's set.
+    this.held = new Set();
     // slot -> timer for a paused card whose resume found its VRAM taken (see
     // resumeCards). Cleared by stop(), and by a new pause of that card.
     this.resumeRetries = new Map();
@@ -363,7 +370,11 @@ class PearlMiner extends EventEmitter {
   start(settings = {}) {
     if (this.running) return false;
     this.settings = settings;
+    // The cards another coin holds (see holdCards). The engine keeps the set across starts.
+    this.held = settings.held instanceof Set ? settings.held : new Set();
     this.running = true;
+    this.fp8 = !!settings.fp8;
+    this.forked = false;
     this.authorized = false;
     this.poolFails = 0;
     this.lastSockError = null;
@@ -491,6 +502,12 @@ class PearlMiner extends EventEmitter {
       if (card && Number.isInteger(card.index)) opts.deviceIndex = card.index;
       // Everything a restart needs to open this card again (see _scheduleRestart).
       const slot = { opts, runs: 0, fails: 0, startedAt: 0 };
+      // A card another coin holds now (see holdCards) starts paused: opened here, it would find that coin's
+      // memory taken, or take memory that coin is about to need.
+      if (card && this.held.has(card.index)) {
+        this.paused.set(slot, { index: card.index, name: card.name });
+        continue;
+      }
       let device;
       try {
         ({ device } = this._openCore(slot, wallet, worker));
@@ -526,8 +543,9 @@ class PearlMiner extends EventEmitter {
 
     // Nothing started at all. Report the first reason as the error: with one
     // card that IS the reason, and the log above has already listed the rest.
-    // There is always a reason — every card either started or failed.
-    if (!this.cores.length) {
+    // There is always a reason — every card either started, failed or is held.
+    // A held card counts as started: it opens when it is given back.
+    if (!this.cores.length && !this.paused.size) {
       this.emit('error', new Error(failures[0].message));
       return false;
     }
@@ -1642,6 +1660,9 @@ class PearlMiner extends EventEmitter {
       case 'job':
         this._onJob(m);
         break;
+      case 'fork-job':
+        this._onFp8Job(m);
+        break;
       case 'bad-job':
         this.emit('log', { level: 'error', line: 'ignoring an unusable job' + (m.jobId ? ' ' + m.jobId : '') });
         break;
@@ -1797,7 +1818,35 @@ class PearlMiner extends EventEmitter {
     this.sock.destroy();
   }
 
+  // The pool sent a job of Pearl's FP8 scheme (certificate version 4): the
+  // fork is live on this pool. Said once a run, as a log line and as 'fork',
+  // which the shells act on: they move the cards that cannot mine it to Quantus
+  // (shared/forkPlan). Returns true when this run cannot mine the job.
+  //
+  // A run whose cores are not FP8 ones stops here, cleanly. Mining on would
+  // send the pool a stream of shares it rejects, for a job that is gone. A run
+  // of FP8 cores (settings.fp8) carries on with a job it can read.
+  _onFp8Job(job) {
+    if (!this.forked) {
+      this.forked = true;
+      this.emit('log', {
+        level: 'warn',
+        line: 'the pool sent a certificate version ' + job.certVersion + ' job: the Pearl FP8 upgrade is live on this pool',
+      });
+      this.emit('fork', { certVersion: job.certVersion, height: job.height });
+    }
+    if (this.fp8 && job.kind === 'job') return false;
+    if (this.fp8) {
+      this.emit('log', { level: 'error', line: 'ignoring an FP8 job this build cannot read' + (job.jobId ? ' ' + job.jobId : '') });
+      return true;
+    }
+    // The shell may have stopped this run from its 'fork' handler already.
+    if (this.stop()) this.emit('log', { level: 'warn', line: 'stopped mining Pearl: these cards have no FP8 core' });
+    return true;
+  }
+
   _onJob(job) {
+    if (isFp8Job(job.certVersion) && this._onFp8Job(job)) return;
     // Refuse a job whose stated rank is not the one the core was built for.
     // Post-softfork, mining any other rank produces work the network does not
     // credit — which is precisely how alpha-miner's Ada builds ended up running
@@ -2093,6 +2142,8 @@ class PearlMiner extends EventEmitter {
     for (const [slot, device] of [...this.paused]) {
       const index = device ? device.index : null;
       if (indices != null && !indices.includes(index)) continue;
+      // Another coin has it: it comes back when that coin lets go (releaseCards), not after a prompt.
+      if (this.held.has(index)) continue;
       this.paused.delete(slot);
       this._cancelResumeRetry(slot);
       // A pause is not a fault. Keep when the card last came up, so a fault
@@ -2145,6 +2196,21 @@ class PearlMiner extends EventEmitter {
       done.push(device);
     }
     return done;
+  }
+
+  // Hand cards to another coin (NEB, which mines on them through its TESS
+  // blocks) and take them back. A held card is paused as for a prompt, its
+  // core closed and its memory free when this returns; a prompt's resume
+  // passes it by, and a start opens it paused. Returns the cards paused or
+  // opened, as pauseCards and resumeCards do.
+  holdCards(indices) {
+    for (const i of indices) this.held.add(i);
+    return this.pauseCards(indices);
+  }
+
+  releaseCards(indices) {
+    for (const i of indices) this.held.delete(i);
+    return this.resumeCards(indices);
   }
 
   _cancelResumeRetry(slot) {

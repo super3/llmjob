@@ -13,14 +13,21 @@ const { parseMemClockMhz } = require('./memClock');
 const { parseCoreOffset } = require('./coreOffset');
 const { parseGpuIndexList } = require('./gpu');
 const { checkXmrAddress } = require('./xmr/address');
+const { checkQuantusAddress } = require('./quantus/address');
 const { PRIORITIES } = require('./xmr/worker');
 const { CU12, CU13, AMD, INTEL } = require('./coreVariant');
-const { flightSheetPool } = require('./hiveos');
+const { flightSheetPool, quantusFlightSheetPool } = require('./hiveos');
+const { parseCardCoins } = require('./forkPlan');
+const { isNebAddress } = require('./neb/address');
+const { splitNebPairs, DEFAULT_ENDPOINT: NEB_ENDPOINT } = require('./neb/run');
 const { CLI_ROTATION_FOLD_FLAG, CLI_NO_ROTATION_FOLD_FLAG } = require('./rotationFold');
 const { CHECK_HITS: FOLD_CHECK_HITS } = require('./foldCheck');
 
 // --core's choices, the values PEARL_CORE_VARIANT takes (shared/coreVariant).
 const CORES = [CU12, CU13, AMD, INTEL];
+
+// --coin's choices: what the GPUs mine. Pearl unless asked.
+const COINS = ['pearl', 'quantus'];
 
 // --gpu-wait's choices, the values PEARL_WAIT takes (native/src/pearl_host.cu): how a
 // card's search thread waits for the GPU between launches.
@@ -49,6 +56,8 @@ const VALUE_FLAGS = new Set([
   '--mode', '--llm-binary', '--llm-model', '--llm-max-instances', '--gate-port', '--gate-host',
   '--gate-quiet', '--mine-mem-clock', '--mine-core-offset',
   '--xmr-address', '--xmr-pool', '--cpu-threads', '--cpu-priority',
+  '--coin', '--quantus-address', '--quantus-pool', '--card-coin',
+  '--neb-address', '--neb-pool', '--neb-dataset',
 ]);
 
 // Own keys only, so `--region constructor` is not a region.
@@ -128,11 +137,44 @@ const USAGE = [
   '                           protocol as HeroMiners. --xmr-pool moves Monero.',
   '                           ssl://host:port is the pool\'s TLS port, for a',
   '                           network that blocks the plain one; the same',
-  '                           goes for --xmr-pool.',
+  '                           goes for --xmr-pool and --quantus-pool.',
   '      --hive-pool-url <url>  The flight sheet\'s Pool URL, which the HiveOS package',
   '                           passes on. A HeroMiners address leaves the region',
   '                           to the miner. Another host:port is mined on, as',
-  '                           with --pool, which beats it.',
+  '                           with --pool, which beats it. With --coin quantus',
+  '                           it is the Quantus pool, and --quantus-pool beats it.',
+  '      --coin <coin>        What the GPUs mine: pearl (default) or quantus.',
+  '                           Quantus (QTC) is experimental: it mines only (no',
+  '                           local LLM) and needs --quantus-address instead of',
+  '                           --address. NVIDIA cards mine it with the CUDA core,',
+  '                           AMD cards with the HIP core (Linux, ROCm 7) and',
+  '                           Intel Arc with the SYCL core. QUANTUS_CORE=cpu runs',
+  '                           the slow CPU reference, for testing.',
+  '      --quantus-address <qz…>  Your Quantus payout address, for --coin quantus',
+  '                           and --card-coin. On a rig that mines Pearl it is',
+  '                           also the backup: Pearl\'s planned FP8 upgrade ends',
+  '                           Pearl mining on RTX 20/30/40, AMD and Intel cards,',
+  '                           and when the pool switches those cards move to',
+  '                           Quantus by themselves if this is set. Without it',
+  '                           they stop.',
+  '      --quantus-pool <host:port>  Mine Quantus on this stratum endpoint instead of',
+  '                           HeroMiners, such as qtc-us.kryptex.network:7049.',
+  '      --card-coin <list>   A coin for single cards, as <card>:<coin> pairs:',
+  '                           0:pearl,1:quantus. A card not listed mines --coin.',
+  '                           The cards on Quantus mine only; the local LLM uses',
+  '                           the Pearl cards. A card can also mine NEB (Neural',
+  '                           Engine Byte): 2:neb. Or NEB on its TESS blocks and',
+  '                           Pearl the rest of the time: 2:neb+pearl. Experimental:',
+  '                           NEB shows in the log only, not on the board.',
+  '      --neb-swap           Every Pearl card mines NEB on TESS blocks and Pearl',
+  '                           on Kepler blocks (2:neb+pearl for each card).',
+  '      --neb-address <neb1…>  Your NEB payout address, for the cards --card-coin',
+  '                           gives to NEB.',
+  '      --neb-pool <host:port>  Mine NEB on this pool instead of',
+  '                           ' + NEB_ENDPOINT + '.',
+  '      --neb-dataset <file>  The NEB network\'s dataset file, neb-datasets.bin from',
+  '                           github.com/SilasEigen/neb/releases (default: that',
+  '                           name in the CLI\'s data folder).',
   '  -w, --worker <name>      Worker/rig name (default: this machine\'s hostname)',
   '  -g, --gpu <card>         GPU name to report on the board (default: auto-detect via nvidia-smi)',
   '      --gpu-index <list>   Mine only on these GPUs: nvidia-smi indices such as',
@@ -246,11 +288,23 @@ function buildSettings(opts, errors, report, update, serve) {
     }
   }
 
+  // What the GPUs mine. Parsed before the addresses: Quantus needs its own,
+  // and no Pearl one.
+  let coin = 'pearl';
+  if (opts['--coin'] != null) {
+    const c = String(opts['--coin']).trim().toLowerCase();
+    if (COINS.includes(c)) coin = c;
+    else errors.push('invalid --coin: ' + opts['--coin'] + ' (choices: ' + COINS.join(', ') + ')');
+  }
+  if (coin === 'quantus' && mode === 'llm') errors.push('--coin quantus mines, and --mode llm runs no miner: leave one out');
+
   const address = opts['--address'] != null ? String(opts['--address']).trim() : '';
   if (!address) {
-    // The address is only required when the mode actually mines. "llm" is
-    // LLM-only, so it can run with no payout address.
-    if (mode !== 'llm') errors.push('--address is required (your prl1p… payout address)');
+    // The address is only required when the mode actually mines Pearl. "llm"
+    // is LLM-only, so it can run with no payout address.
+    // Nor when --card-coin gives cards to NEB: then only those cards mine.
+    const nebOnly = opts['--neb-address'] != null && splitNebPairs(opts['--card-coin']).neb.length > 0;
+    if (mode !== 'llm' && coin === 'pearl' && !nebOnly) errors.push('--address is required (your prl1p… payout address)');
   } else if (!isValidAddress(address)) {
     errors.push('invalid Pearl address: ' + address);
   }
@@ -291,10 +345,13 @@ function buildSettings(opts, errors, report, update, serve) {
   // The flight sheet's Pool URL under HiveOS. --pool beats it. A HeroMiners
   // address or one that can't be used changes nothing, and is never an error:
   // the field is filled in on every rig (see shared/hiveos flightSheetPool).
+  // On a rig that mines Quantus it is the Quantus pool, read with
+  // --quantus-pool below, and Pearl's pool is left alone.
   let poolUrl = null;
   if (opts['--hive-pool-url'] != null) {
     poolUrl = flightSheetPool(opts['--hive-pool-url']);
-    if (opts['--pool'] == null && poolUrl.kind === 'pool') {
+    if (coin === 'quantus') poolUrl = quantusFlightSheetPool(poolUrl);
+    else if (opts['--pool'] == null && poolUrl.kind === 'pool') {
       pool = poolUrl.endpoint;
       endpointFrom = 'pool-url';
     }
@@ -356,6 +413,72 @@ function buildSettings(opts, errors, report, update, serve) {
     if (ep && opts['--xmr-address'] == null) warnings.push(noCpuMining('--xmr-pool'));
     else xmrEndpoint = ep;
   }
+
+  // Quantus (shared/quantus). Its address is kept on a rig that mines Pearl
+  // too: a card can be set to Quantus (--card-coin), and it is where the cards
+  // Pearl's FP8 fork drops go (shared/forkPlan).
+  let quantusAddress = null;
+  if (opts['--quantus-address'] != null) {
+    const a = String(opts['--quantus-address']).trim();
+    const check = checkQuantusAddress(a);
+    if (!check.ok) errors.push('invalid Quantus address: ' + a + ' (' + check.error + ')');
+    else quantusAddress = a;
+  } else if (coin === 'quantus') {
+    errors.push('--quantus-address is required with --coin quantus (your qz… payout address)');
+  }
+  // A coin for single cards. Each coin picked needs its address, so a card is
+  // never left with nothing to mine to.
+  // NEB (shared/neb): the cards --card-coin gives it mine on an engine of their own.
+  let nebAddress = null;
+  if (opts['--neb-address'] != null) {
+    const a = String(opts['--neb-address']).trim();
+    if (!isNebAddress(a)) errors.push('invalid NEB address: ' + a + ' (expected a neb1… address of 62 characters)');
+    else nebAddress = a;
+  }
+  const nebEndpoint = opts['--neb-pool'] != null ? endpoint('--neb-pool', opts['--neb-pool'], errors, NEB_ENDPOINT) : null;
+  const nebDataset = opts['--neb-dataset'] != null ? String(opts['--neb-dataset']).trim() || null : null;
+  let cardCoins = null;
+  let nebCards = null;
+  // The Pearl cards that mine NEB on its TESS blocks: true for all of them (--neb-swap), else a list or null.
+  let nebSwap = null;
+  const split = splitNebPairs(opts['--card-coin']);
+  const swapWanted = !!opts['--neb-swap'] || split.swap.length > 0;
+  if (swapWanted) {
+    if (mode === 'llm') warnings.push('--neb-swap and neb+pearl do nothing with --mode llm: no card mines');
+    else if (opts['--neb-address'] == null) errors.push('NEB and Pearl on one card needs --neb-address (your neb1… payout address)');
+    else if (!address) errors.push('NEB and Pearl on one card needs --address (your prl1p… payout address)');
+    else if (coin === 'quantus') errors.push('NEB and Pearl on one card cannot run beside --coin quantus');
+    else nebSwap = opts['--neb-swap'] ? true : split.swap;
+  }
+  if (opts['--card-coin'] != null) {
+    // The NEB pairs come out first: the coin plan (shared/forkPlan) is Pearl's and Quantus's.
+    const nebPicked = split.neb.length || split.swap.length;
+    const parsed = split.rest || !nebPicked ? parseCardCoins(split.rest) : { map: {} };
+    const picked = parsed.map ? Object.values(parsed.map) : [];
+    if (parsed.error) errors.push('invalid --card-coin: ' + parsed.error);
+    else if (mode === 'llm') warnings.push('--card-coin does nothing with --mode llm: no card mines');
+    else if (picked.includes('quantus') && opts['--quantus-address'] == null) {
+      errors.push('--card-coin sets a card to Quantus, which needs --quantus-address (your qz… payout address)');
+    } else if (picked.includes('pearl') && !address) {
+      errors.push('--card-coin sets a card to Pearl, which needs --address (your prl1p… payout address)');
+    } else if (split.neb.length && opts['--neb-address'] == null) {
+      errors.push('--card-coin sets a card to NEB, which needs --neb-address (your neb1… payout address)');
+    } else if (split.neb.length && coin === 'quantus') {
+      errors.push('--card-coin cannot put a card on NEB beside --coin quantus yet');
+    } else {
+      cardCoins = picked.length ? parsed.map : null;
+      nebCards = split.neb.length ? split.neb : null;
+    }
+  }
+  let quantusEndpoint = null;
+  if (opts['--quantus-pool'] != null) {
+    quantusEndpoint = endpoint('--quantus-pool', opts['--quantus-pool'], errors, 'qtc-us.kryptex.network:7049');
+  } else if (coin === 'quantus' && poolUrl && poolUrl.kind === 'pool') {
+    // The flight sheet's Pool URL, which --quantus-pool beats.
+    quantusEndpoint = poolUrl.endpoint;
+  }
+  // Where it came from, for the log: '--quantus-pool', 'pool-url' or null.
+  const quantusEndpointFrom = !quantusEndpoint ? null : opts['--quantus-pool'] != null ? '--quantus-pool' : 'pool-url';
 
   // null: the platform's default (shared/xmr/worker.defaultPriority).
   let cpuPriority = null;
@@ -446,6 +569,8 @@ function buildSettings(opts, errors, report, update, serve) {
 
   return {
     address, mdlAddress, region, legacyRegion, endpoint: pool, endpointFrom, poolUrl, worker, gpu, gpuIndices, core, gpuWait, statsFile, xmrAddress, xmrEndpoint, cpuThreads, cpuPriority,
+    coin, quantusAddress, quantusEndpoint, quantusEndpointFrom, cardCoins,
+    nebAddress, nebEndpoint, nebDataset, nebCards, nebSwap,
     mode, llmBinary, llmModel, llmMaxInstances, gatePort, gateHost, gateQuietMs, mineMemClockMhz, mineCoreOffset,
     rotationFold,
     report, update, serve: serve !== false, regionProvided, gpuProvided, workerProvided, modeProvided,
@@ -486,7 +611,7 @@ function parseCliArgs(argv) {
     if (flag === '--no-report') { report = false; continue; }
     if (flag === '--no-serve') { serve = false; continue; }
     if (flag === '--no-update') { update = false; continue; }
-    if (flag === CLI_ROTATION_FOLD_FLAG || flag === CLI_NO_ROTATION_FOLD_FLAG) {
+    if (flag === CLI_ROTATION_FOLD_FLAG || flag === CLI_NO_ROTATION_FOLD_FLAG || flag === '--neb-swap') {
       // A switch: `--rotation-fold=0` must not read as "on".
       if (value != null) errors.push(flag + ' takes no value');
       else opts[flag] = true;
@@ -516,4 +641,4 @@ function parseCliArgs(argv) {
   return { help, version, errors, settings };
 }
 
-module.exports = { ALIASES, VALUE_FLAGS, USAGE, regionChoices, buildSettings, parseCliArgs };
+module.exports = { COINS, ALIASES, VALUE_FLAGS, USAGE, regionChoices, buildSettings, parseCliArgs };
