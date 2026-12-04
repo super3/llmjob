@@ -2365,7 +2365,7 @@ describe('local LLM', () => {
   // Gemma's name, which jobs are routed on, without the tier's flags.
   test('--llm-model naming the tier skips the LLM where the tier does not fit, and mines', async () => {
     const m = load();
-    // 7 GB in use leaves 25,149 MB: short of the 26,100 Qwen4 needs.
+    // 7 GB in use leaves 25,149 MB: short of the 26,400 Qwen4 needs.
     fiveNinety(m, 7000);
     const p = m.run([...argvCoRun, '--llm-model', '/models/' + LLM.tiers[0].file]);
     await settle();

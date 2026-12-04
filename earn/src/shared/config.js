@@ -382,12 +382,15 @@ const LLM = {
         '--spec-type', 'draft-mtp',
         '--temp', '1.0', '--top-p', '0.95', '--top-k', '20', '--min-p', '0',
       ],
-      // VRAM: part 1 is 19,566 MiB of weights, all on the card. The KV cache is
-      // small, since most of Qwen4's attention is linear. 23,500 allows ~4 GB
-      // for the cache and compute buffers. With the 2,600 reserve it needs
-      // 26,100 free, which a 32 GB card has and a 24 GB card does not.
-      vramFullMb: 23500,
-      minVramMb: 24070,
+      // VRAM, measured on an RTX 5090 (4 Dec 2026, our CI build of b12969 on
+      // Ubuntu 22.04, these exact args, no miner): 23,134 MiB once loaded,
+      // 23,232 with both slots busy, and a peak of 23,286 on a 118,922-token
+      // prompt. The n-gram table stayed in system RAM. 23,800 is that peak
+      // plus ~500 MiB. With the 2,600 reserve it needs 26,400 free, which a
+      // 32 GB card has and a 24 GB card does not. Not yet measured beside the
+      // miner.
+      vramFullMb: 23800,
+      minVramMb: 24370,
       minReserveMb: MINING_RESERVE_MB,
       quant: 'IQ4_XS',
     },

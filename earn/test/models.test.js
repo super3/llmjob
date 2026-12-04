@@ -286,6 +286,11 @@ describe('the Qwen4 35B A3B tier', () => {
     expect(pickModel(CARDS[gb], 0)).toBe(LLM.model);
   });
 
+  test('carries the MEASURED VRAM figure, not an estimate under it', () => {
+    // A 5090 peaked at 23,286 MiB on a 118,922-token prompt.
+    expect(q4().vramFullMb).toBeGreaterThanOrEqual(23286);
+  });
+
   test.each([32, 48, 96])('a %i GB card serves it, mining or not', (gb) => {
     expect(pickModel(CARDS[gb] - 1000, R)).toBe(q4());
     expect(pickModel(CARDS[gb] - 1000, 0)).toBe(q4());

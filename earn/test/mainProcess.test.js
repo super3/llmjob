@@ -2690,7 +2690,7 @@ describe('local LLM', () => {
     ctx.emit('miner:start', { mode: 'llm' });
     await flush(30);
     // 25,607 free: Qwen4 is only offered where it fits beside a miner
-    // (26,100), miner or not, and Qwen3.8 (27,700) does not fit either.
+    // (26,400), miner or not, and Qwen3.8 (27,700) does not fit either.
     expect(ctx.LlmManager.instances[0].start.mock.calls[0][0].alias).toBe(ctx.config.LLM.model.name);
   });
 
