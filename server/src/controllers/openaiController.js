@@ -401,18 +401,6 @@ class OpenAiController {
 
   // ── Hosted models (OpenRouter) ──────────────────────────────────────────────
 
-  // The 403 text for a Private key that named a hosted model. Best-effort on
-  // the model lookup: a database hiccup still gets the explanation, just
-  // without the list.
-  async _privateHostedMessage(svc, key, hosted) {
-    let own = [];
-    try { own = await svc.nodeService.listNetworkModels(key.userId); } catch (e) { own = []; }
-    const fix = own.length > 0
-      ? `Use a model your own machines run (${own.map((m) => m.id).join(', ')}), or switch the key to Public in the dashboard.`
-      : 'None of your machines is online with a model right now. Link one from the dashboard, or switch the key to Public there.';
-    return `Model ${hosted.id} is LLMJob's hosted model, and this key is Private, so its requests only run on your own machines. ${fix}`;
-  }
-
   // Gate a hosted-model request, then serve it. Every rejection here is a
   // deliberate one — the caller named a model we proxy, so silence would look
   // like the network had served it.
@@ -421,10 +409,12 @@ class OpenAiController {
 
     // Private means "my own machines only". A hosted model is neither, so
     // serving one would quietly break the promise the toggle makes; say so
-    // instead, and name the fix: a model the caller's own machines run (listed,
-    // so they can copy one), or a Public key.
+    // instead, and name the fix.
     if (key.visibility === 'private') {
-      return res.status(403).json(errorBody(await this._privateHostedMessage(svc, key, hosted), 'permission_error'));
+      return res.status(403).json(errorBody(
+        `Model ${hosted.id} runs on LLMJob's hosted backend, and this key is private — its requests only run on your own nodes. `
+        + 'Switch the key to public in the dashboard, or omit `model` to use the node network.',
+        'permission_error'));
     }
     // Pinning a node and asking for a model no node runs are contradictory. The
     // targeting header exists to give a fast verdict about one machine, so

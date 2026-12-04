@@ -723,47 +723,8 @@ describe('OpenAI gateway — hosted models', () => {
       .send({ model: 'qwen/qwen3.8-27b', messages: [{ role: 'user', content: 'hi' }] });
     expect(res.status).toBe(403);
     expect(res.body.error.type).toBe('permission_error');
-    expect(res.body.error.message).toMatch(/hosted model/);
-    expect(res.body.error.message).toMatch(/Private/);
-    // No machine of the owner's is online, so the fix is to link one or go Public.
-    expect(res.body.error.message).toMatch(/None of your machines is online/);
-    expect(res.body.error.message).toMatch(/Public/);
-  });
-
-  it('names the models the owner runs when a private key asks for a hosted model', async () => {
-    // Only the owner's online machines count: another user's node and a stale
-    // one of the owner's are left out of the suggestion.
-    const now = Date.now();
-    await db.query('INSERT INTO nodes (node_id, public_key, last_seen, model, user_id) VALUES ($1,$2,$3,$4,$5)',
-      ['own-1', 'k1', now, 'Gemma-4-E4B-it-Q4_K_M', USER]);
-    await db.query('INSERT INTO nodes (node_id, public_key, last_seen, model, user_id) VALUES ($1,$2,$3,$4,$5)',
-      ['own-2', 'k2', now, 'Qwen3.8-27B-UD-Q4_K_XL', USER]);
-    await db.query('INSERT INTO nodes (node_id, public_key, last_seen, model, user_id) VALUES ($1,$2,$3,$4,$5)',
-      ['other', 'k3', now, 'Other-Model', 'someone-else']);
-    await db.query('INSERT INTO nodes (node_id, public_key, last_seen, model, user_id) VALUES ($1,$2,$3,$4,$5)',
-      ['stale', 'k4', now - 24 * 3600 * 1000, 'Stale-Model', USER]);
-    const app = makeHostedApp(db, { fetchFn: jsonFetch(JSON_REPLY) });
-    const res = await request(app).post('/v1/chat/completions').set(...auth(privateKey))
-      .send({ model: 'qwen/qwen3.8-27b', messages: [{ role: 'user', content: 'hi' }] });
-    expect(res.status).toBe(403);
-    expect(res.body.error.message).toContain('Use a model your own machines run (Gemma-4-E4B-it-Q4_K_M, Qwen3.8-27B-UD-Q4_K_XL)');
-    expect(res.body.error.message).not.toMatch(/Other-Model|Stale-Model/);
-    expect(res.body.error.message).toMatch(/switch the key to Public/);
-  });
-
-  it('still explains the private-key refusal when the model lookup fails', async () => {
-    const spy = jest.spyOn(NodeService.prototype, 'listNetworkModels')
-      .mockRejectedValue(new Error('db down'));
-    try {
-      const app = makeHostedApp(db, { fetchFn: jsonFetch(JSON_REPLY) });
-      const res = await request(app).post('/v1/chat/completions').set(...auth(privateKey))
-        .send({ model: 'qwen/qwen3.8-27b', messages: [{ role: 'user', content: 'hi' }] });
-      expect(res.status).toBe(403);
-      expect(res.body.error.message).toMatch(/this key is Private/);
-      expect(res.body.error.message).toMatch(/None of your machines is online/);
-    } finally {
-      spy.mockRestore();
-    }
+    expect(res.body.error.message).toMatch(/private/);
+    expect(res.body.error.message).toMatch(/public/);
   });
 
   it('refuses to pin a hosted model to a node (400)', async () => {
