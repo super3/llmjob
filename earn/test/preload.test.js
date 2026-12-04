@@ -32,6 +32,7 @@ describe('invoke-based methods', () => {
     ['detectRegion', 'region:detect'],
     ['checkXmrAddress', 'xmr:check', '87wTMj'],
     ['checkQuantusAddress', 'quantus:check', 'qzk7L3'],
+    ['getLlmRewards', 'llm:rewards', 'prl1abc'],
     ['getLlmStatus', 'llm:status'],
     ['getNodeStatus', 'node:status'],
     ['connectNode', 'node:connect', { token: 't' }],

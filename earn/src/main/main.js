@@ -50,7 +50,7 @@ const { makeLogFile } = require('./logFile');
 const { createPromptPause } = require('../shared/promptPause');
 const { DEFAULT_MODE } = require('../shared/llmMode');
 const { minerSupported, autoUpdateSupported } = require('../shared/platform');
-const { fetchBalance, fetchXmrBalance } = require('./balances');
+const { fetchBalance, fetchXmrBalance, fetchLlmRewards } = require('./balances');
 const { checkXmrAddress } = require('../shared/xmr/address');
 const { checkQuantusAddress, isValidQuantusAddress } = require('../shared/quantus/address');
 const { isValidAddress } = require('../shared/address');
@@ -910,6 +910,7 @@ ipcMain.handle('gpu:cards', () => listCoinCards().catch(() => []));
 ipcMain.handle('region:detect', () => detectRegion());
 ipcMain.handle('balance:get', (_e, address, pool) => fetchBalance(address, liveEcon.PRL_USD, pool));
 ipcMain.handle('xmr:balance', (_e, address, pool) => fetchXmrBalance(address, pool));
+ipcMain.handle('llm:rewards', (_e, address) => fetchLlmRewards(address));
 // The renderer has no Keccak, so the address check runs here.
 ipcMain.handle('xmr:check', (_e, address) => checkXmrAddress(address));
 // The same for a Quantus address, whose checksum is BLAKE2b.
