@@ -335,7 +335,10 @@ const LLM = {
     //
     // The settings are the founder's of 4 Dec 2026:
     //   -fa 1, q8_0 K and V    flash attention and a quantised KV cache
-    //   -np 2 --kv-unified     two slots sharing one 131,072-token pool
+    //   one slot               the full 131,072 tokens for one request at a
+    //                          time (the shared --parallel 1). It was two
+    //                          slots sharing the pool until the founder asked
+    //                          for one, the same day.
     //   --cache-ram 0          no prompt cache in system RAM
     //   -lm mmap               the files are memory-mapped, so the n-gram table
     //                          (~11 GiB) is read from system RAM and never
@@ -375,7 +378,6 @@ const LLM = {
       extraArgs: [
         '-fa', '1',
         '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0',
-        '-np', '2', '--kv-unified',
         '--cache-ram', '0',
         '-lm', 'mmap',
         '--jinja',
@@ -383,9 +385,10 @@ const LLM = {
         '--temp', '1.0', '--top-p', '0.95', '--top-k', '20', '--min-p', '0',
       ],
       // VRAM, measured on an RTX 5090 (4 Dec 2026, our CI build of b12969 on
-      // Ubuntu 22.04, these exact args, no miner): 23,134 MiB once loaded,
-      // 23,232 with both slots busy, and a peak of 23,286 on a 118,922-token
-      // prompt. The n-gram table stayed in system RAM. 23,800 is that peak
+      // Ubuntu 22.04, no miner), with two slots sharing one 131,072-token
+      // cache: 23,134 MiB once loaded, 23,232 with both slots busy, and a peak
+      // of 23,286 on a 118,922-token prompt. One slot of 131,072 tokens is the
+      // same size of cache, so the figure stands. The n-gram table stayed in system RAM. 23,800 is that peak
       // plus ~500 MiB. With the 2,600 reserve it needs 26,400 free, which a
       // 32 GB card has and a 24 GB card does not. Not yet measured beside the
       // miner.

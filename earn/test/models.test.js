@@ -265,7 +265,12 @@ describe('the Qwen4 35B A3B tier', () => {
     expect(s).toContain('--model /llm/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf');
     expect(s).toContain('--ctx-size 131072');
     expect(s).toContain('--n-gpu-layers 999');
-    expect(s).toContain('-np 2 --kv-unified');
+    // One slot with the whole 128K (the founder, 4 Dec): the shared
+    // --parallel 1, and nothing after it that asks for more.
+    expect(s).toContain('--parallel 1');
+    expect(m.extraArgs).not.toContain('-np');
+    expect(m.extraArgs).not.toContain('--parallel');
+    expect(m.extraArgs).not.toContain('--kv-unified');
     expect(s).toContain('--cache-type-k q8_0 --cache-type-v q8_0');
     expect(s).toContain('-fa 1');
     expect(s).toContain('--cache-ram 0');
