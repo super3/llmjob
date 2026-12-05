@@ -194,34 +194,20 @@ function createNodeClient({ log, linkHint, cards }) {
   }
 
   // A cluster job worker for one llama-server, signed as `node`. The caller
-  // starts it. `baseUrl` may be a thunk: demand mode builds its worker before
-  // any server exists. `gate`, when given, makes the worker WAKE the model
-  // rather than assume one is loaded. `servingModel` names the model jobs ran
+  // starts it. `servingModel` names the model jobs ran
   // on (see JobWorker). `track(low)`, when given, is told each job as it runs
   // and returns its done(), so a low-priority job does not pause mining
   // (LlmFleet.trackRequest).
-  function makeJobWorker(node, { baseUrl, gate, servingModel, track }) {
-    const urlOf = typeof baseUrl === 'function' ? baseUrl : () => baseUrl;
+  function makeJobWorker(node, { baseUrl, servingModel, track }) {
     const stream = (chatBody, h) => {
       const done = track ? track(h.lowPriority === true) : () => {};
-      return streamChatCompletion(urlOf(), chatBody, h.onDelta, h.onReasoning).done.finally(done);
+      return streamChatCompletion(baseUrl, chatBody, h.onDelta, h.onReasoning).done.finally(done);
     };
     const w = new JobWorker({
       identity: { nodeId: node.nodeId, publicKey: node.publicKey, secretKey: node.secretKey },
       serverUrl: serverOf(node),
       post: (url, body, opts) => postJson(url, body, 30000, opts),
-      runJob: gate
-        ? async (chatBody, h) => {
-          // begin()/end() bracket the WHOLE job, not just the wake. The gate
-          // hands the card back only with nothing in flight, and a cluster job
-          // skips the HTTP handler that otherwise counts it.
-          gate.begin();
-          try {
-            await gate.ensureServing();
-            return await stream(chatBody, h);
-          } finally { gate.end(); }
-        }
-        : stream,
+      runJob: stream,
       servingModel,
     });
     // The 'error' listener is mandatory: a listener-less EventEmitter 'error'

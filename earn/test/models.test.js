@@ -101,22 +101,23 @@ describe('needsMmproj', () => {
 });
 
 describe('the shipped config', () => {
+  const q = () => allModels().find((m) => m.key === 'qwen4-35b-a3b');
+
   test('lists the big model first and the default last', () => {
     const list = allModels();
     expect(list[list.length - 1]).toBe(LLM.model);
     expect(list.length).toBeGreaterThan(1);
   });
 
-  test('a 12 GB card keeps serving the default, a 32 GB card gets the vision model', () => {
+  test('a 12 GB card keeps serving the default, a 32 GB card gets Qwen4', () => {
     // The claim in the PR title, pinned: the point of the tier is that small
     // cards are NOT disturbed by it.
     const small = pickModel(12282 - 6795, LLM.miningReserveMb);   // the fleet's 4070, mining
     expect(small).toBe(LLM.model);
 
     const big = pickModel(32607, 0);                              // an idle 5090
-    expect(big.key).toBe('qwen3.8-27b');
-    expect(big.vision).toBe(true);
-    expect(big.ctxSize).toBe(262144);
+    expect(big.key).toBe('qwen4-35b-a3b');
+    expect(big.ctxSize).toBe(131072);
   });
 
   test('every tier carries what llama-server needs to start', () => {
@@ -128,73 +129,40 @@ describe('the shipped config', () => {
     }
   });
 
-  test('a vision tier ships a projector, and the default does not pretend to', () => {
-    const vision = allModels().filter((m) => m.vision);
-    expect(vision.length).toBeGreaterThan(0);
-    for (const m of vision) expect(needsMmproj(m)).toBe(true);
+  test('a tier ships a projector only if it claims vision, and the default does not pretend to', () => {
+    for (const m of allModels()) expect(needsMmproj(m)).toBe(Boolean(m.vision));
     expect(needsMmproj(LLM.model)).toBe(false);
   });
 
-  test('the big model carries the MEASURED VRAM figure, not an estimate under it', () => {
-    // 30,150 MiB measured on a 5090 at 262144 with a q8_0 KV cache. The value
-    // here was once an estimate of 28,672 — 1,478 MiB UNDER the truth, which is
-    // the direction that OOMs a node rather than merely idling it. Pinned so a
-    // future edit cannot drift back below the measurement.
-    const q = allModels().find((m) => m.key === 'qwen3.8-27b');
-    expect(q.vramFullMb).toBeGreaterThanOrEqual(30150);
-    expect(q.minVramMb).toBeGreaterThan(q.vramFullMb);
-  });
-
-  test('a 5090 cannot mine and serve this at 262144, and is not offered it', () => {
-    // Measured on the card: llama at full settings holds 30,150 MiB, leaving
-    // 2,457 free, while the miner needs 2,081 for its rank-128 profile plus the
-    // ~500 MiB every CUDA process costs for its context — ~2,581, so it is short
-    // by ~124 MiB. Verified empirically on the box, where the miner refuses with
-    // "not enough free VRAM for the rank-128 profile".
-    //
-    // Budget against what CUDA sees (32,149) rather than what the card reports
-    // (32,607): the driver reserves the difference.
-    const TOTAL = 32149;
-    const MINER = 2581;
-    const q = allModels().find((m) => m.key === 'qwen3.8-27b');
-
-    // Mining: free VRAM is what the miner has left, and that is below the
-    // model's own resident size before any reserve is even considered.
-    const whileMining = TOTAL - MINER;
-    expect(whileMining).toBeLessThan(q.vramFullMb);
-    expect(pickModel(whileMining, LLM.miningReserveMb)).toBe(LLM.model);   // -> Gemma
-
-    // Idle: the card clears the floor and the tier is offered.
-    expect(pickModel(TOTAL, 0).key).toBe('qwen3.8-27b');
-  });
-
-  // v0.6.1 to v0.6.4 gave a mining 32 GB card the 27B at 131072. v0.6.5 took
-  // that back out, on every platform, so these pin the rule as it was before.
-  test('a 32 GB card that mines gets the default, whether measured before or after the miner starts', () => {
+  test('a 32 GB card serves Qwen4, mining or not, measured before or after the miner starts', () => {
     // The CLI plans before the miner starts; the app plans after, with the
     // miner's ~2.6 GB already gone. An RTX PRO 4500 or 5090 with ~1 GB of desktop.
-    expect(pickModel(32607 - 1000, LLM.miningReserveMb)).toBe(LLM.model);
-    expect(pickModel(32607 - 1000 - 2600, LLM.miningReserveMb)).toBe(LLM.model);
+    expect(pickModel(32607 - 1000, LLM.miningReserveMb)).toBe(q());
+    expect(pickModel(32607 - 1000 - 2600, LLM.miningReserveMb)).toBe(q());
+    expect(pickModel(32607 - 1000, 0)).toBe(q());
+    expect(q().quant).toBe('IQ4_XS');
   });
 
-  test('the big model is chosen only at its full context', () => {
-    const q = allModels().find((m) => m.key === 'qwen3.8-27b');
-    expect(q.vramByCtxMb).toBeUndefined();
-    expect(q.minCtxSize).toBeUndefined();
-    expect(pickModel(32149, 0)).toBe(q);
-    expect(ctxLadder(pickModel(32149, 0))[0]).toBe(262144);
+  test('a 32 GB card with the GPU to itself serves it, with what CUDA sees free', () => {
+    // A 5090 reports 32,607 MiB and CUDA sees ~32,149; Windows' desktop takes
+    // some of that too.
+    expect(pickModel(32149, 0)).toBe(q());
+    expect(pickModel(32607 - 1500, 0)).toBe(q());
   });
 
-  test('a 48 GB card still serves the big model beside the miner', () => {
-    expect(pickModel(49140 - 1000, LLM.miningReserveMb).key).toBe('qwen3.8-27b');
+  test('a 24 GB card gets Gemma, mining or not', () => {
+    expect(pickModel(24564, 0)).toBe(LLM.model);
+    expect(pickModel(24564 - 500, LLM.miningReserveMb)).toBe(LLM.model);
   });
 
-  test('the flags that make 256K fit are actually configured', () => {
-    // Without a quantised KV cache the model does not load at this context. If
-    // someone drops these flags, the measured VRAM figure above is void — so the
-    // two are pinned together.
-    const q = allModels().find((m) => m.key === 'qwen3.8-27b');
-    const a = q.extraArgs.join(' ');
+  test('a 48 GB card serves the big model beside the miner', () => {
+    expect(pickModel(49140 - 1000, LLM.miningReserveMb)).toBe(q());
+  });
+
+  test('the flags the VRAM figure was measured with are configured', () => {
+    // If someone drops the q8_0 cache, the measured figure above is void, so
+    // the two are pinned together.
+    const a = q().extraArgs.join(' ');
     expect(a).toContain('--cache-type-k q8_0');
     expect(a).toContain('--cache-type-v q8_0');
     expect(a).toContain('-fa 1');
@@ -202,13 +170,12 @@ describe('the shipped config', () => {
     // The MTP head ships inside the GGUF, so self-speculation needs no extra file.
     expect(a).toContain('--spec-type draft-mtp');
     // NOT -n: capping generation is what made AIME unmeasurable at 6400.
-    expect(q.extraArgs).not.toContain('-n');
+    expect(q().extraArgs).not.toContain('-n');
   });
 
-  test('the big model ladder descends and ends somewhere a 24 GB card could live', () => {
-    const q = allModels().find((m) => m.key === 'qwen3.8-27b');
-    const ladder = ctxLadder(q);
-    expect(ladder[0]).toBe(262144);
+  test('the ladder starts at 131072 and descends to 32768', () => {
+    const ladder = ctxLadder(q());
+    expect(ladder[0]).toBe(131072);
     for (let i = 1; i < ladder.length; i++) expect(ladder[i]).toBeLessThan(ladder[i - 1]);
     expect(ladder[ladder.length - 1]).toBeLessThanOrEqual(32768);
   });
@@ -248,48 +215,84 @@ describe('config-shape fallbacks', () => {
   });
 });
 
-describe('planAutoMode', () => {
-  const { planAutoMode } = require('../src/shared/models');
-  const big = { key: 'big', minVramMb: 30720, vramFullMb: 30150 };
-  const small = { key: 'small', minVramMb: 6000, vramFullMb: 5000 };
+// The founder's call of 4 Dec 2026: Qwen4-35B-A3B at UD-IQ4_XS on 32 GB cards
+// and up, with his settings, on llama.cpp b12969.
+describe('the Qwen4 35B A3B tier', () => {
+  const { buildServerArgs, modelServer } = require('../src/shared/llama');
+  const q4 = () => allModels().find((m) => m.key === 'qwen4-35b-a3b');
+  const R = LLM.miningReserveMb;
+  const CARDS = { 8: 8188, 12: 12282, 16: 16376, 20: 20475, 24: 24564, 32: 32607, 48: 49140, 96: 97887 };
 
-  test('a card that can serve a bigger model alone than while mining goes demand-driven', () => {
-    const p = planAutoMode(32133, 2048, [big, small]);
-    expect(p.strategy).toBe('demand');
-    expect(p.model.key).toBe('big');
+  test('comes first, then Gemma', () => {
+    expect(allModels().map((m) => m.key || 'default')).toEqual(['qwen4-35b-a3b', 'default']);
   });
 
-  test('when both choices agree it co-runs, so small cards are undisturbed', () => {
-    const p = planAutoMode(8000, 2048, [big, small]);
-    expect(p.strategy).toBe('corun');
-    expect(p.model.key).toBe('small');
+  test('downloads both parts of the Unsloth UD-IQ4_XS split, under their Hub names', () => {
+    const m = q4();
+    expect(m.name).toBe('Qwen4-35B-A3B-UD-IQ4_XS');
+    const base = 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ4_XS/';
+    expect(m.file).toBe('Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf');
+    expect(m.url).toBe(base + m.file);
+    expect(m.parts.map((p) => p.file)).toEqual(['Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf']);
+    expect(m.parts[0].url).toBe(base + m.parts[0].file);
+    for (const f of [m, ...m.parts]) expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(m.bytes + m.parts[0].bytes).toBe(32036540704);
+    expect(needsMmproj(m)).toBe(false);
   });
 
-  test('unknown VRAM falls back rather than guessing demand', () => {
-    const p = planAutoMode(null, 2048, [big, small]);
-    expect(p.strategy).toBe('corun');
+  test('runs on llama.cpp b12969, the first build with Qwen4', () => {
+    expect(q4().server).toBe('b12969');
+    expect(modelServer(q4())).toBe(LLM.servers.b12969);
   });
 
-  test('defaults the mining reserve to zero when not given', () => {
-    const p = planAutoMode(32133);
-    expect(p.strategy).toBe('corun');   // no reserve means both choices agree
+  test('starts llama-server with the founder\'s settings', () => {
+    const m = q4();
+    const s = buildServerArgs({
+      modelPath: '/llm/' + m.file, ctxSize: ctxLadder(m)[0], alias: m.name, extraArgs: m.extraArgs,
+    }).join(' ');
+    expect(s).toContain('--model /llm/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf');
+    expect(s).toContain('--ctx-size 131072');
+    expect(s).toContain('--n-gpu-layers 999');
+    // One slot with the whole 128K (the founder, 4 Dec): the shared
+    // --parallel 1, and nothing after it that asks for more.
+    expect(s).toContain('--parallel 1');
+    expect(m.extraArgs).not.toContain('-np');
+    expect(m.extraArgs).not.toContain('--parallel');
+    expect(m.extraArgs).not.toContain('--kv-unified');
+    expect(s).toContain('--cache-type-k q8_0 --cache-type-v q8_0');
+    expect(s).toContain('-fa 1');
+    expect(s).toContain('--cache-ram 0');
+    expect(s).toContain('-lm mmap');
+    expect(s).toContain('--jinja');
+    expect(s).toContain('--spec-type draft-mtp');
+    expect(s).toContain('--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0');
+    expect(s).toContain('--alias Qwen4-35B-A3B-UD-IQ4_XS');
+    expect(s).not.toContain('--mmproj');
   });
 
-  test('uses the shipped model list when none is passed', () => {
-    const p = planAutoMode(32133, 2048);
-    expect(['demand', 'corun']).toContain(p.strategy);
-    expect(p.model).toBeTruthy();
+  test('keeps a reasoning model\'s completion floor', () => {
+    expect(q4().minCompletionTokens).toBe(512);
   });
 
-  test('a 32 GB card in CLI auto goes demand-driven for the big model', () => {
-    const p = planAutoMode(32607 - 1000, LLM.miningReserveMb);
-    expect(p.strategy).toBe('demand');
-    expect(p.model.key).toBe('qwen3.8-27b');
+  test.each([8, 12, 16, 20, 24])('a %i GB card keeps Gemma, mining or not', (gb) => {
+    expect(pickModel(CARDS[gb] - 500, R)).toBe(LLM.model);
+    expect(pickModel(CARDS[gb], 0)).toBe(LLM.model);
   });
 
-  test('an empty model list yields corun with no model rather than throwing', () => {
-    const p = planAutoMode(32133, 2048, []);
-    expect(p.strategy).toBe('corun');
-    expect(p.model).toBeNull();
+  test('carries the MEASURED VRAM figure, not an estimate under it', () => {
+    // A 5090 peaked at 23,286 MiB on a 118,922-token prompt.
+    expect(q4().vramFullMb).toBeGreaterThanOrEqual(23286);
+  });
+
+  test.each([32, 48, 96])('a %i GB card serves it, mining or not', (gb) => {
+    expect(pickModel(CARDS[gb] - 1000, R)).toBe(q4());
+    expect(pickModel(CARDS[gb] - 1000, 0)).toBe(q4());
+  });
+
+  test('needs its full size plus the miner reserve free, with or without a miner', () => {
+    const m = q4();
+    expect(m.minReserveMb).toBe(R);
+    expect(requiredFreeMb(m, 0)).toBe(m.vramFullMb + R);
+    expect(m.minVramMb).toBeGreaterThan(m.vramFullMb);
   });
 });

@@ -1349,7 +1349,8 @@ this one:
 | `PEARL_CORE_PATH` | | names a local build to the app and the CLI: point it at `build/pearl_core_sycl.node`. Without it they look in the release's `sycl/` folder |
 | `PEARL_CORE_VARIANT` | | `intel` asks the app for this core on any rig, with no fallback; the CLI's `--core intel` is the same. Without it, it is tried on a rig of Arc cards with no NVIDIA or AMD card |
 | `PEARL_SYCL_DEVICE` | `gpu` | `cpu` takes the SYCL CPU device (the correctness gate without a GPU) |
-| `PEARL_SYCL_FOLD` | `auto` | `dot`, `xmx16`, `xmx16f`, `xmx8`, `xmx8f`, `xmx8r`, `xmx8w`, `xmx16-emu`, `xmx16f-emu`, `xmx8-emu`, `xmx8f-emu`, `xmx8r-emu`, `xmx8w-emu`. `auto` is the hardware DPAS where the build has it for the device (`xmx8w` on Alchemist, `xmx16f` on Battlemage, `xmx16` on the other sub-group 16 GPUs), else `dot` |
+| `PEARL_SYCL_FOLD` | `auto` | `dot`, `xmx16`, `xmx16f`, `xmx8`, `xmx8f`, `xmx8r`, `xmx8w`, `xmx16-emu`, `xmx16f-emu`, `xmx8-emu`, `xmx8f-emu`, `xmx8r-emu`, `xmx8w-emu`. `auto` is the hardware DPAS where the build has it for the device (`xmx8w` on Alchemist, `xmx16f` on Battlemage, `xmx16` on the other sub-group 16 GPUs), else `dot`. The fold a card starts on: after a wrong hit the miner moves that card to the next fold down ("When a hit comes out wrong"). On HiveOS, put it in Extra config as `PEARL_SYCL_FOLD=xmx8r` |
+| `PEARL_SYCL_SEQP` | by driver | `xmx8w`'s set stream: `0` off, `1` on, `2` in the forms 24.35 compiles right. Unset: `2` on a 24.x OpenCL driver, `1` on a Linux driver known newer than 24.x, else `0`. Only `1` on 26.40 and `2` on 24.35 have been checked on a card. The core's fold description (`core.device.fold`) ends "set stream 1" or "2" when it is on |
 | `PEARL_SYCL_COL_BATCH` | 256 | column offsets a batch (a power of two; at most 2^25 regions a batch, which is 4,096 at mainnet). Setting it also turns off the width below |
 | `PEARL_SYCL_BAND` | from the cache size | row windows walked together. By default their A' is a quarter of the cache the device reports for the fragment fold and the plain fold (64 on an A750) and all of it for `xmx8` and `xmx16` (256) |
 | `PEARL_SYCL_DUTY` | 100 | the share of the time a card folds, 10 to 100, for a card that cannot shed the heat of a full load: each batch waits for the one before it, then the card rests for the remainder. One figure for every card, or a list by card index (`100,60,60`; a card past the end takes the last). The fold is the same. On the A750 rig 60 gave 37.5 TH/s and 128 W a card where 100 gives 63 and 190 W |
@@ -1436,11 +1437,11 @@ that. So the host follows the AMD host's rule for its own untested cards
   (createCore's `checkHits`). The app and the CLI pass it, and so do
   `verify-hits.js` and `pearl_sycl_check`, which check everything themselves.
 - The core then reports `core.untested`, and the miner recomputes each of that
-  card's hits with `../../src/shared/miner/checkHit.js` (4.6 ms a hit). At the
-  first wrong one it sends nothing, turns that card off for the run and logs a
-  line asking for a report. That line names the AMD README and an "unknown
-  architecture", since the app reads a `gfx` name out of the fold's
-  description; the card's name in it is right.
+  card's hits with `../../src/shared/miner/checkHit.js` (4.6 ms a hit). A
+  wrong one is never sent. The card is opened again on the next fold down,
+  and its hits are still checked. Only a wrong hit on `dot`, the last fold,
+  turns the card off for the run, with a line naming the card and its fold and
+  asking for a report here. See "When a hit comes out wrong" below.
 - `PEARL_SYCL_UNTESTED=1` does not turn the check off. It only lets an opener
   that checks nothing open a GPU, which is for `bench.js`: it sends no shares.
   `bench.sh` sets it for that one line.
@@ -1451,6 +1452,58 @@ A kind of card leaves the gate by a change to `pearl_host_create_checked` in
 cards, 3,000 hits recomputed, 15 shares accepted and none rejected. It is
 still behind the gate, which costs 4.6 ms a share; taking it out is a
 decision, not a fix.
+
+### When a hit comes out wrong
+
+In late November 2026 New England Crypto ran a v0.7.8-era build on five Arc
+A750s of their HiveOS rig, very likely the rig all the A750 figures above come
+from. Within 40 to 53 seconds every card had a wrong hit on `xmx8w` and went
+off. The rig reported about 115 TH/s a card, more than card 0's best ever
+(105). So the fold was finishing fast and computing the wrong thing. On 12
+November `xmx8w` was right on that rig: 400 of 400 hits, and an hour on four
+mining cards with no share rejected.
+
+Not known yet: why. The likeliest cause is a driver change on the rig. The set
+stream (`PEARL_SYCL_SEQP`) has been on by default since 13 November (`a9153072`)
+on any Linux driver newer than 24.x, which means an OpenCL version 25 to 30 or
+a Level Zero build past 32500. It has only been checked on 26.40. On 24.35 its
+first form got every region wrong, which is why 24.x gets form 2. A rig moved
+to a 25.x driver would get form 1, which no one has run on that driver. No
+Intel card is to hand, so this is not proven.
+
+What the miner does now, whatever the cause: a wrong hit opens that card again
+on the next fold down, for the rest of the run, and keeps checking each hit.
+Each step is older, slower and simpler than the one before, and each was right
+on an A750 in November. The log says each step in plain words.
+
+| Card | Order |
+|---|---|
+| Alchemist (A-series) | `xmx8w` with the set stream on (if it was) → `xmx8w` with it off → `xmx8r` (ring) → `xmx8f` (fragment) → `xmx8` (first fold) → `dot` → off |
+| Battlemage (B-series) | `xmx16f` → `xmx16` → `dot` → off |
+
+The miner asks the core for the fold through createCore's `fold` and `seqp`
+(`pearl_host_create_fold`). These win over `PEARL_SYCL_FOLD` and
+`PEARL_SYCL_SEQP` for that card only. A core from before this change ignores
+them. The miner still moves along the order and ends with the card off. The
+order starts from the fold the core says it runs, so a rig that sets
+`PEARL_SYCL_FOLD` starts there. A fall back lasts for the run. The next start
+tries the first fold again.
+
+On a release from before this change, set the fold by hand. Every card then
+uses it:
+
+- HiveOS: put `PEARL_SYCL_FOLD=xmx8r` in the flight sheet's Extra config. From
+  this change on, `h-run.sh` sets any `PEARL_NAME=value` word from there in the
+  CLI's environment. Before it, the CLI stops on that word as an unknown
+  option, so on an older package add it to `h-run.sh` by hand, before
+  `LLMJOB_HIVEOS=1`. An update replaces that file.
+- Linux CLI: `PEARL_SYCL_FOLD=xmx8r ./llmjob-earn-cli-linux …`.
+- Windows: `set PEARL_SYCL_FOLD=xmx8r` (cmd) or `$env:PEARL_SYCL_FOLD="xmx8r"`
+  (PowerShell) in the window that then starts the app, or set it as a user
+  environment variable. No Intel card has run the Windows build at all.
+
+`PEARL_SYCL_SEQP=0` keeps `xmx8w` and turns only the set stream off. It is the
+fastest thing to try if the stream is the cause.
 
 ## Kept up with the CUDA host
 

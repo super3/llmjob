@@ -548,6 +548,33 @@ describe('coreFactory — choosing a build', () => {
         expect(() => f({}, { deviceIndex: 1 })).toThrow(noCard);
       });
 
+      // An RTX 4080 SUPER whose driver crashed (4 Dec): Windows still lists the
+      // card, nvidia-smi does not, the AMD core cannot load, and the 12.8 build
+      // finds no card. The error names the NVIDIA card and its driver, not AMD's.
+      test('when the OS lists an NVIDIA card nvidia-smi does not, the error says its driver is down', () => {
+        const noCard = new Error('no CUDA device found — is an NVIDIA driver installed?');
+        const cu12 = { createCore: jest.fn(() => { throw noCard; }) };
+        const r = rig({ [AMD_BESIDE]: new Error('The specified module could not be found.'), [CU12_BESIDE]: cu12 });
+        const card = { name: 'NVIDIA GeForce RTX 4080 SUPER', driverVersion: '32.0.15.8180' };
+        const f = factory(r, Object.assign({ platform: 'win32', nvidia: [card, card, {}] }, NONE));
+        expect(() => f({})).toThrow(new Error('no CUDA device found: Windows lists NVIDIA GeForce RTX 4080 SUPER, but '
+          + 'the NVIDIA driver is not answering (nvidia-smi lists no card). Reinstall the NVIDIA driver and restart '
+          + 'the PC. If the card is still missing, check it in Device Manager: a warning on it means Windows stopped '
+          + 'it, which a crash, a loose card or a power cable can cause'));
+        // On Linux the words say "this system".
+        const r2 = rig({ [AMD_BESIDE]: new Error('libamdhip64.so.7: cannot open shared object file'), [CU12_BESIDE]: cu12 });
+        const f2 = factory(r2, Object.assign({ platform: 'linux', nvidia: [card] }, NONE));
+        expect(() => f2({})).toThrow(/^no CUDA device found: this system lists NVIDIA GeForce RTX 4080 SUPER, but/);
+        // No platform given: the running one's words.
+        const r4 = rig({ [AMD_BESIDE]: new Error('libamdhip64.so.7: cannot open shared object file'), [CU12_BESIDE]: cu12 });
+        const f4 = factory(r4, Object.assign({ nvidia: [card] }, NONE));
+        expect(() => f4({})).toThrow(/^no CUDA device found: (Windows|this system) lists NVIDIA GeForce RTX 4080 SUPER/);
+        // An empty list is no NVIDIA card: the AMD core's reason, as before.
+        const r3 = rig({ [AMD_BESIDE]: new Error('libamdhip64.so.7: cannot open shared object file'), [CU12_BESIDE]: cu12 });
+        const f3 = factory(r3, Object.assign({ nvidia: [] }, NONE));
+        expect(() => f3({})).toThrow(/^no CUDA device found, and the AMD core would not load: /);
+      });
+
       // Windows names no library when one is missing. On a PC without AMD's driver
       // (an NVIDIA one whose nvidia-smi failed, say) this is what it says.
       test('on Windows, a core that will not load says which driver DLL it needs', () => {

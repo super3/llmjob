@@ -61,6 +61,32 @@ describe('LlmFleet', () => {
     ]);
   });
 
+  // The CLI's --llm-port: the ports are used as given, with no probe, and the
+  // managers are told not to move off them.
+  test('pinPort uses basePort and the ports after it without probing', async () => {
+    const findFreePort = jest.fn(async (h, p) => p + 5);
+    const { fleet, mgrs } = makeFleet({ basePort: 9100, pinPort: true, findFreePort });
+    await fleet.start([{ index: 0, nGpuLayers: 42 }, { index: 1, nGpuLayers: 42 }], { platform: 'linux' });
+    await drain();
+    expect(findFreePort).not.toHaveBeenCalled();
+    expect(mgrs.map((m) => [m.startOpts.port, m.startOpts.pinPort])).toEqual([[9100, true], [9101, true]]);
+    // Without it nothing is pinned.
+    const plain = makeFleet();
+    await plain.fleet.start([{ index: 0, nGpuLayers: 42 }], { platform: 'linux' });
+    expect(plain.mgrs[0].startOpts.pinPort).toBeUndefined();
+  });
+
+  // A manager whose port was taken moves to another; requests are tracked by
+  // port, so the instance follows it.
+  test('follows an instance to the port its manager moved to', async () => {
+    const { fleet, mgrs } = makeFleet();
+    await fleet.start([{ index: 0, nGpuLayers: 42 }], { platform: 'linux' });
+    mgrs[0].emit('port', { from: 8080, to: 8081 });
+    expect(fleet.instances[0].port).toBe(8081);
+    fleet.trackRequest(8081, true);
+    expect(fleet.instances[0].low).toBe(1);
+  });
+
   // low_priority requests keep the card mining. llama-server runs one request
   // at a time, so the work that starts is low only when every request we sent
   // the card is low.
@@ -167,6 +193,18 @@ describe('LlmFleet', () => {
     expect(seen[1]).toEqual([{ index: 2, busId: null, losses: 3 }, [], false]);
     mgrs[1].emit('stopped', null);
     expect(stopped).toHaveBeenCalledTimes(1);
+  });
+
+  // A card that never loaded its model. Passed on with the card so the shell
+  // can try a smaller model and remember this one did not fit there.
+  test('passes on a card that failed to load, tagged with the card', async () => {
+    const { fleet, mgrs } = makeFleet();
+    const seen = [];
+    fleet.on('load-failed', (e) => seen.push(e));
+    await fleet.start([{ index: 1, nGpuLayers: 999, busId: '00000000:02:00.0' }],
+      { binaryPath: 'b', modelPath: 'm', platform: 'linux' });
+    mgrs[0].emit('load-failed', { reason: 'oom' });
+    expect(seen).toEqual([{ index: 1, busId: '00000000:02:00.0', reason: 'oom' }]);
   });
 
   // A miner that was killed can leave a card's memory clock locked low, and
@@ -936,96 +974,3 @@ describe('adopted server health', () => {
   });
 });
 
-describe('stopAndWait', () => {
-  // stop() signals and returns; a 30 GB model is still tearing down when it does.
-  // The caller restarting the miner needs the card back, not a promise that
-  // someone has been told to give it back.
-  //
-  // One live instance, because startup is SERIALISED: start() reports the planned
-  // count while the rest queue behind the first card's settle.
-  const oneUp = async () => {
-    const { fleet, mgrs } = makeFleet();
-    await fleet.start([{ index: 0 }], {});
-    mgrs.forEach((m) => { m.running = true; m.proc = {}; });
-    return { fleet, mgrs };
-  };
-  const tick = () => new Promise((r) => setImmediate(r));
-
-  test('does not resolve until the process has actually exited', async () => {
-    const { fleet, mgrs } = await oneUp();
-    let done = false;
-    const p = fleet.stopAndWait(5000).then((t) => { done = true; return t; });
-    await tick();
-    expect(mgrs[0].stopped).toBe(true);        // signalled…
-    expect(done).toBe(false);                  // …but not yet gone
-    mgrs[0].emit('stopped', 0);
-    await expect(p).resolves.toBe(false);      // false = exited, not timed out
-  });
-
-  test('does not wait on a manager whose process is already gone', async () => {
-    const { fleet, mgrs } = await oneUp();
-    mgrs.forEach((m) => { m.running = false; m.proc = null; });
-    await expect(fleet.stopAndWait(5000)).resolves.toBe(false);
-  });
-
-  test('gives up rather than wedging the handback forever, and says so', async () => {
-    // A stuck child is better reported by the miner failing to start than by
-    // hanging here; the VRAM check downstream is the backstop.
-    const { fleet } = await oneUp();
-    const lines = [];
-    fleet.on('log', (l) => lines.push(l.line));
-    await expect(fleet.stopAndWait(10)).resolves.toBe(true);
-    expect(lines.join(' ')).toContain('did not exit');
-  });
-
-  // The spy hands back the real timer, so the clearTimeout that follows the
-  // exit cancels it. A wrapper object here once left a live 60 s timer behind.
-  test('defaults its budget to a minute', async () => {
-    const realSetTimeout = global.setTimeout;
-    const asked = [];
-    global.setTimeout = (fn, ms) => { asked.push(ms); return realSetTimeout(fn, ms); };
-    try {
-      const { fleet, mgrs } = await oneUp();
-      const p = fleet.stopAndWait();          // no argument → default budget
-      mgrs[0].emit('stopped', 0);
-      await expect(p).resolves.toBe(false);
-      expect(asked).toContain(60000);
-    } finally {
-      global.setTimeout = realSetTimeout;
-    }
-  });
-
-  test('a fleet with nothing running resolves at once', async () => {
-    const { fleet } = makeFleet();
-    await expect(fleet.stopAndWait(5000)).resolves.toBe(false);
-  });
-
-  // The real manager, caught between a crash and its restart: the old server has
-  // exited and the next is waiting to spawn. Nothing is left to exit, so the
-  // wait used to run its whole budget (45 s in the CLI's auto mode) and then
-  // log that the LLM "did not exit".
-  test('does not wait out its budget on a server that is between restarts', async () => {
-    const { LlmManager } = require('../src/main/llmManager');
-    const children = [];
-    const spawn = jest.fn(() => {
-      const c = new EventEmitter();
-      c.stdout = new EventEmitter();
-      c.stderr = new EventEmitter();
-      c.kill = jest.fn();
-      children.push(c);
-      return c;
-    });
-    const { fleet } = makeFleet({
-      makeManager: () => new LlmManager({ spawn, sleep: () => new Promise(() => {}), retryDelayMs: 1 }),
-    });
-    const lines = [];
-    fleet.on('log', (l) => lines.push(l.line));
-    await fleet.start([{ index: 0 }], { binaryPath: 'b', modelPath: 'm', platform: 'linux' });
-    children[0].stderr.emit('data', 'srv  llama_server: model loaded\n');
-    children[0].emit('exit', 1); // crashed; the restart is waiting to spawn
-
-    await expect(fleet.stopAndWait(5000)).resolves.toBe(false);
-    expect(lines.join(' ')).not.toContain('did not exit');
-    expect(spawn).toHaveBeenCalledTimes(1);
-  });
-});

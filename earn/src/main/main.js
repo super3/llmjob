@@ -41,6 +41,7 @@ const gpuLoss = require('../shared/gpuLoss');
 const { makeLogFile } = require('./logFile');
 const { createPromptPause } = require('../shared/promptPause');
 const { DEFAULT_MODE } = require('../shared/llmMode');
+const { desktopLlmState } = require('../shared/llmGuard');
 const { minerSupported, autoUpdateSupported } = require('../shared/platform');
 const { fetchBalance, fetchXmrBalance } = require('./balances');
 const { checkXmrAddress } = require('../shared/xmr/address');
@@ -432,6 +433,8 @@ async function startMining(settings, llmCoRuns) {
     },
     // The machine's RAM, and the CPU miner's hashrate (null when it isn't running).
     host: () => hostStats(os, cpu.engine()),
+    // The mode and what the LLM is doing, as two short codes (shared/llmGuard).
+    llm: () => desktopLlmState({ mode: settings.mode, status: ctx.llmStatus }),
     post: postMinerReport,
   });
   report();
@@ -493,7 +496,7 @@ async function startMining(settings, llmCoRuns) {
   // ignored, so a typo keeps the default rather than silently dropping it. Not
   // while the LLM co-runs: llama-server is memory-bandwidth-bound, and here
   // 'auto' always co-runs (resolvePlan gives { miner, llm } and runPlan starts
-  // both; the GUI has no demand mode), so plan.llm is the whole of the GUI's
+  // both), so plan.llm is the whole of the GUI's
   // co-run condition. The plan rides on the start call, not on `settings`,
   // so persistSettings never writes it to disk.
   // nvidia-smi's cards only: the lock is nvidia-smi's. Given the AMD plan, it
@@ -533,6 +536,7 @@ async function startMining(settings, llmCoRuns) {
       cards: cudaCards,
       intel: intelCount(amdCards),
       amd: amdCards && amdCards.amd,
+      nvidia: amdCards && amdCards.nvidia,
       log: coreLog,
     }), {
       store: parts.shapeStore(),

@@ -404,6 +404,9 @@ function detectMacGpuInfo() {
 // count them, so shared/gpu.planAmdGpus counts these. There is no `amd` when
 // nvidia-smi answered, or on macOS.
 //
+// On Windows, `nvidia` too when the OS lists NVIDIA cards nvidia-smi did not:
+// those cards' driver is down.
+//
 // And `intel`, when that list of AMD cards is empty and the OS reports Intel
 // Arc cards: the same entries for them (shared/gpu.isDiscreteIntel on Windows,
 // detectIntelGpus on Linux). That is the rig the Intel core is tried on
@@ -441,8 +444,13 @@ function detectGpuInfo(opts) {
             const name = pickGpu(names);
             const amd = adapters.filter((a) => isDiscreteAmd(a.name));
             const intel = amd.length ? [] : adapters.filter((a) => isDiscreteIntel(a.name));
+            // NVIDIA cards Windows lists although nvidia-smi listed none: their
+            // driver is down (main/pearlCore's nvidiaDriverDown says so).
+            const nvidia = adapters.filter((a) => /\bNVIDIA\b/i.test(a.name));
             if (!name) return resolve(null);
-            resolve(intel.length ? { name, count: countGpus(names), amd, intel } : { name, count: countGpus(names), amd });
+            const info = intel.length ? { name, count: countGpus(names), amd, intel } : { name, count: countGpus(names), amd };
+            if (nvidia.length) info.nvidia = nvidia;
+            resolve(info);
           });
       });
   });

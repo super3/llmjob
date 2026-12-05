@@ -31,12 +31,19 @@ const ARCHIVE_TMP = 'llama-download.archive';
 // downloading them on demand. All IO (fs, download, extract, chmod) is injected
 // so the orchestration is fully unit-testable. `serverUrl` is the
 // platform-specific llama-server download (a zip of releases, or a bare binary);
-// the model URL comes from config.
+// the model URL comes from config. `runtime` ({ url, file }) is an archive of
+// libraries the server needs beside it, such as the CUDA runtime on Windows. It
+// is unpacked first, and `file` is one of its files, to check it is there.
+// `serverDir` is where llama-server goes when it is not `dir`, which holds the
+// models: a model with its own llama.cpp build (LLM.servers) keeps it in a
+// folder of its own, so it never replaces the default build.
 class LlmEngineManager {
-  constructor({ dir, platform, serverUrl, fs, download, extract, chmod } = {}) {
+  constructor({ dir, serverDir, platform, serverUrl, runtime, fs, download, extract, chmod } = {}) {
     this.dir = dir;
+    this.serverDir = serverDir || dir;
     this.platform = platform;
     this.serverUrl = serverUrl;
+    this.runtime = runtime || null;
     this.fs = fs;
     this.download = download;
     this.extract = extract;
@@ -44,7 +51,7 @@ class LlmEngineManager {
   }
 
   serverBinaryPath() {
-    return path.join(this.dir, resolveServerBinary(null, this.platform));
+    return path.join(this.serverDir, resolveServerBinary(null, this.platform));
   }
 
   // Where a model's weights live. Takes the model so a node can hold more than
@@ -71,8 +78,13 @@ class LlmEngineManager {
   // endless re-download.
   isServerInstalled() {
     const dest = this.serverBinaryPath();
-    if (!this.fs.existsSync(dest)) return false;
+    if (!this.fs.existsSync(dest) || !this.isRuntimeInstalled()) return false;
     return !this.isArchiveFile(dest);
+  }
+
+  // The runtime's file is there, or there is no runtime to have.
+  isRuntimeInstalled() {
+    return !this.runtime || this.fs.existsSync(path.join(this.serverDir, this.runtime.file));
   }
 
   // Read the first bytes of `file` and report whether they're archive magic.
@@ -92,8 +104,18 @@ class LlmEngineManager {
     }
   }
 
+  // A split model is installed when every part is there.
   isModelInstalled(model) {
-    return this.fs.existsSync(this.modelPath(model));
+    return this.modelFiles(model).every((f) => this.fs.existsSync(f.dest));
+  }
+
+  // The files a model's weights come in: `file`, then the rest of a split
+  // GGUF (`parts`), each with its URL and where it goes. llama-server is given
+  // the first and finds the others beside it by name.
+  modelFiles(model) {
+    const m = model || LLM.model;
+    const parts = Array.isArray(m.parts) ? m.parts : [];
+    return [m, ...parts].map((f) => ({ url: f.url, dest: path.join(this.dir, f.file) }));
   }
 
   // A vision model is only fully installed when its projector is there too. A
@@ -119,9 +141,16 @@ class LlmEngineManager {
       return dest;
     }
 
-    this.fs.mkdirSync(this.dir, { recursive: true });
+    this.fs.mkdirSync(this.serverDir, { recursive: true });
+    // The runtime before the server, so a server on disk means both are there.
+    if (!this.isRuntimeInstalled()) {
+      const archivePath = path.join(this.serverDir, ARCHIVE_TMP);
+      await this.download(this.runtime.url, archivePath, onProgress);
+      await this.extract(archivePath, path.join(this.serverDir, this.runtime.file));
+      this.fs.unlinkSync(archivePath);
+    }
     if (isArchiveUrl(this.serverUrl)) {
-      const archivePath = path.join(this.dir, ARCHIVE_TMP);
+      const archivePath = path.join(this.serverDir, ARCHIVE_TMP);
       await this.download(this.serverUrl, archivePath, onProgress);
       await this.extract(archivePath, dest);
       this.fs.unlinkSync(archivePath);
@@ -148,12 +177,16 @@ class LlmEngineManager {
   }
 
   // Resolve to the GGUF model path, downloading it (a plain file) if missing.
+  // A split model's parts are each downloaded if missing, and the path is the
+  // first part's.
   async ensureModel(onProgress, model) {
     const m = model || LLM.model;
     const dest = this.modelPath(m);
     if (this.isModelInstalled(m)) return dest;
     this.fs.mkdirSync(this.dir, { recursive: true });
-    await this.download(m.url, dest, onProgress);
+    for (const f of this.modelFiles(m)) {
+      if (!this.fs.existsSync(f.dest)) await this.download(f.url, f.dest, onProgress);
+    }
     return dest;
   }
 

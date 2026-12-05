@@ -450,6 +450,20 @@ describe('detectGpuInfo', () => {
     });
   });
 
+  // An NVIDIA card Windows lists while nvidia-smi lists none: its driver is down,
+  // and the core's error says so (main/pearlCore's nvidiaDriverDown).
+  it('lists the NVIDIA cards WMI has when nvidia-smi has none', async () => {
+    await withPlatform('win32', async () => {
+      execFile.mockImplementation((bin, _args, _opts, cb) => (bin === 'nvidia-smi'
+        ? cb(new Error('no devices'))
+        : cb(null, 'NVIDIA GeForce RTX 4080 SUPER|32.0.15.8180\r\nMicrosoft Basic Display Adapter|10.0\r\n')));
+      expect(await probe.detectGpuInfo()).toEqual({
+        name: 'NVIDIA GeForce RTX 4080 SUPER', count: 1, amd: [],
+        nvidia: [{ name: 'NVIDIA GeForce RTX 4080 SUPER', driverVersion: '32.0.15.8180' }],
+      });
+    });
+  });
+
   it('returns null when the Windows fallback also fails', async () => {
     await withPlatform('win32', async () => {
       execFile.mockImplementation((_bin, _args, _opts, cb) => cb(new Error('nope')));
