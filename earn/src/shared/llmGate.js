@@ -6,11 +6,12 @@
 // request arrived; that mode was removed on 30 Nov 2026.
 //
 // Why demand mode could not simply co-run. A node co-runs the LLM and the miner whenever both
-// fit, and for the default model on a big card they do. They do not for a large
-// tier: Qwen3.8 at 262144 takes 30,150 MiB of a 5090's 32,607, leaving ~2,457
-// against the ~2,581 the miner's rank-128 profile plus its CUDA context need. The
-// card is ~124 MiB short, so one of the two has to be stopped -- and stopped, not
-// paused, because a suspended process keeps every byte of its VRAM.
+// fit, and for the default model on a big card they do. They did not for a large
+// tier: Qwen3.8 (since removed) at 262144 took 30,150 MiB of a 5090's 32,607,
+// leaving ~2,457 against the ~2,581 the miner's rank-128 profile plus its CUDA
+// context need. The card was ~124 MiB short, so one of the two had to be stopped
+// -- and stopped, not paused, because a suspended process keeps every byte of
+// its VRAM.
 //
 // Measured on a 5090, that switch is cheap enough to do on demand:
 //   mining -> serving   4.2 s   (miner stop 0.2 s, llama healthy 3.9 s)

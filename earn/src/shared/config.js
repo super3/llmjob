@@ -196,9 +196,10 @@ const LLM = {
   // Measured, not guessed: the rank-128 profile asks for 2,081 MiB and the CUDA
   // context it runs in costs a further ~500, so ~2,581 in practice. 2,048 was
   // optimistic by exactly that ~500, and on a card near the boundary it decides
-  // the wrong way -- a 5090 with 32,589 MiB free computes Qwen3.8 as co-runnable
-  // (30,150 + 2,048 = 32,198) when the real total is 32,731 and does not fit. The
-  // node then starts both and one of them loses the allocation.
+  // the wrong way -- a 5090 with 32,589 MiB free computed Qwen3.8 (a tier since
+  // removed) as co-runnable (30,150 + 2,048 = 32,198) when the real total was
+  // 32,731 and did not fit. The node then started both and one of them lost the
+  // allocation.
   //
   // Rounded up to 2,600 for a little headroom. Raising it only ever makes the
   // co-run decision more conservative, which is the safe direction: the failure
@@ -246,7 +247,7 @@ const LLM = {
   // the CUDA build can't be fetched or lists no NVIDIA card (a driver too old
   // for it, say). The founder's call on 24 Nov 2026, from a user's RTX PRO 4500
   // Blackwell: Qwen3.8-27B decoded at ~42 tok/s on our Vulkan build and ~55 on
-  // CUDA. CUDA also prefills 7x faster on the 27B (see the tier below), and it
+  // CUDA. CUDA also prefilled 7x faster on the 27B (a tier since removed), and it
   // runs on Linux containers that have no NVIDIA Vulkan driver, such as
   // Salad's (WSL2), where the Vulkan build ran Gemma on the CPU.
   //
@@ -310,12 +311,10 @@ const LLM = {
   // Models the fleet can serve, biggest first. A node runs exactly ONE of these:
   // shared/models.pickModel walks this list and takes the first whose VRAM floor
   // the chosen card clears. Nothing is split across cards and nothing is
-  // partially offloaded — see vram.js for why. The founder's calls of
-  // 24 Nov 2026 (which replaced the IQ4_XS tier of #327) and 30 Nov 2026 (one
-  // Qwen quant, Q4_K_XL, mining or not):
+  // partially offloaded — see vram.js for why. The founder's call of 4 Dec 2026
+  // (one Qwen model, mining or not; Qwen3.8-27B was removed):
   //
-  //   32 GB    Qwen4-35B-A3B UD-IQ4_XS, 128K, MTP (founder, 4 Dec 2026)
-  //   32 GB    Qwen3.8-27B Q4_K_XL, 131K, vision, MTP, where Qwen4 is left out
+  //   32 GB    Qwen4-35B-A3B UD-IQ4_XS, 128K, MTP
   //   smaller  Gemma
   //
   // Order is capability order, not preference-by-size for its own sake: the list
@@ -396,97 +395,6 @@ const LLM = {
       minVramMb: 24370,
       minReserveMb: MINING_RESERVE_MB,
       quant: 'IQ4_XS',
-    },
-    // Qwen3.8-27B (Alibaba, Apache-2.0, released 2026-08-14): 27B dense with a
-    // vision tower and a 262,144-token native context, at Unsloth's UD-Q4_K_XL
-    // quant. Vision needs the separate mmproj projector alongside the weights —
-    // llama-server loads it with --mmproj and without it the model runs
-    // text-only.
-    //
-    // The settings are a user's, copied on the founder's call of 24 Nov 2026.
-    // Aushyro runs this model on an RTX PRO 4500 Blackwell (32 GB): the
-    // projector on, 131,072 context, MTP on (70 of 159 drafted tokens accepted,
-    // 44%), and the CUDA build of llama-server, which took decode from
-    // ~42 tok/s on our Vulkan build to ~55. He ran it at UD-Q5_K_XL; that tier
-    // served 32 GB cards with the GPU to themselves until 30 Nov 2026, when the
-    // founder settled on this one quant for every card, mining or not. One
-    // download, and no reload when the miner joins.
-    {
-      key: 'qwen3.8-27b',
-      name: 'Qwen3.8-27B-UD-Q4_K_XL',
-      file: 'Qwen3.8-27B-UD-Q4_K_XL.gguf',
-      url: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf',
-      // From the Hub's file listing (LFS oid). Not checked at download time; kept
-      // so a node's copy can be checked by hand.
-      bytes: 17659407264,
-      sha256: '2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211',
-      // The vision projector. Separate download, separate file, loaded with
-      // --mmproj; the weights alone are a text-only model. 927,607,488 bytes
-      // (885 MiB), read from the Hub.
-      mmproj: {
-        file: 'Qwen3.8-27B-mmproj-F16.gguf',
-        url: 'https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf',
-      },
-      vision: true,
-      // The smallest completion budget this model can actually answer within.
-      //
-      // A reasoning model spends its budget on the <think> block BEFORE it writes
-      // a word of the answer, and both halves bill against the same max_tokens.
-      // Measured on a 5090: max_tokens 60 returned content "" -- the thinking used
-      // all 60 -- while the identical request at 600 answered correctly. An empty
-      // string is strictly worse than a truncated answer, because there is nothing
-      // in it to salvage or even to tell the caller what went wrong.
-      //
-      // 512 is ~3x the 166 completion tokens a one-line answer actually cost end
-      // to end, so the thinking half can run long and still leave the answer room.
-      // Deliberately absent from Gemma, which does not reason: flooring it there
-      // would buy nothing and would make `max_tokens: 20` generate 512.
-      minCompletionTokens: 512,
-      ctxSize: 131072,
-      // Tried in order when the one above fails to start. Each step roughly
-      // halves the KV cache, so a card that is short by a little gets a working
-      // server rather than a restart loop. Only the top rung has a measured VRAM
-      // figure; the rest are the fallback path, not a promise.
-      ctxLadder: [131072, 65536, 32768],
-      // Carried per-model rather than globally because they are specific to it:
-      //
-      //   --cache-type-k/v q8_0  quantises the KV cache, halving it. The VRAM
-      //                          figure below is only valid with it.
-      //   -fa 1                  flash attention; required for the quantised
-      //                          cache to be worth anything at this context.
-      //   --kv-unified           one shared cache rather than per-slot.
-      //   --jinja                use the model's own chat template. Without it
-      //                          the served output does not match what the model
-      //                          was tuned for.
-      //   --spec-type draft-mtp  self-speculative decoding via the MTP head that
-      //   --spec-draft-n-max 3   ships INSIDE this GGUF, so there is no draft
-      //                          model to download. The Unsloth GGUFs (headers
-      //                          read from the Hub) carry
-      //                          qwen35.nextn_predict_layers and the blk.64.nextn
-      //                          tensors. The repo's separate
-      //                          MTP/mtp-Qwen3.8-27B-Q4_0.gguf repeats that layer
-      //                          and is not downloaded.
-      //
-      // Deliberately NOT set: `-n`, which caps a reply. Capping generation
-      // silently truncates reasoning, and our jobs carry an explicit max_tokens.
-      extraArgs: [
-        '-fa', '1',
-        '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0',
-        '--kv-unified',
-        '--jinja',
-        '--spec-type', 'draft-mtp', '--spec-draft-n-max', '3',
-      ],
-      // VRAM: a sweep on a 5090 measured 24,518 MiB at 131,072 with the
-      // projector and MTP on (CUDA b10453, no miner). Not yet measured BESIDE
-      // the miner, nor on the pinned b9902 build. 25,100 is that plus ~580 MiB.
-      // With the 2,600 reserve it needs 27,700 free, which a 32 GB card has and
-      // a 24 GB card does not.
-      vramFullMb: 25100,
-      minVramMb: 25670,
-      // Offered only where it fits beside the miner, even with no miner (see
-      // the note above the list).
-      minReserveMb: MINING_RESERVE_MB,
-      quant: 'Q4_K_XL',
     },
   ],
   // A small, capable model to start with: Google Gemma 4 E4B Instruct, Q4_K_M

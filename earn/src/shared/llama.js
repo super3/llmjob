@@ -135,7 +135,7 @@ function buildServerArgs(opts = {}) {
   if (opts.alias) args.push('--alias', String(opts.alias));
   if (opts.mmprojPath) args.push('--mmproj', String(opts.mmprojPath));
   // Per-model flags, appended last so a model can override an earlier default.
-  // A large model is not simply a bigger version of a small one: Qwen3.8 needs a
+  // A large model is not simply a bigger version of a small one: Qwen4 needs a
   // quantised KV cache to fit its context at all, its own chat template to
   // produce output matching what it was tuned for, and can self-speculate from a
   // head inside its own GGUF. None of that belongs in the shared arg list, and

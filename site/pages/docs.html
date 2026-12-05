@@ -286,7 +286,7 @@ console.log(resp.choices[0].message.content);</code></pre>
               <td><span class="pill pub">public keys</span></td>
             </tr>
             <tr>
-              <td><span class="m">Qwen3.8-27B-UD-Q4_K_XL</span></td>
+              <td><span class="m">Qwen4-35B-A3B-UD-IQ4_XS</span></td>
               <td>The node network — a GPU with 32 GB or more, mining or not</td>
               <td><span class="pill any">any key</span></td>
             </tr>
@@ -304,8 +304,8 @@ console.log(resp.choices[0].message.content);</code></pre>
         <a href="#limits">Limits</a>.</p>
 
       <p>Which model a node serves depends on its GPU. Gemma-4-E4B is small enough for the range of
-        consumer GPUs that run LLMJob Earn. A card with 32 GB or more serves Qwen3.8-27B instead, with
-        a 128K context and vision, at Q4_K_XL whether or not it mines. Name any model
+        consumer GPUs that run LLMJob Earn. A card with 32 GB or more serves Qwen4-35B-A3B instead, with
+        a 128K context, at UD-IQ4_XS whether or not it mines. Name any model
         in the table to send a request to a node serving that model while one is online;
         <code class="ic">/v1/models</code> lists what is online now.</p>
 

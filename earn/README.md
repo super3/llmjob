@@ -956,7 +956,7 @@ differently and is not covered yet.
 
 The app also remembers that card and model, in `gpu-lost.json` in its data
 folder. Later starts, and launches at login, don't load that model on that
-card again: Qwen3.8-27B falls back to Gemma, and a card that also lost its GPU
+card again: Qwen4-35B-A3B falls back to Gemma, and a card that also lost its GPU
 under Gemma gets no LLM. START LLM on the Chat or API tab clears the record,
 and so does an app update. The CLI still tries again on every start.
 

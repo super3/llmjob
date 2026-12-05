@@ -2022,9 +2022,14 @@ describe('local LLM', () => {
   // The headless path is the one a 5090 box under systemd actually runs, so the
   // tier has to reach llama-server from HERE, not only from the GUI shell. It
   // did not until this was wired: earn-cli passed LLM.model unconditionally, so
-  // a 32 GB card would have quietly kept serving the small default.
+  // a 32 GB card would have quietly kept serving the small default. No shipped
+  // tier has a projector today, so the vision tier is a fixture on Qwen4's figures.
   test('a 32 GB card gets the vision tier, its projector and its tuned flags', async () => {
     const m = load();
+    m.config.LLM.tiers.unshift(Object.assign({}, m.config.LLM.tiers[0], {
+      key: 'vision-fixture', name: 'Vision-Fixture', file: 'vision-fixture.gguf', parts: undefined,
+      vision: true, mmproj: { file: 'vision-fixture-mmproj.gguf', url: 'https://h/mmproj.gguf' },
+    }));
     m.nodeStore.loadNode.mockReturnValue(makeNode({ connected: true, name: 'rig' }));
     // An idle 5090, budgeted against what CUDA actually exposes.
     m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 5090', usedMb: 0, totalMb: 32149 }]);
@@ -2036,9 +2041,10 @@ describe('local LLM', () => {
     const p = m.run(['--mode', 'llm', '--no-serve', '--no-update']);
     await settle();
 
-    const tier = LLM.tiers[0];
+    const tier = m.config.LLM.tiers[0];
     const llm = m.LlmManager.instances[0];
     expect(llm.start).toHaveBeenCalledWith(expect.objectContaining({
+      alias: 'Vision-Fixture',
       mmprojPath: '/cache/mmproj.gguf',
       ctxSize: 131072,
       ctxLadder: tier.ctxLadder,
@@ -2057,7 +2063,7 @@ describe('local LLM', () => {
     await expect(p).resolves.toBe(1);
   });
 
-  // A mining 32 GB card serves Q4_K_XL at 131072, as it does with no miner.
+  // A mining 32 GB card serves Qwen4 at 131072, as it does with no miner.
   // These cards have a desktop on them: 3 GB used, which leaves 29,149 MB free.
   const argvCoRun = ['-a', ADDR, '--mode', 'both', '--no-update', '--no-report', '--llm-binary', '/lb'];
   const fiveNinety = (m, usedMb = 3000) => {
@@ -2068,10 +2074,9 @@ describe('local LLM', () => {
   };
   const CORUN = LLM.tiers[0];
 
-  test('a mining 32 GB card co-runs Q4_K_XL at 131072 with its projector', async () => {
+  test('a mining 32 GB card co-runs Qwen4 at 131072, with no projector', async () => {
     const m = load();
     fiveNinety(m);
-    m.LlmEngineManager.mmprojFile = '/cache/mmproj.gguf';
     const p = m.run(argvCoRun);
     await settle();
 
@@ -2079,7 +2084,7 @@ describe('local LLM', () => {
     expect(opts.alias).toBe(CORUN.name);
     expect(opts.ctxSize).toBe(131072);
     expect(opts.extraArgs).toEqual(CORUN.extraArgs);
-    expect(opts.mmprojPath).toBe('/cache/mmproj.gguf');
+    expect(opts.mmprojPath).toBeNull();
     expect(m.PearlEngine.instances[0].start).toHaveBeenCalled();
 
     m.PearlEngine.instances[0].emit('stopped', 0);

@@ -48,10 +48,11 @@ function pickModel(freeMb, reserveMb = 0, models = null) {
 // so the caller never has to branch.
 //
 // The ladder exists because the VRAM cost of a very large context is the part we
-// cannot predict from the weights: most of Qwen3.8's layers use linear attention
-// whose state does not grow with context, so the true cost of 262144 is neither
-// the linear extrapolation nor something we can read off the file size. Walking
-// down beats guessing, and beats a node that restarts forever.
+// cannot predict from the weights: most of Qwen3.8's layers (a tier since
+// removed) used linear attention whose state does not grow with context, so the
+// true cost of 262144 was neither the linear extrapolation nor something we
+// could read off the file size. Walking down beats guessing, and beats a node
+// that restarts forever.
 function ctxLadder(model) {
   const m = model || {};
   const ladder = Array.isArray(m.ctxLadder) ? m.ctxLadder.filter((n) => Number(n) > 0) : [];
