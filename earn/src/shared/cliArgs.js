@@ -48,7 +48,7 @@ const VALUE_FLAGS = new Set([
   '--address', '--mdl', '--region', '--pool', '--hive-pool-url', '--worker',
   '--gpu', '--gpu-index', '--core', '--gpu-wait',
   '--stats-file',
-  '--mode', '--llm-binary', '--llm-model', '--llm-max-instances', '--llm-port', '--gate-port', '--gate-host',
+  '--mode', '--llm-binary', '--llm-model', '--model-dir', '--llm-max-instances', '--llm-port', '--gate-port', '--gate-host',
   '--gate-quiet', '--mine-mem-clock', '--mine-core-offset',
   '--xmr-address', '--xmr-pool', '--cpu-threads', '--cpu-priority',
 ]);
@@ -82,6 +82,10 @@ const USAGE = [
   '                           — use this to skip that or point at your own build.',
   '      --llm-model <path>   Path to a GGUF model file (default: download the',
   '                           bundled small model on first run)',
+  '      --model-dir <path>   Folder for downloaded models, shared by every run',
+  '                           on this box (default: $LLMJOB_MODEL_DIR, else',
+  '                           .local/share/llmjob-earn/models in your user\'s',
+  '                           home, even when HOME points elsewhere)',
   '      --gate-port <port>   Port the LLM gate serves on (default: 8000). The gate',
   '                           runs whenever a local LLM does: in llm mode and',
   '                           in auto mode.',
@@ -383,6 +387,7 @@ function buildSettings(opts, errors, report, update, serve) {
   const statsFile = opts['--stats-file'] != null ? String(opts['--stats-file']) : null;
   const llmBinary = opts['--llm-binary'] != null ? String(opts['--llm-binary']) : null;
   const llmModel = opts['--llm-model'] != null ? String(opts['--llm-model']) : null;
+  const modelDir = opts['--model-dir'] != null ? String(opts['--model-dir']) : null;
 
   // 0 asks the OS to pick a port (the tests use it).
   const gatePort = opts['--gate-port'] != null
@@ -446,7 +451,7 @@ function buildSettings(opts, errors, report, update, serve) {
 
   return {
     address, mdlAddress, region, legacyRegion, endpoint: pool, endpointFrom, poolUrl, worker, gpu, gpuIndices, core, gpuWait, statsFile, xmrAddress, xmrEndpoint, cpuThreads, cpuPriority,
-    mode, llmBinary, llmModel, llmMaxInstances, llmPort, gatePort, gateHost, mineMemClockMhz, mineCoreOffset,
+    mode, llmBinary, llmModel, modelDir, llmMaxInstances, llmPort, gatePort, gateHost, mineMemClockMhz, mineCoreOffset,
     rotationFold,
     report, update, serve: serve !== false, regionProvided, gpuProvided, workerProvided, modeProvided,
     warnings,

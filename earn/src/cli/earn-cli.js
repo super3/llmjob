@@ -396,10 +396,12 @@ async function resolveLlmModel(settings, dir, model, background) {
     }
     return { modelPath: settings.llmModel, mmprojPath: null };
   }
-  const engine = llmEngine(dir);
+  const engine = llmEngine(dir, undefined, undefined, settings.modelDir);
   let modelPath;
   if (engine.isModelInstalled(m)) {
-    modelPath = engine.modelPath(m);
+    // Through ensureModel, which links a model from an old per-instance folder
+    // into the shared one and answers with the path to use.
+    modelPath = await engine.ensureModel(null, m);
     log('LLM model found: ' + modelPath);
   } else {
     log('downloading LLM model (' + m.name + ') …');
@@ -1735,13 +1737,14 @@ async function llmPreflight(settings, rig, xmr) {
     const ram = readRamMb(os);
     const best = pickLlmGpu(await detectLlmCards(settings));
     const model = pickModel(best ? best.freeMb : null, LLM.miningReserveMb, candidateModels(settings));
-    const onDisk = !!settings.llmModel || llmEngine(llmDir()).isModelInstalled(model);
+    const engine = llmEngine(llmDir(), undefined, undefined, settings.modelDir);
+    const onDisk = !!settings.llmModel || engine.isModelInstalled(model);
     return llmGuard.preflight({
       cpus,
       miningCards: rig.amdGpus.length || rig.intelGpus.length || Math.max(1, settings.gpus.length),
       cpuMinerThreads: xmr ? xmr.threads : 0,
       freeRamMb: ram.usedMb == null ? null : ram.totalMb - ram.usedMb,
-      freeDiskMb: freeDiskMb(fs, path, llmDir()),
+      freeDiskMb: freeDiskMb(fs, path, engine.modelDirs[0]),
       needDiskMb: onDisk ? 0 : model.vramFullMb,
     });
   } catch (e) {

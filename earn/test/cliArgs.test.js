@@ -380,6 +380,11 @@ describe('buildSettings — compute mode / LLM', () => {
     expect(s.llmBinary).toBe('/opt/llama-server');
     expect(s.llmModel).toBe('/models/m.gguf');
   });
+
+  test('--model-dir is captured, and is null when not given', () => {
+    expect(parseCliArgs(['--mode', 'llm', '--model-dir', '/srv/models']).settings.modelDir).toBe('/srv/models');
+    expect(parseCliArgs(['--mode', 'llm']).settings.modelDir).toBeNull();
+  });
 });
 
 describe('buildSettings — direct', () => {

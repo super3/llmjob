@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('path');
+const { constants } = require('fs');
 const { LLM } = require('../shared/config');
 const { resolveServerBinary } = require('../shared/llama');
 const { needsMmproj } = require('../shared/models');
@@ -37,10 +38,17 @@ const ARCHIVE_TMP = 'llama-download.archive';
 // `serverDir` is where llama-server goes when it is not `dir`, which holds the
 // models: a model with its own llama.cpp build (LLM.servers) keeps it in a
 // folder of its own, so it never replaces the default build.
+//
+// `modelDirs` are the folders models may be in, the shared one first
+// (modelDirs.js). Downloads go to the first, or to `dir` when the first can't be
+// written. `downloadModel` fetches the models (modelDownload.js: resumable and
+// locked); it defaults to `download`.
 class LlmEngineManager {
-  constructor({ dir, serverDir, platform, serverUrl, runtime, fs, download, extract, chmod } = {}) {
+  constructor({ dir, serverDir, modelDirs, platform, serverUrl, runtime, fs, download, downloadModel, extract, chmod } = {}) {
     this.dir = dir;
     this.serverDir = serverDir || dir;
+    this.modelDirs = modelDirs && modelDirs.length ? modelDirs : [dir];
+    this.downloadModel = downloadModel || download;
     this.platform = platform;
     this.serverUrl = serverUrl;
     this.runtime = runtime || null;
@@ -58,14 +66,64 @@ class LlmEngineManager {
   // one on disk — the file name is per-model, so a card that graduates to a
   // larger tier does not overwrite the small model it may have to fall back to.
   // Defaults to the fleet default, which is what every existing caller means.
+  // The folder is the first in modelDirs that has every file of the model, or
+  // the shared one when none has.
   modelPath(model) {
-    return path.join(this.dir, (model || LLM.model).file);
+    const m = model || LLM.model;
+    return path.join(this.findDir(this.modelNames(m)) || this.modelDirs[0], m.file);
   }
 
   // Where a vision model's projector lives, or null for a model without one.
   mmprojPath(model) {
     const m = model || LLM.model;
-    return needsMmproj(m) ? path.join(this.dir, m.mmproj.file) : null;
+    if (!needsMmproj(m)) return null;
+    return path.join(this.findDir([m.mmproj.file]) || this.modelDirs[0], m.mmproj.file);
+  }
+
+  // The first of modelDirs holding all of `names`, or null.
+  findDir(names) {
+    return this.modelDirs.find((d) => names.every((n) => this.fs.existsSync(path.join(d, n)))) || null;
+  }
+
+  // The file names a model's weights come in: `file`, then the rest of a split
+  // GGUF (`parts`).
+  modelNames(model) {
+    const m = model || LLM.model;
+    const parts = Array.isArray(m.parts) ? m.parts : [];
+    return [m, ...parts].map((f) => f.file);
+  }
+
+  // Files found in an old per-instance folder are hard-linked into the shared
+  // one, so the next instance finds them there instead of downloading its own
+  // copy. A link takes no space. Returns the folder to use: the shared one when
+  // every link worked, else where the files are. A link fails across drives,
+  // and then the files are used where they are.
+  adopt(found, names) {
+    const shared = this.modelDirs[0];
+    if (found === shared) return found;
+    try {
+      this.fs.mkdirSync(shared, { recursive: true });
+      for (const n of names) {
+        const to = path.join(shared, n);
+        if (!this.fs.existsSync(to)) this.fs.linkSync(path.join(found, n), to);
+      }
+      return shared;
+    } catch (e) {
+      return found;
+    }
+  }
+
+  // The folder downloads go to: the shared one, or `dir` when the shared one
+  // can't be made or written (a read-only LLMJOB_MODEL_DIR, say).
+  writableModelDir() {
+    try {
+      this.fs.mkdirSync(this.modelDirs[0], { recursive: true });
+      this.fs.accessSync(this.modelDirs[0], constants.W_OK);
+      return this.modelDirs[0];
+    } catch (e) {
+      this.fs.mkdirSync(this.dir, { recursive: true });
+      return this.dir;
+    }
   }
 
   // Installed means "a usable binary is there" — not merely "a file is there".
@@ -104,25 +162,25 @@ class LlmEngineManager {
     }
   }
 
-  // A split model is installed when every part is there.
+  // A split model is installed when every part is there, all in one folder.
   isModelInstalled(model) {
-    return this.modelFiles(model).every((f) => this.fs.existsSync(f.dest));
+    return this.findDir(this.modelNames(model)) !== null;
   }
 
-  // The files a model's weights come in: `file`, then the rest of a split
-  // GGUF (`parts`), each with its URL and where it goes. llama-server is given
-  // the first and finds the others beside it by name.
-  modelFiles(model) {
+  // The files a model's weights come in, each with its URL and where it goes in
+  // `dir` (the shared folder by default). llama-server is given the first and
+  // finds the others beside it by name.
+  modelFiles(model, dir) {
     const m = model || LLM.model;
     const parts = Array.isArray(m.parts) ? m.parts : [];
-    return [m, ...parts].map((f) => ({ url: f.url, dest: path.join(this.dir, f.file) }));
+    return [m, ...parts].map((f) => ({ url: f.url, dest: path.join(dir || this.modelDirs[0], f.file) }));
   }
 
   // A vision model is only fully installed when its projector is there too. A
   // model with no projector is trivially satisfied.
   isMmprojInstalled(model) {
-    const p = this.mmprojPath(model);
-    return p ? this.fs.existsSync(p) : true;
+    const m = model || LLM.model;
+    return needsMmproj(m) ? this.findDir([m.mmproj.file]) !== null : true;
   }
 
   // Resolve to the server binary path, downloading + installing it if missing.
@@ -176,18 +234,20 @@ class LlmEngineManager {
     }
   }
 
-  // Resolve to the GGUF model path, downloading it (a plain file) if missing.
-  // A split model's parts are each downloaded if missing, and the path is the
-  // first part's.
+  // Resolve to the GGUF model path, downloading it if missing. A model already
+  // in an old per-instance folder is used (and linked into the shared one, see
+  // adopt). A split model's parts are each downloaded if missing, and the path
+  // is the first part's.
   async ensureModel(onProgress, model) {
     const m = model || LLM.model;
-    const dest = this.modelPath(m);
-    if (this.isModelInstalled(m)) return dest;
-    this.fs.mkdirSync(this.dir, { recursive: true });
-    for (const f of this.modelFiles(m)) {
-      if (!this.fs.existsSync(f.dest)) await this.download(f.url, f.dest, onProgress);
+    const names = this.modelNames(m);
+    const found = this.findDir(names);
+    if (found) return path.join(this.adopt(found, names), m.file);
+    const dir = this.writableModelDir();
+    for (const f of this.modelFiles(m, dir)) {
+      if (!this.fs.existsSync(f.dest)) await this.downloadModel(f.url, f.dest, onProgress);
     }
-    return dest;
+    return path.join(dir, m.file);
   }
 
   // Resolve to the vision projector, downloading it if missing. Returns null for
@@ -201,10 +261,10 @@ class LlmEngineManager {
   async ensureMmproj(onProgress, model) {
     const m = model || LLM.model;
     if (!needsMmproj(m)) return null;
-    const dest = this.mmprojPath(m);
-    if (this.isMmprojInstalled(m)) return dest;
-    this.fs.mkdirSync(this.dir, { recursive: true });
-    await this.download(m.mmproj.url, dest, onProgress);
+    const found = this.findDir([m.mmproj.file]);
+    if (found) return path.join(found, m.mmproj.file);
+    const dest = path.join(this.writableModelDir(), m.mmproj.file);
+    await this.downloadModel(m.mmproj.url, dest, onProgress);
     return dest;
   }
 }

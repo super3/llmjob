@@ -35,6 +35,17 @@ describe('llmEngine', () => {
       fs, download: downloadFile, extract, chmod: fs.chmodSync,
     });
   });
+
+  // #336: models in the machine's shared folder, fetched resumably; the
+  // engine's own folder is still searched for a model from before.
+  it('keeps models in the shared folder, or the one given', () => {
+    const { downloadModelFile } = require('../src/main/modelDownload');
+    const { sharedModelDir } = require('../src/main/modelDirs');
+    const engine = llmEngine('/llm', jest.fn());
+    expect(engine.downloadModel).toBe(downloadModelFile);
+    expect(engine.modelDirs.slice(0, 2)).toEqual([sharedModelDir(), '/llm']);
+    expect(llmEngine('/llm', jest.fn(), LLM.model, '/srv/models').modelDirs[0]).toBe('/srv/models');
+  });
 });
 
 describe('the engines for a model with its own llama.cpp build', () => {

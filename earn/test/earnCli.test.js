@@ -166,6 +166,7 @@ jest.mock('../src/main/llmEngineManager', () => {
   class LlmEngineManager {
     constructor(opts) {
       this.opts = opts;
+      this.modelDirs = ['/cache/models'];
       this.isServerInstalled = jest.fn(() => LlmEngineManager.serverInstalled);
       this.serverBinaryPath = jest.fn(() => '/cache/llama-server');
       this.ensureServer = jest.fn(async (onPct) => {
