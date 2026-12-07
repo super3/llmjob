@@ -358,15 +358,17 @@ describe('LlmEngineManager — per-model paths and the vision projector', () => 
   });
 });
 
-// #336: one copy of a model per machine. modelDirs lists the shared folder
-// first, then the old per-instance ones.
-describe('LlmEngineManager — a shared model folder', () => {
-  const SHARED = path.join('/s', 'models');
-  const OLD = path.join('/h', 'llm');
+// #336: one copy of a model per machine. modelDirs lists the instance's own
+// folder first, then the other instances' folders.
+describe('LlmEngineManager — models in other instances\' folders', () => {
+  const OWN = path.join('/s', 'llm');
+  const OTHER = path.join('/h', 'llm');
   const split = {
-    name: 'split', file: 's1.gguf', url: 'http://h/s1.gguf',
-    parts: [{ file: 's2.gguf', url: 'http://h/s2.gguf' }],
+    name: 'split', file: 's1.gguf', url: 'http://h/s1.gguf', bytes: 10,
+    parts: [{ file: 's2.gguf', url: 'http://h/s2.gguf', bytes: 20 }],
   };
+  const sizes = { 's1.gguf': 10, 's2.gguf': 20 };
+  const statSync = (p) => ({ size: sizes[path.basename(p)] });
   const VISION = { name: 'V', file: 'v.gguf', url: 'http://h/v.gguf', mmproj: { file: 'v-mm.gguf', url: 'http://h/mm' } };
 
   function mgr(present = [], fsExtra = {}) {
@@ -374,79 +376,90 @@ describe('LlmEngineManager — a shared model folder', () => {
     const fs = Object.assign({
       existsSync: (p) => seen.has(p),
       mkdirSync: jest.fn(),
-      accessSync: jest.fn(),
+      statSync,
       linkSync: jest.fn((from, to) => { seen.add(to); }),
     }, fsExtra);
     const download = jest.fn();
     const downloadModel = jest.fn(async (url, dest) => { seen.add(dest); });
-    const m = new LlmEngineManager({ dir: OLD, modelDirs: [SHARED, OLD], fs, download, downloadModel });
+    const m = new LlmEngineManager({ dir: OTHER, modelDirs: [OWN, OTHER], fs, download, downloadModel });
     return { m, fs, download, downloadModel };
   }
 
-  test('a new model is downloaded into the shared folder with downloadModel', async () => {
+  test('a model in no folder is downloaded into the own one with downloadModel', async () => {
     const { m, fs, download, downloadModel } = mgr();
-    expect(m.modelPath()).toBe(path.join(SHARED, LLM.model.file));
-    expect(await m.ensureModel()).toBe(path.join(SHARED, LLM.model.file));
-    expect(fs.mkdirSync).toHaveBeenCalledWith(SHARED, { recursive: true });
-    expect(downloadModel).toHaveBeenCalledWith(LLM.model.url, path.join(SHARED, LLM.model.file), undefined);
+    expect(m.modelPath()).toBe(path.join(OWN, LLM.model.file));
+    expect(await m.ensureModel()).toBe(path.join(OWN, LLM.model.file));
+    expect(fs.mkdirSync).toHaveBeenCalledWith(OWN, { recursive: true });
+    expect(downloadModel).toHaveBeenCalledWith(LLM.model.url, path.join(OWN, LLM.model.file), undefined);
     expect(download).not.toHaveBeenCalled();
   });
 
-  test('a model in an old folder is used, never downloaded, and linked into the shared one', async () => {
-    const old = path.join(OLD, LLM.model.file);
-    const { m, fs, downloadModel } = mgr([old]);
+  test('a model in another folder is never downloaded, and is linked into the own one', async () => {
+    const other = path.join(OTHER, LLM.model.file);
+    const { m, fs, downloadModel } = mgr([other]);
     expect(m.isModelInstalled()).toBe(true);
-    expect(m.modelPath()).toBe(old);
-    expect(await m.ensureModel()).toBe(path.join(SHARED, LLM.model.file));
-    expect(fs.linkSync).toHaveBeenCalledWith(old, path.join(SHARED, LLM.model.file));
+    expect(m.modelPath()).toBe(other);
+    expect(await m.ensureModel()).toBe(path.join(OWN, LLM.model.file));
+    expect(fs.linkSync).toHaveBeenCalledWith(other, path.join(OWN, LLM.model.file));
     expect(downloadModel).not.toHaveBeenCalled();
   });
 
-  test('when the link fails (another drive), the old copy is used where it is', async () => {
-    const old = path.join(OLD, LLM.model.file);
-    const { m, downloadModel } = mgr([old], { linkSync: () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); } });
-    expect(await m.ensureModel()).toBe(old);
+  test('when the link fails (another drive), the other copy is used where it is', async () => {
+    const other = path.join(OTHER, LLM.model.file);
+    const { m, downloadModel } = mgr([other], { linkSync: () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); } });
+    expect(await m.ensureModel()).toBe(other);
     expect(downloadModel).not.toHaveBeenCalled();
   });
 
   test('a split model counts only when every part is in one folder; a linked part is not linked again', async () => {
-    const parts = [path.join(OLD, 's1.gguf'), path.join(OLD, 's2.gguf')];
-    const { m, fs } = mgr([...parts, path.join(SHARED, 's1.gguf')]);
-    expect(m.findDir(['s1.gguf', 's2.gguf'])).toBe(OLD);
-    expect(await m.ensureModel(null, split)).toBe(path.join(SHARED, 's1.gguf'));
+    const parts = [path.join(OTHER, 's1.gguf'), path.join(OTHER, 's2.gguf')];
+    const { m, fs } = mgr([...parts, path.join(OWN, 's1.gguf')]);
+    expect(m.findDir(m.modelEntries(split))).toBe(OTHER);
+    expect(await m.ensureModel(null, split)).toBe(path.join(OWN, 's1.gguf'));
     expect(fs.linkSync).toHaveBeenCalledTimes(1);
-    expect(fs.linkSync).toHaveBeenCalledWith(parts[1], path.join(SHARED, 's2.gguf'));
+    expect(fs.linkSync).toHaveBeenCalledWith(parts[1], path.join(OWN, 's2.gguf'));
   });
 
-  test('a model already in the shared folder is used as is', async () => {
-    const { m, fs } = mgr([path.join(SHARED, LLM.model.file)]);
-    expect(await m.ensureModel()).toBe(path.join(SHARED, LLM.model.file));
+  test('another folder\'s copy must be the size the config gives', async () => {
+    const parts = [path.join(OTHER, 's1.gguf'), path.join(OTHER, 's2.gguf')];
+    const wrong = mgr(parts, { statSync: () => ({ size: 5 }) });
+    expect(wrong.m.isModelInstalled(split)).toBe(false);
+    expect(await wrong.m.ensureModel(null, split)).toBe(path.join(OWN, 's1.gguf'));
+    expect(wrong.downloadModel).toHaveBeenCalledTimes(2);
+    expect(wrong.fs.linkSync).not.toHaveBeenCalled();
+
+    const unreadable = mgr(parts, { statSync: () => { throw new Error('EACCES'); } });
+    expect(unreadable.m.isModelInstalled(split)).toBe(false);
+
+    // The own folder's copy counts by name, as it always has.
+    const own = mgr([path.join(OWN, 's1.gguf'), path.join(OWN, 's2.gguf')], { statSync: () => ({ size: 5 }) });
+    expect(own.m.isModelInstalled(split)).toBe(true);
+  });
+
+  test('a model already in the own folder is used as is', async () => {
+    const { m, fs } = mgr([path.join(OWN, LLM.model.file)]);
+    expect(await m.ensureModel()).toBe(path.join(OWN, LLM.model.file));
     expect(fs.linkSync).not.toHaveBeenCalled();
   });
 
-  test('downloads go to the own folder when the shared one is not writable', async () => {
-    const { m, fs, downloadModel } = mgr([], { accessSync: () => { throw new Error('EACCES'); } });
-    expect(await m.ensureModel()).toBe(path.join(OLD, LLM.model.file));
-    expect(fs.mkdirSync).toHaveBeenCalledWith(OLD, { recursive: true });
-    expect(downloadModel).toHaveBeenCalledWith(LLM.model.url, path.join(OLD, LLM.model.file), undefined);
-  });
-
-  test('a projector is found in any folder, else downloaded into the shared one', async () => {
-    const found = mgr([path.join(OLD, 'v-mm.gguf')]);
+  test('a projector in another folder is linked in, else downloaded into the own one', async () => {
+    const found = mgr([path.join(OTHER, 'v-mm.gguf')]);
     expect(found.m.isMmprojInstalled(VISION)).toBe(true);
-    expect(found.m.mmprojPath(VISION)).toBe(path.join(OLD, 'v-mm.gguf'));
-    expect(await found.m.ensureMmproj(null, VISION)).toBe(path.join(OLD, 'v-mm.gguf'));
+    expect(found.m.mmprojPath(VISION)).toBe(path.join(OTHER, 'v-mm.gguf'));
+    expect(await found.m.ensureMmproj(null, VISION)).toBe(path.join(OWN, 'v-mm.gguf'));
+    expect(found.fs.linkSync).toHaveBeenCalledWith(path.join(OTHER, 'v-mm.gguf'), path.join(OWN, 'v-mm.gguf'));
     expect(found.downloadModel).not.toHaveBeenCalled();
 
     const missing = mgr();
-    expect(missing.m.mmprojPath(VISION)).toBe(path.join(SHARED, 'v-mm.gguf'));
-    expect(await missing.m.ensureMmproj(null, VISION)).toBe(path.join(SHARED, 'v-mm.gguf'));
-    expect(missing.downloadModel).toHaveBeenCalledWith('http://h/mm', path.join(SHARED, 'v-mm.gguf'), null);
+    expect(missing.m.mmprojPath(VISION)).toBe(path.join(OWN, 'v-mm.gguf'));
+    expect(await missing.m.ensureMmproj(null, VISION)).toBe(path.join(OWN, 'v-mm.gguf'));
+    expect(missing.fs.mkdirSync).toHaveBeenCalledWith(OWN, { recursive: true });
+    expect(missing.downloadModel).toHaveBeenCalledWith('http://h/mm', path.join(OWN, 'v-mm.gguf'), null);
   });
 
   test('without modelDirs the models stay in dir, fetched with download', () => {
     const m = new LlmEngineManager({ dir: '/d', modelDirs: [], fs: { existsSync: () => false } });
     expect(m.modelDirs).toEqual(['/d']);
-    expect(m.modelFiles(LLM.model, '/x')).toEqual([{ url: LLM.model.url, dest: path.join('/x', LLM.model.file) }]);
+    expect(m.modelFiles(LLM.model)).toEqual([{ url: LLM.model.url, dest: path.join('/d', LLM.model.file) }]);
   });
 });

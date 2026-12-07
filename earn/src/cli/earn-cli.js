@@ -36,6 +36,7 @@ const probe = require('../main/probe');
 const nodeStore = require('../main/nodeStore');
 const { createNodeClient, serverOf } = require('../main/nodeClient');
 const llmLaunch = require('../main/llmLaunch');
+const { cliModelDir, ownModelDir } = require('../main/modelDirs');
 const { llmEngine, llmCudaEngine, makeLlmFleet, llmRunOptions } = llmLaunch;
 const { initStats, applyEvent, snapshot, offPool, createRateMeter, meterSample, meterRead } = require('../shared/miningStats');
 const { minerDeps } = require('../shared/minerDeps');
@@ -302,9 +303,17 @@ async function checkHiveUpdate() {
   return updateHivePackage(plan);
 }
 
-// Where the CLI caches the local-LLM binary + model (mirrors the engine dir).
+// Where the CLI caches the local-LLM binary (mirrors the engine dir). Per
+// instance: under $HOME.
 function llmDir() {
   return path.join(os.homedir(), '.local', 'share', 'llmjob-earn', 'llm');
+}
+
+// Where the CLI keeps models: --model-dir, else LLMJOB_MODEL_DIR, else the same
+// folder under the user's real home, so instances that each set their own HOME
+// share it (modelDirs.js).
+function modelDir(settings) {
+  return ownModelDir(cliModelDir(), { override: settings.modelDir });
 }
 
 // Download progress. In the foreground it redraws one line. Beside a running
@@ -396,11 +405,11 @@ async function resolveLlmModel(settings, dir, model, background) {
     }
     return { modelPath: settings.llmModel, mmprojPath: null };
   }
-  const engine = llmEngine(dir, undefined, undefined, settings.modelDir);
+  const engine = llmEngine(dir, undefined, undefined, modelDir(settings));
   let modelPath;
   if (engine.isModelInstalled(m)) {
-    // Through ensureModel, which links a model from an old per-instance folder
-    // into the shared one and answers with the path to use.
+    // Through ensureModel, which links a model from another instance's folder
+    // into this one and answers with the path to use.
     modelPath = await engine.ensureModel(null, m);
     log('LLM model found: ' + modelPath);
   } else {
@@ -1737,7 +1746,7 @@ async function llmPreflight(settings, rig, xmr) {
     const ram = readRamMb(os);
     const best = pickLlmGpu(await detectLlmCards(settings));
     const model = pickModel(best ? best.freeMb : null, LLM.miningReserveMb, candidateModels(settings));
-    const engine = llmEngine(llmDir(), undefined, undefined, settings.modelDir);
+    const engine = llmEngine(llmDir(), undefined, undefined, modelDir(settings));
     const onDisk = !!settings.llmModel || engine.isModelInstalled(model);
     return llmGuard.preflight({
       cpus,

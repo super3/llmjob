@@ -23,7 +23,7 @@ const { LlmManager } = require('./llmManager');
 const { LlmFleet } = require('./llmFleet');
 const { downloadFile } = require('./io');
 const { downloadModelFile } = require('./modelDownload');
-const { modelDirs } = require('./modelDirs');
+const { modelDirs, ownModelDir } = require('./modelDirs');
 const { findFreePort } = require('./probe');
 const { resetMemoryClock } = require('./gpuClocks');
 
@@ -32,13 +32,13 @@ const { resetMemoryClock } = require('./gpuClocks');
 // binary. `extract` unpacks the llama.cpp archive; each shell brings its own,
 // since the GUI unzips with PowerShell on Windows. `model` picks the
 // llama-server build (shared/llama.modelServer): a model with its own build
-// keeps it in its own folder. Models go in the machine's shared model folder,
-// or `modelDir` when given (the CLI's --model-dir), and a model already in `dir`
-// or another old per-instance folder is used where it is (modelDirs.js).
+// keeps it in its own folder. Models go in `modelDir` when given (the CLI's
+// model folder), else in LLMJOB_MODEL_DIR or `dir`. A model in another
+// instance's folder is linked in rather than downloaded again (modelDirs.js).
 function llmEngine(dir, extract, model, modelDir) {
   return new LlmEngineManager({
     dir, serverDir: serverDirs(model).vulkan ? path.join(dir, serverDirs(model).vulkan) : dir, platform: process.platform,
-    modelDirs: modelDirs(dir, { override: modelDir }),
+    modelDirs: modelDirs(modelDir || ownModelDir(dir)),
     serverUrl: resolveServerUrl(process.platform, process.arch, model),
     fs, download: downloadFile, downloadModel: downloadModelFile, extract, chmod: fs.chmodSync,
   });

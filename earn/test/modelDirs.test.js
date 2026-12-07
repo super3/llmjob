@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('path');
-const { realHome, sharedModelDir, legacyModelDirs, modelDirs } = require('../src/main/modelDirs');
+const { realHome, cliModelDir, ownModelDir, legacyModelDirs, modelDirs } = require('../src/main/modelDirs');
 
 // A rig with one CLI per GPU: the second instance runs with HOME set inside
 // the first one's home.
@@ -17,15 +17,19 @@ describe('modelDirs', () => {
     expect(realHome({ homedir: () => '/h', userInfo: () => { throw new Error('no passwd entry'); } })).toBe('/h');
   });
 
-  test('every instance of one user shares one folder; an override wins', () => {
-    const shared = path.join('/home/worker', '.local', 'share', 'llmjob-earn', 'models');
-    expect(sharedModelDir({ env: {}, osMod: osRig })).toBe(shared);
-    expect(sharedModelDir({ env: { LLMJOB_MODEL_DIR: '/srv/models' }, osMod: osRig })).toBe('/srv/models');
-    expect(sharedModelDir({ override: '/flag', env: { LLMJOB_MODEL_DIR: '/env' }, osMod: osRig })).toBe('/flag');
-    expect(typeof sharedModelDir()).toBe('string');
+  test('both CLI instances of one user keep models in the same llm folder', () => {
+    expect(cliModelDir({ osMod: osRig })).toBe(path.join('/home/worker', '.local', 'share', 'llmjob-earn', 'llm'));
+    expect(typeof cliModelDir()).toBe('string');
   });
 
-  test('the old folders: both CLI ones, and the desktop app\'s', () => {
+  test('the own folder: --model-dir, else LLMJOB_MODEL_DIR, else the usual one', () => {
+    expect(ownModelDir('/usual', { env: {} })).toBe('/usual');
+    expect(ownModelDir('/usual', { env: { LLMJOB_MODEL_DIR: '/env' } })).toBe('/env');
+    expect(ownModelDir('/usual', { override: '/flag', env: { LLMJOB_MODEL_DIR: '/env' } })).toBe('/flag');
+    expect(typeof ownModelDir('/usual')).toBe('string');
+  });
+
+  test('the other folders: both CLI ones, and the desktop app\'s', () => {
     const cli = (h) => path.join(h, '.local', 'share', 'llmjob-earn', 'llm');
     const linux = legacyModelDirs({ env: {}, osMod: osRig, platform: 'linux' });
     expect(linux).toEqual([
@@ -42,16 +46,18 @@ describe('modelDirs', () => {
     expect(legacyModelDirs().length).toBeGreaterThan(1);
   });
 
-  test('the list starts with the shared folder and has no repeats', () => {
+  test('the list starts with the own folder, ends with LLMJOB_MODEL_DIR, and has no repeats', () => {
     const one = { homedir: () => '/h', userInfo: () => ({ homedir: '/h' }) };
     const own = path.join('/h', '.local', 'share', 'llmjob-earn', 'llm');
     expect(modelDirs(own, { env: {}, osMod: one, platform: 'linux' })).toEqual([
-      path.join('/h', '.local', 'share', 'llmjob-earn', 'models'), own,
-      path.join('/h', '.config', 'llmjob-earn', 'llm'),
+      own, path.join('/h', '.config', 'llmjob-earn', 'llm'),
     ]);
-    expect(modelDirs(undefined, { env: {}, osMod: one, platform: 'win32' })).toEqual([
-      path.join('/h', '.local', 'share', 'llmjob-earn', 'models'), own,
+    expect(modelDirs('/flag', { env: { LLMJOB_MODEL_DIR: '/env' }, osMod: one, platform: 'win32' })).toEqual([
+      '/flag', own, '/env',
     ]);
-    expect(modelDirs('/own')[1]).toBe('/own');
+    expect(modelDirs('/env', { env: { LLMJOB_MODEL_DIR: '/env' }, osMod: one, platform: 'win32' })).toEqual([
+      '/env', own,
+    ]);
+    expect(modelDirs('/own')[0]).toBe('/own');
   });
 });

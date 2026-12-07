@@ -36,15 +36,23 @@ describe('llmEngine', () => {
     });
   });
 
-  // #336: models in the machine's shared folder, fetched resumably; the
-  // engine's own folder is still searched for a model from before.
-  it('keeps models in the shared folder, or the one given', () => {
+  // #336: models stay in the instance's own folder, fetched resumably, and
+  // the other instances' folders are searched after it.
+  it('keeps models in dir, or LLMJOB_MODEL_DIR, or the folder given', () => {
     const { downloadModelFile } = require('../src/main/modelDownload');
-    const { sharedModelDir } = require('../src/main/modelDirs');
-    const engine = llmEngine('/llm', jest.fn());
-    expect(engine.downloadModel).toBe(downloadModelFile);
-    expect(engine.modelDirs.slice(0, 2)).toEqual([sharedModelDir(), '/llm']);
-    expect(llmEngine('/llm', jest.fn(), LLM.model, '/srv/models').modelDirs[0]).toBe('/srv/models');
+    const saved = process.env.LLMJOB_MODEL_DIR;
+    delete process.env.LLMJOB_MODEL_DIR;
+    try {
+      const engine = llmEngine('/llm', jest.fn());
+      expect(engine.downloadModel).toBe(downloadModelFile);
+      expect(engine.modelDirs[0]).toBe('/llm');
+      expect(engine.modelDirs.length).toBeGreaterThan(1);
+      expect(llmEngine('/llm', jest.fn(), LLM.model, '/srv/models').modelDirs[0]).toBe('/srv/models');
+      process.env.LLMJOB_MODEL_DIR = '/env';
+      expect(llmEngine('/llm', jest.fn()).modelDirs[0]).toBe('/env');
+    } finally {
+      if (saved === undefined) delete process.env.LLMJOB_MODEL_DIR; else process.env.LLMJOB_MODEL_DIR = saved;
+    }
   });
 });
 

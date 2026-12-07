@@ -922,13 +922,14 @@ to opt out and keep the card purely on shares.
 When the LLM runs it spawns llama.cpp's `llama-server` and exposes an
 OpenAI-compatible endpoint at `http://127.0.0.1:8080/v1`. The small default model
 (`Gemma-4-E4B-it-Q4_K_M`, ~5 GB — ~4.5B *effective* params, so a low VRAM
-footprint) is a plain download cached under `~/.local/share/llmjob-earn/models/`,
-one copy per machine that every Earn instance on it uses (the home is your
-user's own, even when a run sets `HOME` elsewhere; `--model-dir` or
-`LLMJOB_MODEL_DIR` picks another folder). A model already in an older
-per-instance folder (`~/.local/share/llmjob-earn/llm/`) is used where it is.
-A download that stops resumes where it left off, and two instances never
-download the same model at once: the second waits and uses the first's copy.
+footprint) is a plain download cached under `~/.local/share/llmjob-earn/llm/`
+(the home is your user's own, even when a run sets `HOME` elsewhere;
+`--model-dir` or `LLMJOB_MODEL_DIR` picks another folder). Before downloading,
+Earn looks for the same file where the desktop app and other CLI runs keep
+theirs, and hard-links a copy it finds into its own folder, so the machine keeps
+one copy. A download that stops resumes where it left off, and two instances
+never download the same model at once: the second waits and uses the first's
+copy.
 Point `--llm-model /path/to/model.gguf` at your own to skip it.
 
 **VRAM preflight** — before starting (and before downloading the model), the app
@@ -1137,9 +1138,9 @@ Usage: llmjob-earn-cli --address <prl1p…> [options]
       --stats-file <path>  Write live stats JSON here every 10 s (HiveOS's h-stats.sh reads it)
       --llm-binary <path>  Use this llama-server instead of downloading one
       --llm-model <path>   Use this GGUF model instead of downloading the default
-      --model-dir <path>   Folder for downloaded models, shared by every run on the box
-                           (default: $LLMJOB_MODEL_DIR, else ~/.local/share/llmjob-earn/models
-                           in your user's own home, even when HOME points elsewhere)
+      --model-dir <path>   Folder for downloaded models (default: $LLMJOB_MODEL_DIR, else
+                           ~/.local/share/llmjob-earn/llm in your user's own home, even
+                           when HOME points elsewhere)
       --llm-max-instances <n>  Cap how many llama-servers run (default: one per GPU that fits)
       --llm-port <port>    Pin the llama-server port (default: the first free port from 8080)
       --gate-port <port>   Port the LLM gate serves on (default: 8000), in llm mode
