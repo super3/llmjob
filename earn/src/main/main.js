@@ -6,7 +6,7 @@
 // testable logic lives in ../shared and the other modules in this folder.
 
 const {
-  app, powerMonitor, ipcMain, shell, clipboard, crashReporter, dialog,
+  app, powerMonitor, ipcMain, shell, clipboard, crashReporter, dialog, Notification,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -14,7 +14,7 @@ const os = require('os');
 
 const { ctx, share } = require('./appContext');
 const { UPDATE_RESTART_MS, installUpdate, setupUpdater, checkForUpdate } = require('./updater');
-const { TRAY_WAIT_MS, createWindow, showWindow, createTray, confirmTray, fitWindowToContent } = require('./appWindow');
+const { TRAY_WAIT_MS, applyTheme, createWindow, showWindow, createTray, confirmTray, fitWindowToContent } = require('./appWindow');
 const { syncLanShare, llmChat } = require('./appLlm');
 const { nodeStatus, connectNode, disconnectNode, startNodePinger } = require('./appNode');
 const { startSession, endSession, setPrefs, endIfNothingRuns, llmRunsOrComing } = require('./appSession');
@@ -29,6 +29,7 @@ const { loadNode } = nodeStore;
 const settingsStore = require('../shared/settingsStore');
 const { nextRelaunches } = require('../shared/faultRelaunch');
 const { initStats, applyEvent, snapshot, offPool } = require('../shared/miningStats');
+const { createAlerts } = require('./alerts');
 const { minerDeps } = require('../shared/minerDeps');
 const {
   DEFAULTS, POOLS, NETWORK, ECON, ECON_API, LLM, NODE,
@@ -42,7 +43,7 @@ const { makeLogFile } = require('./logFile');
 const { createPromptPause } = require('../shared/promptPause');
 const { DEFAULT_MODE } = require('../shared/llmMode');
 const { minerSupported, autoUpdateSupported } = require('../shared/platform');
-const { fetchBalance, fetchXmrBalance } = require('./balances');
+const { fetchBalance, fetchXmrBalance, fetchPayouts } = require('./balances');
 const { checkXmrAddress } = require('../shared/xmr/address');
 const { hostStats, reportToBoard } = require('../shared/minerReport');
 const {
@@ -309,11 +310,73 @@ function reportLaunchFailure(err) {
     + (err && err.message ? err.message : 'the Pearl core did not initialise');
   send('miner:engine', { phase: 'error', message: line });
   send('miner:log', { level: 'error', line: line });
+  alerts.onFault(line);
 }
+
+// Board power and fan speed, read from nvidia-smi at most every SENSOR_POLL_MS
+// while stats are being sent (the 1 s ticker runs only while mining). The
+// frame carries the last reading; one older than SENSOR_STALE_MS is dropped, so
+// a stopped or failing nvidia-smi shows nothing rather than a frozen number.
+const SENSOR_POLL_MS = 5000;
+const SENSOR_STALE_MS = 15000;
+let sensorCache = { at: 0, cards: {} };
+let sensorAsked = 0;
+function sampleSensors(now) {
+  if (typeof probe.detectGpuSensors !== 'function' || now - sensorAsked < SENSOR_POLL_MS) return;
+  sensorAsked = now;
+  Promise.resolve()
+    .then(() => probe.detectGpuSensors())
+    .then((cards) => { sensorCache = { at: Date.now(), cards: cards || {} }; })
+    .catch(() => {});
+}
+
+// The mining cards' total power (W) and the fastest fan (%), each null when no
+// card reports one. Only the cards that are mining: an idle second card's power
+// is not what this rig spends on Pearl. Before the engine has named any card,
+// every card nvidia-smi lists counts.
+function sensorView(snap, now) {
+  sampleSensors(now);
+  const fresh = sensorCache.at && now - sensorCache.at <= SENSOR_STALE_MS;
+  if (!fresh) return { power: null, fan: null };
+  const idx = snap.gpus.length ? snap.gpus.map((g) => String(g.index)) : Object.keys(sensorCache.cards);
+  let power = null;
+  let fan = null;
+  for (const i of idx) {
+    const c = sensorCache.cards[i];
+    if (!c) continue;
+    if (c.power != null) power = (power || 0) + c.power;
+    if (c.fan != null) fan = Math.max(fan || 0, c.fan);
+  }
+  return { power, fan };
+}
+
+// Settings → Alerts: a Windows notification, which opens the window when
+// clicked, and the same line in the log. See ./alerts.
+function alertNotify(title, body) {
+  if (!Notification || !Notification.isSupported || !Notification.isSupported()) return;
+  const n = new Notification({ title: title, body: body });
+  if (n.on) n.on('click', showWindow);
+  n.show();
+}
+const alerts = createAlerts({
+  notify: alertNotify,
+  log: (line) => send('miner:log', { level: 'warn', line: line }),
+  getPrefs: () => getPrefs(),
+});
 
 // Map a stats snapshot to the display fields the renderer expects.
 function statsView(snap) {
+  const sensors = sensorView(snap, Date.now());
+  // After the fee of the pool this START mines Pearl on.
+  const econ = Object.assign({}, liveEcon, { FEE: feeShare(ctx.session && ctx.session.settings.pool) });
   return {
+    // The same estimate as a number, for the profit after power the card can
+    // show instead (Settings → Earnings).
+    estDayUsd: earnings.estDailyUsd(snap.total, econ),
+    // Board power (W, summed over the mining cards) and the fastest fan (%);
+    // null when unknown.
+    power: sensors.power,
+    fan: sensors.fan,
     total: format.formatHashrate(snap.total),
     points: snap.points,
     acceptedLabel: format.formatInt(snap.accepted),
@@ -322,9 +385,7 @@ function statsView(snap) {
     gpu: format.formatDeviceLabel(snap.gpus.map((g) => g.gpu)) || snap.gpu,
     temp: snap.temp,
     uptime: format.formatUptime(snap.uptimeSec),
-    // After the fee of the pool this START mines Pearl on.
-    estDay: earnings.estDailyUsdLabel(snap.total,
-      Object.assign({}, liveEcon, { FEE: feeShare(ctx.session && ctx.session.settings.pool) })),
+    estDay: earnings.estDailyUsdLabel(snap.total, econ),
     // Mining is stopped on a card while the local LLM answers a prompt, so the
     // Mine tab can say why Pearl reads 0 for those seconds.
     llmPaused: promptPause.pausedNow(),
@@ -395,9 +456,14 @@ async function startMining(settings, llmCoRuns) {
   // engine's parsed output (see the miner 'event' handler below). The ticker
   // just re-emits the current snapshot each second so uptime advances.
   stats = initStats(Date.now());
+  alerts.reset();
   send('miner:stats', statsView(snapshot(stats, Date.now())));
   if (ticker) clearInterval(ticker);
-  ticker = setInterval(() => send('miner:stats', statsView(snapshot(stats, Date.now()))), 1000);
+  ticker = setInterval(() => {
+    const snap = snapshot(stats, Date.now());
+    alerts.onStats({ temp: snap.temp, total: snap.total, llmPaused: promptPause.pausedNow() });
+    send('miner:stats', statsView(snap));
+  }, 1000);
 
   // PEARL_GPU_INDEX can narrow the cards (read here so the first board report
   // already knows). A value the app can't use, and a listed card nvidia-smi
@@ -600,6 +666,9 @@ function wireMinerEvents(engine, endpoint) {
     // Code 1: every card failed and the engine stopped itself. With nothing
     // else running the START ends, as when the LLM stops on its own.
     if (code === 1 && engine === miner) endIfNothingRuns(llmRunsOrComing());
+    // Exiting with an error while still the running miner is a stop nobody asked
+    // for: a STOP clears the running miner first.
+    if (code && engine === miner) alerts.onFault('The miner exited with code ' + code + '. Open LLMJob Earn and check the logs.');
   });
 }
 
@@ -686,7 +755,12 @@ ipcMain.handle('settings:get', () => {
   return s;
 });
 ipcMain.handle('prefs:get', () => getPrefs());
-ipcMain.handle('prefs:set', (_e, change) => setPrefs(change || {}));
+ipcMain.handle('prefs:set', (_e, change) => {
+  const saved = setPrefs(change || {});
+  // The theme button: the title bar and window background follow the page.
+  if (change && typeof change.lightTheme === 'boolean') applyTheme(saved.lightTheme);
+  return saved;
+});
 ipcMain.handle('llm:status', () => ctx.llmStatus);
 // `platform` rides along on the config the renderer already fetches at startup,
 // so the UI can stop offering what this OS can't do (the mining compute modes on
@@ -713,6 +787,8 @@ ipcMain.handle('gpu:detect', () => detectGpu());
 ipcMain.handle('region:detect', () => detectRegion());
 ipcMain.handle('balance:get', (_e, address, pool) => fetchBalance(address, liveEcon.PRL_USD, pool));
 ipcMain.handle('xmr:balance', (_e, address, pool) => fetchXmrBalance(address, pool));
+// Logs → Show Payouts: every payout to the address, from the chain.
+ipcMain.handle('payouts:get', (_e, address) => fetchPayouts(address, liveEcon.PRL_USD));
 // The renderer has no Keccak, so the address check runs here.
 ipcMain.handle('xmr:check', (_e, address) => checkXmrAddress(address));
 ipcMain.on('miner:start', (_e, settings) => startSession(settings || {}));

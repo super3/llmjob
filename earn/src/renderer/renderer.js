@@ -10,14 +10,17 @@
   const el = {
     // tabs / views
     tabMine: $('tab-mine'), tabChat: $('tab-chat'), tabApi: $('tab-api'),
-    btnSettings: $('btn-settings'), btnLogs: $('btn-logs'),
+    btnSettings: $('btn-settings'), btnLogs: $('btn-logs'), btnTheme: $('btn-theme'), themeDark: $('theme-dark'),
     viewMine: $('view-mine'), viewChat: $('view-chat'), viewApi: $('view-api'),
     viewSettings: $('view-settings'), viewLogs: $('view-logs'),
     // mine
     addrInput: $('addr-input'), addrStatic: $('addr-static'),
     balanceMeta: $('balance-meta'), balance: $('balance'), balanceUsd: $('balance-usd'),
+    balanceCurrent: $('balance-current'), balanceCurrentUsd: $('balance-current-usd'),
     getWallet: $('get-wallet'), addrError: $('addr-error'),
     hashrate: $('hashrate'), accepted: $('accepted'), uptime: $('uptime'), estday: $('estday'),
+    estdayLabel: $('estday-label'), prefElec: $('pref-elec'),
+    gpuPower: $('gpu-power'), gpuFan: $('gpu-fan'),
     chart: $('mk-chart'), line: $('mk-line'), area: $('mk-area'),
     deviceLabel: $('device-label'),
     mineDot: $('mine-dot'), mineDetail: $('mine-detail'), llmHeroTps: $('llm-hero-tps'), llmHeroDot: $('llm-hero-dot'), llmHeroDetail: $('llm-hero-detail'),
@@ -45,6 +48,7 @@
     setShare: $('set-share'), shareNote: $('share-note'),
     appVersion: $('app-version'), btnCheckUpdate: $('btn-check-update'), updateCheckLabel: $('update-check-label'), updateStatus: $('update-status'),
     prefTray: $('pref-tray'), prefStartup: $('pref-startup'), prefIdle: $('pref-idle'),
+    prefAlertHot: $('pref-alert-hot'), prefAlertTemp: $('pref-alert-temp'), prefAlertStop: $('pref-alert-stop'),
     idleStatus: $('idle-status'),
     // CPU mining (Monero)
     cpuNote: $('cpu-note'), setXmr: $('set-xmr'),
@@ -54,6 +58,10 @@
     cpuRow: $('cpu-row'), cpuDot: $('cpu-dot'), cpuRate: $('cpu-rate'), cpuMeta: $('cpu-meta'),
     cpuShares: $('cpu-shares'), cpuAccepted: $('cpu-accepted'),
     logTerm: $('log-term'),
+    btnPayouts: $('btn-payouts'), btnShowPayouts: $('btn-show-payouts'), payoutsLabel: $('payouts-label'), logsTitle: $('logs-title'),
+    payoutsView: $('payouts-view'), payoutsSum: $('payouts-sum'), payoutsList: $('payouts-list'),
+    poHist: $('po-hist'), poBars: $('po-bars'), poHistTitle: $('po-hist-title'),
+    poHistFrom: $('po-hist-from'), poHistTo: $('po-hist-to'),
   };
 
   const state = {
@@ -154,9 +162,185 @@
     // The footer link is the way out of the logs view as well as the way in, so
     // it has to say which. Driven from renderView, not the click handler, so
     // ← Back and the tabs relabel it too.
-    el.btnLogs.textContent = v === 'logs' ? 'CLOSE LOGS' : 'VIEW LOGS';
+    // The logs screen shows either the log or the payouts, and each
+    // footer link says CLOSE only while its own list is up.
+    const onPayouts = v === 'logs' && payoutsShown;
+    el.btnLogs.textContent = v === 'logs' && !payoutsShown ? 'CLOSE LOGS' : 'VIEW LOGS';
+    if (el.btnShowPayouts) {
+      el.btnShowPayouts.textContent = onPayouts ? 'CLOSE PAYOUTS' : 'SHOW PAYOUTS';
+      // Only on the main page, and on the payout list as its way back.
+      el.btnShowPayouts.hidden = !(v === 'mine' || onPayouts);
+    }
+    if (el.payoutsView) {
+      el.payoutsView.hidden = !payoutsShown;
+      el.logTerm.hidden = payoutsShown;
+      el.payoutsLabel.textContent = payoutsShown ? 'Show Logs' : 'Show Payouts';
+      // The log itself has no payouts link (the main page's SHOW PAYOUTS is the
+      // way in); the payout list keeps 'Show Logs' as its way to the log.
+      if (el.btnPayouts) el.btnPayouts.hidden = !payoutsShown;
+      el.logsTitle.textContent = payoutsShown ? 'Payouts' : 'Logs';
+    }
     if (v === 'chat' && state.llm.ready) setTimeout(() => el.chatInput.focus(), 0);
-    if (v === 'logs') el.logTerm.scrollTop = el.logTerm.scrollHeight;
+    if (v === 'logs' && !payoutsShown) el.logTerm.scrollTop = el.logTerm.scrollHeight;
+    if (onPayouts) loadPayouts();
+  }
+
+  // ── Logs → Show Payouts ────────────────────────────────────────────────────
+  // Swaps the log for every payout to the payout address, read from the chain
+  // each time it opens, with the date and time in this computer's time zone.
+  let payoutsShown = false;
+  let payoutsReq = 0;
+  // The last payouts read, and whether the history groups them by day or week.
+  let payoutsData = null;
+  let histMode = 'day';
+  const HIST_DAYS = 14;
+  const HIST_WEEKS = 12;
+
+  // Midnight, local time, of the day a time falls on; for weeks, of that week's Monday.
+  function bucketStart(ms, mode) {
+    const d = new Date(ms);
+    d.setHours(0, 0, 0, 0);
+    if (mode === 'week') d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return d.getTime();
+  }
+
+  // PRL received per local day (the last HIST_DAYS) or per week starting Monday
+  // (the last HIST_WEEKS), oldest first, ending with the current one. Days with
+  // nothing paid are there as zeros, so the gaps show.
+  function payoutHistory(payouts, mode, nowMs) {
+    const n = mode === 'week' ? HIST_WEEKS : HIST_DAYS;
+    const buckets = [];
+    let start = bucketStart(nowMs, mode);
+    for (let i = 0; i < n; i++) {
+      buckets.unshift({ start, prl: 0, count: 0 });
+      const d = new Date(start);
+      d.setDate(d.getDate() - (mode === 'week' ? 7 : 1));
+      start = d.getTime();
+    }
+    const byStart = new Map(buckets.map((b) => [b.start, b]));
+    for (const p of payouts || []) {
+      const b = byStart.get(bucketStart(p.time, mode));
+      if (b) { b.prl += Number(p.prl) || 0; b.count++; }
+    }
+    return buckets;
+  }
+
+  function fmtDay(ms) {
+    return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+
+  function renderHistory() {
+    if (!el.poHist) return;
+    const r = payoutsData;
+    if (!r || !r.payouts || !r.payouts.length) { el.poHist.hidden = true; return; }
+    el.poHist.hidden = false;
+    const buckets = payoutHistory(r.payouts, histMode, Date.now());
+    const total = buckets.reduce((a, b) => a + b.prl, 0);
+    const max = buckets.reduce((a, b) => Math.max(a, b.prl), 0);
+    el.poHistTitle.textContent = (histMode === 'week' ? 'Last ' + HIST_WEEKS + ' weeks' : 'Last ' + HIST_DAYS + ' days')
+      + ' · ' + fmtPrlAmount(total) + ' PRL' + (r.priceUsd != null ? ' ≈ ' + fmtUsdAmount(total * r.priceUsd) : '');
+    el.poBars.textContent = '';
+    for (const b of buckets) {
+      const bar = document.createElement('div');
+      bar.className = 'po-bar' + (b.prl > 0 ? '' : ' zero');
+      bar.style.height = (b.prl > 0 && max > 0 ? Math.max(6, Math.round((b.prl / max) * 100)) : 0) + '%';
+      const label = histMode === 'week' ? 'Week of ' + fmtDay(b.start) : fmtDay(b.start);
+      bar.title = label + ' · ' + (b.prl > 0 ? fmtPrlAmount(b.prl) + ' PRL' + (b.count > 1 ? ' (' + b.count + ' payouts)' : '') : 'no payout');
+      el.poBars.appendChild(bar);
+    }
+    el.poHistFrom.textContent = fmtDay(buckets[0].start);
+    el.poHistTo.textContent = histMode === 'week' ? 'this week' : 'today';
+    el.poHist.querySelectorAll('[data-hist]').forEach((btn) =>
+      btn.classList.toggle('active', btn.getAttribute('data-hist') === histMode));
+  }
+
+  function setPayoutsShown(on) {
+    payoutsShown = !!on;
+    renderView();
+  }
+
+  function payoutsMessage(text, isError) {
+    el.payoutsSum.hidden = true;
+    payoutsData = null;
+    if (el.poHist) el.poHist.hidden = true;
+    el.payoutsList.textContent = '';
+    const p = document.createElement('div');
+    p.className = 'payouts-msg' + (isError ? ' error' : '');
+    p.textContent = text;
+    el.payoutsList.appendChild(p);
+  }
+
+  function fmtPrlAmount(n) {
+    return n.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  }
+
+  function fmtUsdAmount(n) {
+    return '$' + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  // Local date and time, e.g. "6 Dec 2026, 11:42:19 pm" in the user's locale.
+  function fmtLocalTime(ms) {
+    if (ms == null) return 'time unknown';
+    return new Date(ms).toLocaleString(undefined, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+  }
+
+  async function loadPayouts() {
+    const addr = String(state.address || '').trim();
+    if (!isValid(addr)) { payoutsMessage('Enter your Pearl payout address on the main screen to see its payouts.'); return; }
+    if (!api.getPayouts) { payoutsMessage('This build cannot read payouts.', true); return; }
+    const req = ++payoutsReq;
+    payoutsMessage('Loading payouts…');
+    let r = null;
+    try { r = await api.getPayouts(addr); } catch (e) { r = { error: 'Could not read payouts: ' + ((e && e.message) || e) }; }
+    if (req !== payoutsReq || !payoutsShown) return;
+    if (!r || r.error) { payoutsMessage((r && r.error) || 'Could not read payouts.', true); return; }
+    if (!r.payouts.length) { payoutsMessage('No payouts to this address yet. The pool pays out once your balance reaches its minimum.'); return; }
+
+    el.payoutsSum.hidden = false;
+    el.payoutsSum.textContent = '';
+    const left = document.createElement('span');
+    left.textContent = r.payouts.length + (r.payouts.length === 1 ? ' payout' : ' payouts') + (r.partial ? ' (newest only)' : '');
+    const right = document.createElement('span');
+    right.append('Total ');
+    const tot = document.createElement('b');
+    tot.textContent = fmtPrlAmount(r.total) + ' PRL';
+    right.appendChild(tot);
+    if (r.totalUsd != null) right.append(' ≈ ' + fmtUsdAmount(r.totalUsd));
+    el.payoutsSum.append(left, right);
+    payoutsData = r;
+    renderHistory();
+
+    el.payoutsList.textContent = '';
+    for (const p of r.payouts) {
+      const row = document.createElement('div');
+      row.className = 'po-row' + (p.confirmed ? '' : ' pending');
+      const when = document.createElement('div');
+      when.className = 'po-when';
+      when.textContent = fmtLocalTime(p.time);
+      const sub = document.createElement('span');
+      sub.className = 'po-sub';
+      sub.title = 'Copy the transaction id';
+      sub.textContent = (p.label || 'Received') + (p.confirmed ? '' : ' · unconfirmed')
+        + (p.height != null ? ' · block ' + p.height : '') + (p.txid ? ' · ' + p.txid.slice(0, 10) + '…' : '');
+      sub.addEventListener('click', () => {
+        if (!p.txid || !api.copyText) return;
+        api.copyText(p.txid);
+        const prev = sub.textContent;
+        sub.textContent = 'Transaction id copied';
+        setTimeout(() => { sub.textContent = prev; }, 1200);
+      });
+      when.appendChild(sub);
+      const amt = document.createElement('div');
+      amt.className = 'po-amt';
+      amt.textContent = '+' + fmtPrlAmount(p.prl) + ' PRL';
+      const usd = document.createElement('div');
+      usd.className = 'po-usd';
+      usd.textContent = r.priceUsd != null ? '≈ ' + fmtUsdAmount(p.prl * r.priceUsd) : '';
+      row.append(when, amt, usd);
+      el.payoutsList.appendChild(row);
+    }
   }
 
   function goTab(tab) {
@@ -662,7 +846,8 @@
       el.setCpuThreads.appendChild(opt);
     }
     el.setCpuThreads.value = String(Math.min(state.cpuThreads, max));
-    for (const f of [el.setXmr, el.setCpuThreads]) f.disabled = state.mining;
+    // Editable while mining too: a change restarts the run (scheduleRestart).
+    for (const f of [el.setXmr, el.setCpuThreads]) f.disabled = false;
     // Without the worker it can't be turned on, but a saved address can be
     // cleared.
     if (cpuNoWorker() && !state.cpuMining) el.setXmr.disabled = true;
@@ -764,6 +949,9 @@
     renderCpuRow();
     el.btnStart.disabled = !canStart();
     refreshXmrBalance();
+    // A good address, or a cleared box, applies to a run that is going. A bad
+    // one waits for the user to fix it.
+    if (!a || state.xmrOk) scheduleRestart('Monero address');
   }
 
   // Whether this run mines Pearl on the GPU, by main's rule (planFor): a
@@ -814,7 +1002,11 @@
       el.hashrate.textContent = '0.0';
       el.accepted.textContent = '0';
       el.uptime.textContent = '0m 00s';
-      el.estday.textContent = '$0.00';
+      state.estDayShown = null;
+      state.estDayUsdShown = null;
+      state.power = null;
+      renderEstDay();
+      showSensors(null);
       showDevice(state.gpu || 'GPU · auto-detect');
       chartPoints = null;
       drawChart();
@@ -823,9 +1015,9 @@
     }
     renderPearl();
     el.btnStart.disabled = !canStart();
-    // A pool change takes the next START, and the balances show the pool
-    // picked, so the pool stays put while mining, as the Monero address does.
-    el.setPool.disabled = state.mining;
+    // The pool can change while mining; the run restarts on it (see
+    // scheduleRestart).
+    el.setPool.disabled = false;
     renderCpuSettings();
     renderCpuRow();
   }
@@ -850,6 +1042,10 @@
   function resetBalance() {
     el.balance.textContent = '0.000';
     el.balanceUsd.textContent = '≈ $0.00';
+    if (el.balanceCurrent) {
+      el.balanceCurrent.textContent = '0.000';
+      el.balanceCurrentUsd.textContent = '≈ $0.00';
+    }
   }
 
   async function refreshBalance() {
@@ -858,8 +1054,17 @@
     if (!isValid(addr) || !api.getBalance) return;
     const b = await api.getBalance(addr, pool);
     if (!b || addr !== state.address.trim() || pool !== state.pool) return;
+    // Total Mined: everything this address has earned, paid out or not.
     el.balance.textContent = fmt3(b.earned);
     el.balanceUsd.textContent = b.usd != null ? '≈ ' + fmtUsd(b.usd) : '';
+    // Unpaid Balance: what is still at the pool, waiting for the next payout.
+    if (el.balanceCurrent) {
+      const pending = Number(b.pending) || 0;
+      // The same price the total used; nothing earned means nothing pending either.
+      const price = b.usd == null ? null : (b.earned > 0 ? b.usd / b.earned : 0);
+      el.balanceCurrent.textContent = fmt3(pending);
+      el.balanceCurrentUsd.textContent = price != null ? '≈ ' + fmtUsd(pending * price) : '';
+    }
   }
 
 
@@ -874,10 +1079,50 @@
     return t > 0 ? gpu + ' (' + t + '°C)' : gpu;
   }
 
+  // Board power and the fastest fan, from main's nvidia-smi
+  // reading. A dash when there is none: stopped, a card that hides the reading
+  // (a laptop GPU has no fan of its own), or a rig without nvidia-smi.
+  function showSensors(s) {
+    if (!el.gpuPower) return;
+    const n = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
+    const power = s && n(s.power);
+    const fan = s && n(s.fan);
+    el.gpuPower.textContent = power != null ? Math.round(power) + ' W' : '—';
+    el.gpuFan.textContent = fan != null ? Math.round(fan) + '%' : '—';
+  }
+
+  // The $/day reading: what mining earns, or, with "Profit after power" picked
+  // in Settings, that minus the electricity the GPU draws over a day at the
+  // user's price. A loss shows in red. Without a power reading there is
+  // nothing to take off, so it shows the earnings and its tooltip says why.
+  function renderEstDay() {
+    const net = !!state.profitAfterPower;
+    if (el.estdayLabel) el.estdayLabel.textContent = net ? 'profit / day' : 'per day';
+    el.estday.classList.remove('loss');
+    el.estday.title = '';
+    const gross = Number(state.estDayUsdShown);
+    if (!state.mining || !state.estDayShown) { el.estday.textContent = '$0.00'; return; }
+    if (!net || state.estDayUsdShown == null || !Number.isFinite(gross)) { el.estday.textContent = state.estDayShown; return; }
+    const watts = Number(state.power);
+    if (state.power == null || !Number.isFinite(watts)) {
+      el.estday.textContent = state.estDayShown;
+      el.estday.title = 'No power reading from the GPU yet, so this is earnings without the power cost.';
+      return;
+    }
+    const price = Number(state.elecPrice) || 0;
+    const cost = (watts / 1000) * 24 * price;
+    const profit = gross - cost;
+    el.estday.textContent = (profit < -0.004 ? '-' : '') + fmtUsdAmount(Math.abs(profit));
+    el.estday.classList.toggle('loss', profit < -0.004);
+    el.estday.title = 'Earnings ' + fmtUsdAmount(gross) + ' − power ' + fmtUsdAmount(cost)
+      + ' (' + Math.round(watts) + ' W for 24 h at $' + price + '/kWh)';
+  }
+
   function applyStats(s) {
     if (!state.mining) return;
     el.accepted.textContent = s.acceptedLabel;
     el.uptime.textContent = s.uptime;
+    showSensors(s);
     // A dip to 0 shorter than BLIP_MS keeps the card's last rate on screen.
     // Mining pauses for the app's own warm-up prompt when the LLM comes up, and
     // reopening the card's core after it takes about a second (warmUpLlm in
@@ -892,8 +1137,11 @@
     // $/day is what the card makes mining. A prompt's pause lasts seconds, so
     // it keeps the figure from before the pause rather than showing $0.00.
     const hold = !!s.llmPaused || blip;
-    if (!hold) state.estDay = s.estDay;
-    el.estday.textContent = hold && state.estDay ? state.estDay : s.estDay;
+    if (!hold) { state.estDay = s.estDay; state.estDayUsd = s.estDayUsd; }
+    state.estDayShown = hold && state.estDay ? state.estDay : s.estDay;
+    state.estDayUsdShown = hold && state.estDay ? state.estDayUsd : s.estDayUsd;
+    state.power = s.power;
+    renderEstDay();
     renderPearl();
     // The ENGINE's name wins while mining, and the detected one is the fallback.
     //
@@ -959,9 +1207,35 @@
   // ── Background (Settings): tray, start with the computer, idle-only ──────
   function renderPrefs(p) {
     if (!p) return;
+    applyTheme(!!p.lightTheme);
     el.prefTray.checked = !!p.closeToTray;
     el.prefStartup.checked = !!p.runAtStartup;
     el.prefIdle.checked = !!p.mineWhenIdle;
+    state.profitAfterPower = !!p.profitAfterPower;
+    if (Number.isFinite(Number(p.elecPrice))) state.elecPrice = Number(p.elecPrice);
+    document.querySelectorAll('[data-profit]').forEach((b) =>
+      b.classList.toggle('active', (b.getAttribute('data-profit') === 'net') === state.profitAfterPower));
+    if (el.prefElec && document.activeElement !== el.prefElec && Number.isFinite(Number(p.elecPrice))) el.prefElec.value = String(p.elecPrice);
+    renderEstDay();
+    if (el.prefAlertHot) {
+      el.prefAlertHot.checked = p.alertHot !== false;
+      el.prefAlertStop.checked = p.alertStop !== false;
+      if (Number.isFinite(Number(p.alertTempC)) && document.activeElement !== el.prefAlertTemp) el.prefAlertTemp.value = String(p.alertTempC);
+      el.prefAlertTemp.disabled = !el.prefAlertHot.checked;
+    }
+  }
+
+  // Light or dark. Dark is theme.css over the original light stylesheet, so
+  // light is that sheet switched off. html.light picks the button's icon.
+  function applyTheme(light) {
+    state.lightTheme = light;
+    if (el.themeDark) el.themeDark.disabled = light;
+    document.documentElement.classList.toggle('light', light);
+    if (el.btnTheme) {
+      const label = light ? 'Switch to dark theme' : 'Switch to light theme';
+      el.btnTheme.title = label;
+      el.btnTheme.setAttribute('aria-label', label);
+    }
   }
 
   // Main answers with what now holds, which can differ from the click: a build
@@ -1029,8 +1303,44 @@
     };
   }
 
+  // The pool, the Monero address and the CPU threads can change while
+  // mining. Each is read at START, so a run that is going restarts on the new
+  // settings: RESTART_WAIT_MS after the last change (typing an address is many
+  // changes), then a STOP, and START again RESTART_GAP_MS later so the GPU has
+  // let go of the last run. Nothing happens if the settings came back to what
+  // the run started with.
+  const RESTART_WAIT_MS = 2000;
+  const RESTART_GAP_MS = 3000;
+  let restartTimer = null;
+  const runKey = () => JSON.stringify(currentSettings());
+  function scheduleRestart(what) {
+    if (!state.mining) return;
+    if (restartTimer) clearTimeout(restartTimer);
+    restartTimer = setTimeout(() => {
+      restartTimer = null;
+      if (!state.mining || !canStart() || runKey() === state.runKey) return;
+      appendLog({ level: 'info', line: 'settings changed (' + what + '): restarting mining with them…' });
+      stop();
+      setTimeout(() => { if (!state.mining) start(); }, RESTART_GAP_MS);
+    }, RESTART_WAIT_MS);
+  }
+
+  // A compute mode picked while running applies at once. main takes
+  // the new settings as a new plan for the same START: Mining stops the local
+  // LLM, LLM stops the miner, and Auto brings up whichever isn't running. The
+  // miner and the model already running carry on, so nothing restarts that the
+  // change doesn't touch.
+  const MODE_NAMES = { auto: 'Auto', mining: 'Mining', llm: 'LLM' };
+  function applyModeLive() {
+    if (!state.mining || !canStart() || !api.startMiner) return;
+    state.runKey = runKey();
+    appendLog({ level: 'info', line: 'compute mode: ' + (MODE_NAMES[state.mode] || state.mode) + ', applying now…' });
+    api.startMiner(currentSettings());
+  }
+
   function start() {
     if (!canStart()) return;
+    state.runKey = runKey();
     state.mining = true;
     state.paused = false;
     // A fresh run chooses its card again — the last run's answer is not this
@@ -1140,6 +1450,32 @@
     el.prefTray.addEventListener('change', () => savePref({ closeToTray: el.prefTray.checked }));
     el.prefStartup.addEventListener('change', () => savePref({ runAtStartup: el.prefStartup.checked }));
     el.prefIdle.addEventListener('change', () => savePref({ mineWhenIdle: el.prefIdle.checked }));
+    // Earnings or profit after power: shown at once, then saved.
+    document.querySelectorAll('[data-profit]').forEach((b) => b.addEventListener('click', () => {
+      state.profitAfterPower = b.getAttribute('data-profit') === 'net';
+      document.querySelectorAll('[data-profit]').forEach((x) => x.classList.toggle('active', x === b));
+      renderEstDay();
+      savePref({ profitAfterPower: state.profitAfterPower });
+    }));
+    if (el.prefElec) el.prefElec.addEventListener('change', () => {
+      const n = Number(el.prefElec.value);
+      if (!Number.isFinite(n) || el.prefElec.value === '') return;
+      state.elecPrice = Math.min(5, Math.max(0, n));
+      renderEstDay();
+      savePref({ elecPrice: n });
+    });
+    if (el.prefAlertHot) {
+      el.prefAlertHot.addEventListener('change', () => {
+        el.prefAlertTemp.disabled = !el.prefAlertHot.checked;
+        savePref({ alertHot: el.prefAlertHot.checked });
+      });
+      el.prefAlertStop.addEventListener('change', () => savePref({ alertStop: el.prefAlertStop.checked }));
+      // Main keeps the limit inside 50–100 °C and answers with what it saved.
+      el.prefAlertTemp.addEventListener('change', () => {
+        const n = Number(el.prefAlertTemp.value);
+        if (Number.isFinite(n) && el.prefAlertTemp.value !== '') savePref({ alertTempC: n });
+      });
+    }
     el.updateBarBtn.addEventListener('click', () => { if (api.installUpdate) api.installUpdate(); });
     el.btnCheckUpdate.addEventListener('click', () => {
       if (updateReady) { if (api.installUpdate) api.installUpdate(); return; }
@@ -1154,20 +1490,51 @@
     document.querySelectorAll('[data-tab]').forEach((t) =>
       t.addEventListener('click', () => goTab(t.getAttribute('data-tab'))));
     // Settings gear + Logs toggle back to the last tab
+    // The theme switches at once; main saves it and darkens or lightens the
+    // title bar to match.
+    if (el.btnTheme) el.btnTheme.addEventListener('click', () => {
+      const light = !state.lightTheme;
+      applyTheme(light);
+      savePref({ lightTheme: light });
+    });
     el.btnSettings.addEventListener('click', () => {
       state.view = state.view === 'settings' ? state.returnTab : 'settings';
       renderView();
     });
     el.btnLogs.addEventListener('click', () => {
-      state.view = state.view === 'logs' ? state.returnTab : 'logs';
-      renderView();
+      // On the log: close it. Anywhere else, the payouts included: show the log.
+      if (state.view === 'logs' && !payoutsShown) state.view = state.returnTab;
+      else state.view = 'logs';
+      setPayoutsShown(false);
     });
+    if (el.btnPayouts) el.btnPayouts.addEventListener('click', () => setPayoutsShown(!payoutsShown));
+    if (el.poHist) el.poHist.querySelectorAll('[data-hist]').forEach((btn) => btn.addEventListener('click', () => {
+      histMode = btn.getAttribute('data-hist') === 'week' ? 'week' : 'day';
+      renderHistory();
+    }));
+    // Footer SHOW PAYOUTS: straight to the payout list, and CLOSE PAYOUTS back.
+    if (el.btnShowPayouts) {
+      el.btnShowPayouts.addEventListener('click', () => {
+        if (state.view === 'logs' && payoutsShown) {
+          state.view = state.returnTab;
+          setPayoutsShown(false);
+        } else {
+          state.view = 'logs';
+          setPayoutsShown(true);
+        }
+      });
+    }
     document.querySelectorAll('[data-back]').forEach((b) =>
       b.addEventListener('click', () => { state.view = state.returnTab; renderView(); }));
 
     // Compute-mode segmented control
     el.modeSeg.querySelectorAll('[data-mode]').forEach((b) =>
-      b.addEventListener('click', () => setMode(b.getAttribute('data-mode'))));
+      b.addEventListener('click', () => {
+        const m = b.getAttribute('data-mode');
+        if (m === state.mode) return;
+        setMode(m);
+        applyModeLive();
+      }));
 
     // START LLM buttons (chat/api stopped states)
     document.querySelectorAll('[data-start-llm]').forEach((b) =>
@@ -1235,7 +1602,8 @@
     el.setPool.addEventListener('change', () => {
       renderPoolName();
       const { pool } = poolChoice();
-      if (pool === state.pool) return;
+      // Another server on the same pool: the run restarts on it all the same.
+      if (pool === state.pool) { scheduleRestart('pool server'); return; }
       state.pool = pool;
       resetBalance();
       refreshBalance();
@@ -1243,12 +1611,14 @@
       state.xmrUsd = null;
       renderCpuRow();
       refreshXmrBalance();
+      scheduleRestart('pool');
     });
     el.setCpuThreads.addEventListener('change', () => {
       state.cpuThreads = Number(el.setCpuThreads.value) || 0;
       renderCpuSettings();
       // Auto can mean off, which the Mine tab says.
       renderCpuRow();
+      scheduleRestart('CPU threads');
     });
     el.apiLanUrl.addEventListener('click', () => {
       if (api.copyText) api.copyText(el.apiLanUrl.textContent);

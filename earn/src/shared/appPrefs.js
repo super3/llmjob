@@ -20,7 +20,31 @@ const DEFAULT_PREFS = Object.freeze({
   // The one-time "still running in the tray" notice has been shown. Not a
   // setting the user sees.
   trayHintShown: false,
+  // The light look by default; the sun/moon button by the Settings gear
+  // switches to the dark theme (theme.css) and back.
+  lightTheme: true,
+  // Alerts (Settings → Alerts): a notification when the GPU stays hotter than
+  // alertTempC, and when mining stops or stalls without the user pressing STOP.
+  alertHot: true,
+  alertTempC: 80,
+  alertStop: true,
+  // The $/day on the mining card: earnings (false) or earnings minus the
+  // electricity the GPU draws (true), at elecPrice dollars per kWh.
+  profitAfterPower: false,
+  elecPrice: 0.12,
 });
+
+// The temperature limit's range, in °C. Below 50 every card would alert at
+// idle; above 100 the card has already throttled itself long before.
+const ALERT_TEMP_MIN = 50;
+const ALERT_TEMP_MAX = 100;
+
+// Each number preference's range and how many decimals it keeps. Electricity
+// is dollars per kWh: free (0) up to 5 dollars, to a tenth of a cent.
+const NUMBER_PREFS = {
+  alertTempC: { min: ALERT_TEMP_MIN, max: ALERT_TEMP_MAX, decimals: 0 },
+  elecPrice: { min: 0, max: 5, decimals: 3 },
+};
 
 // The computer counts as idle after this long without keyboard or mouse input.
 const IDLE_AFTER_SEC = 5 * 60;
@@ -28,13 +52,22 @@ const IDLE_AFTER_SEC = 5 * 60;
 // seconds of someone coming back.
 const IDLE_POLL_MS = 2000;
 
-// Every known preference as a boolean, from whatever was saved: a missing,
-// mistyped or hand-edited value falls back to its default.
+// Every known preference from whatever was saved: a missing, mistyped or
+// hand-edited value falls back to its default. All are booleans except the
+// numbers in NUMBER_PREFS, each kept inside its range.
 function normalizePrefs(raw) {
   const saved = raw && typeof raw === 'object' ? raw : {};
   const prefs = {};
   for (const key of Object.keys(DEFAULT_PREFS)) {
-    prefs[key] = typeof saved[key] === 'boolean' ? saved[key] : DEFAULT_PREFS[key];
+    if (typeof DEFAULT_PREFS[key] === 'number') {
+      const r = NUMBER_PREFS[key];
+      const k = Math.pow(10, r.decimals);
+      const n = Math.round(Number(saved[key]) * k) / k;
+      prefs[key] = Number.isFinite(n) && saved[key] !== null && saved[key] !== '' && typeof saved[key] !== 'boolean'
+        ? Math.min(r.max, Math.max(r.min, n)) : DEFAULT_PREFS[key];
+    } else {
+      prefs[key] = typeof saved[key] === 'boolean' ? saved[key] : DEFAULT_PREFS[key];
+    }
   }
   return prefs;
 }
@@ -51,4 +84,4 @@ function idleAction(idleState, paused) {
   return null;
 }
 
-module.exports = { DEFAULT_PREFS, IDLE_AFTER_SEC, IDLE_POLL_MS, normalizePrefs, idleAction };
+module.exports = { DEFAULT_PREFS, ALERT_TEMP_MIN, ALERT_TEMP_MAX, IDLE_AFTER_SEC, IDLE_POLL_MS, normalizePrefs, idleAction };

@@ -12,6 +12,7 @@ const {
   buildBalanceUrl, parseBalance, buildPoolStatsUrl, parsePoolPriceUsd, buildKryptexBalanceUrl, parseKryptexBalance,
   buildChainAddressUrl, parseChainReceived, withChainPaid, OLD_POOL_BASE, sumBalances,
 } = require('../shared/balance');
+const { buildPayoutsUrl, parsePayoutsPage, summarizePayouts } = require('../shared/payouts');
 const { isValidAddress } = require('../shared/address');
 const { checkXmrAddress } = require('../shared/xmr/address');
 
@@ -80,4 +81,32 @@ async function fetchXmrBalance(address, pool) {
   return parseBalance(json, price == null ? undefined : price, { units: XMR.coinUnits, absentIsZero: true });
 }
 
-module.exports = { fetchBalance, fetchXmrBalance };
+// Every payout the address has received, from the chain, newest first. Walks
+// prlscan's pages until there is no next one, up to `maxPages` (100 a page).
+// Resolves { payouts, total, priceUsd, totalUsd, partial } or { error }.
+// `partial` is true when a page after the first failed or the cap was hit, so
+// the list is the newest ones only.
+async function fetchPayouts(address, priceUsd, opts = {}) {
+  if (!isValidAddress(address)) return { error: 'Enter a valid Pearl address first.' };
+  const maxPages = opts.maxPages || 50;
+  const a = String(address).trim();
+  const all = [];
+  let cursor = null;
+  let partial = false;
+  for (let page = 0; page < maxPages; page++) {
+    const json = await Promise.resolve().then(() => getJson(buildPayoutsUrl(a, cursor))).catch(() => null);
+    const parsed = parsePayoutsPage(json);
+    if (!parsed) {
+      if (page === 0) return { error: 'Could not reach prlscan.com to read your payouts. Check your connection.' };
+      partial = true;
+      break;
+    }
+    all.push(...parsed.payouts);
+    cursor = parsed.next;
+    if (!cursor) break;
+    if (page === maxPages - 1) partial = true;
+  }
+  return Object.assign(summarizePayouts(all, priceUsd), { partial });
+}
+
+module.exports = { fetchBalance, fetchXmrBalance, fetchPayouts };

@@ -19,6 +19,7 @@ jest.mock('electron', () => {
     const hooks = {};
     const w = {
       loadFile: jest.fn(),
+      setBackgroundColor: jest.fn(),
       show: jest.fn(),
       hide: jest.fn(),
       focus: jest.fn(),
@@ -98,6 +99,7 @@ jest.mock('electron', () => {
     },
     shell: { openExternal: jest.fn(() => Promise.resolve()), openPath: jest.fn(() => Promise.resolve('')) },
     crashReporter: { start: jest.fn() },
+    nativeTheme: { themeSource: 'system' },
     dialog: { showMessageBox: jest.fn(() => Promise.resolve({ response: 1 })) },
     clipboard: { writeText: jest.fn() },
     _handlers: handlers,
@@ -2154,6 +2156,65 @@ describe('mining', () => {
     expect([kx.endpoint, hm.endpoint]).toEqual(['prl-eu.kryptex.network:7048', 'us2.pearl.herominers.com:1200']);
     expect(hm.usd).toBeGreaterThan(1);
     expect(kx.usd / hm.usd).toBeCloseTo(0.97, 2);
+  });
+
+  // Board power and fan speed come from nvidia-smi on the stats ticker, for the
+  // cards that are mining only: an idle second card is not spending on Pearl.
+  it('sends the mining cards power and fastest fan with the stats', async () => {
+    const ctx = await boot();
+    ctx.probe.detectGpuSensors = jest.fn(() => Promise.resolve({ 0: { power: 200, fan: 65 }, 1: { power: 30, fan: 90 } }));
+    ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+    await flush();
+    const miner = ctx.PearlEngine.instances[0];
+    miner.emit('event', { type: 'status', gpuIndex: 0, hashrate: 160, gpu: 'RTX 5070' });
+    ctx.interval(1000).fn();
+    await flush();
+    ctx.interval(1000).fn();
+    const last = ctx.sent('miner:stats').slice(-1)[0];
+    expect(ctx.probe.detectGpuSensors).toHaveBeenCalled();
+    expect(last).toMatchObject({ power: 200, fan: 65 });
+  });
+
+  it('sends no power or fan when nvidia-smi has none', async () => {
+    const ctx = await boot();
+    ctx.probe.detectGpuSensors = jest.fn(() => Promise.resolve({}));
+    ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+    await flush();
+    ctx.PearlEngine.instances[0].emit('event', { type: 'status', gpuIndex: 0, hashrate: 160 });
+    ctx.interval(1000).fn();
+    await flush();
+    ctx.interval(1000).fn();
+    expect(ctx.sent('miner:stats').slice(-1)[0]).toMatchObject({ power: null, fan: null });
+  });
+
+  // Settings → Alerts: a miner that fails says so with a Windows notification,
+  // which opens the window when clicked.
+  it('notifies when mining fails, unless the alert is off', async () => {
+    const ctx = await boot();
+    ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+    await flush();
+    ctx.PearlEngine.instances[0].emit('error', new Error('no CUDA device'));
+    const toasts = ctx.electron.Notification.mock.calls.map((c) => c[0]);
+    expect(toasts).toContainEqual({ title: 'Mining stopped', body: 'could not start mining: no CUDA device' });
+    expect(ctx.sent('miner:log').some((l) => l.level === 'warn' && /^Mining stopped: /.test(l.line))).toBe(true);
+
+    const quiet = await boot();
+    await quiet.invoke('prefs:set', { alertStop: false });
+    quiet.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+    await flush();
+    quiet.PearlEngine.instances[0].emit('error', new Error('no CUDA device'));
+    expect(quiet.electron.Notification.mock.calls.map((c) => c[0].title)).not.toContain('Mining stopped');
+  });
+
+  it('sends the daily estimate as a number beside its label', async () => {
+    const ctx = await boot();
+    ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+    await flush();
+    ctx.PearlEngine.instances[0].emit('event', { type: 'status', gpuIndex: 0, hashrate: 300, gpu: 'RTX 4090' });
+    ctx.interval(1000).fn();
+    const last = ctx.sent('miner:stats').slice(-1)[0];
+    expect(typeof last.estDayUsd).toBe('number');
+    expect(last.estDay).toBe('$' + last.estDayUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   });
 
   // The device label names every card that is mining. One name for two working
@@ -4315,9 +4376,24 @@ describe('starting with the computer', () => {
 
   it('reports the defaults, and an empty change leaves them alone', async () => {
     const ctx = await boot();
-    const defaults = { closeToTray: true, runAtStartup: false, mineWhenIdle: false, trayHintShown: false };
+    const defaults = { closeToTray: true, runAtStartup: false, mineWhenIdle: false, trayHintShown: false, lightTheme: true, alertHot: true, alertTempC: 80, alertStop: true, profitAfterPower: false, elecPrice: 0.12 };
     expect(await ctx.invoke('prefs:get')).toEqual(defaults);
     expect(await ctx.invoke('prefs:set')).toEqual(defaults);
+  });
+
+  // The light look by default. The header's theme button saves lightTheme, and
+  // the title bar and the window's background follow it at once.
+  it('opens light, and switches the title bar and background with the theme button', async () => {
+    const ctx = await boot();
+    expect(ctx.electron.nativeTheme.themeSource).toBe('light');
+    expect(ctx.electron.BrowserWindow.mock.calls[0][0].backgroundColor).toBe('#fcfcfb');
+    const saved = await ctx.invoke('prefs:set', { lightTheme: false });
+    expect(saved.lightTheme).toBe(false);
+    expect(ctx.electron.nativeTheme.themeSource).toBe('dark');
+    expect(ctx.win().setBackgroundColor).toHaveBeenLastCalledWith('#0b0d12');
+    await ctx.invoke('prefs:set', { lightTheme: true });
+    expect(ctx.electron.nativeTheme.themeSource).toBe('light');
+    expect(ctx.win().setBackgroundColor).toHaveBeenLastCalledWith('#fcfcfb');
   });
 
   it('on Windows, sets a login item that starts the app hidden', async () => {

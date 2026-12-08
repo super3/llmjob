@@ -241,6 +241,70 @@ describe('boot with the full bridge', () => {
   // Another server on the same pool keeps it. The pool doesn't change while
   // mining: the change would wait for the next START, and the balance would
   // show a pool that isn't mining.
+  // A pool picked while mining applies by itself. Two seconds after
+  // the change the run stops, and three seconds later it starts on the new pool.
+  // A compute mode picked while running goes to main at once, as the
+  // same START with the new mode; main stops or starts the LLM or the miner.
+  it('applies a compute mode picked while running, at once', async () => {
+    const { api } = makeFullApi();
+    api.getSettings.mockResolvedValue({ address: ADDR, worker: 'w1', region: 'eu', regionSaved: true, pool: 'kryptex', mode: 'auto' });
+    await boot({ api });
+    click(document.querySelector('[data-mode="mining"]'));
+    expect(api.startMiner).not.toHaveBeenCalled(); // not running: it waits for START
+    click($('btn-start'));
+    expect(api.startMiner).toHaveBeenCalledTimes(1);
+    click(document.querySelector('[data-mode="auto"]'));
+    expect(api.startMiner).toHaveBeenCalledTimes(2);
+    expect(api.startMiner).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'auto' }));
+    expect($('log-term').textContent).toContain('compute mode: Auto, applying now');
+    click(document.querySelector('[data-mode="auto"]')); // the mode it already has
+    expect(api.startMiner).toHaveBeenCalledTimes(2);
+    click(document.querySelector('[data-mode="llm"]'));
+    expect(api.startMiner).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'llm' }));
+    // No STOP and START in between: the run goes on.
+    expect(api.stopMiner).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(6000);
+    expect(api.stopMiner).not.toHaveBeenCalled();
+  });
+
+  it('restarts mining on a pool picked while it runs', async () => {
+    const { api } = makeFullApi();
+    api.getSettings.mockResolvedValue({ address: ADDR, worker: 'w1', region: 'eu', regionSaved: true, pool: 'kryptex' });
+    await boot({ api });
+    click($('btn-start'));
+    expect(api.startMiner).toHaveBeenCalledTimes(1);
+    $('set-pool').value = 'herominers:eu1';
+    $('set-pool').dispatchEvent(new window.Event('change', { bubbles: true }));
+    jest.advanceTimersByTime(1900);
+    expect(api.stopMiner).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(100);
+    expect(api.stopMiner).toHaveBeenCalledTimes(1);
+    expect($('log-term').textContent).toContain('settings changed (pool): restarting mining');
+    jest.advanceTimersByTime(3000);
+    expect(api.startMiner).toHaveBeenCalledTimes(2);
+    expect(api.startMiner).toHaveBeenLastCalledWith(expect.objectContaining({ pool: 'herominers', region: 'eu1' }));
+  });
+
+  it('does not restart when the pool is put back before it applies, or when stopped', async () => {
+    const { api } = makeFullApi();
+    api.getSettings.mockResolvedValue({ address: ADDR, worker: 'w1', region: 'eu', regionSaved: true, pool: 'kryptex' });
+    await boot({ api });
+    const pick = (value) => {
+      $('set-pool').value = value;
+      $('set-pool').dispatchEvent(new window.Event('change', { bubbles: true }));
+    };
+    click($('btn-start'));
+    pick('herominers:eu1');
+    pick('kryptex:eu');
+    jest.advanceTimersByTime(6000);
+    expect(api.stopMiner).not.toHaveBeenCalled();
+    expect(api.startMiner).toHaveBeenCalledTimes(1);
+    click($('btn-stop'));
+    pick('herominers:eu1');
+    jest.advanceTimersByTime(6000);
+    expect(api.startMiner).toHaveBeenCalledTimes(1);
+  });
+
   it('picks one pool and server, and reads the balance from that pool', async () => {
     const { api } = makeFullApi();
     api.getSettings.mockResolvedValue({ address: ADDR, worker: 'w1', region: 'eu', regionSaved: true, pool: 'kryptex' });
@@ -275,7 +339,8 @@ describe('boot with the full bridge', () => {
 
     click($('btn-start'));
     expect(api.startMiner).toHaveBeenCalledWith(expect.objectContaining({ pool: 'kryptex', region: 'us' }));
-    expect($('set-pool').disabled).toBe(true);
+    // The pool stays editable while mining (a change restarts the run).
+    expect($('set-pool').disabled).toBe(false);
     click($('btn-stop'));
     expect($('set-pool').disabled).toBe(false);
   });
@@ -627,6 +692,13 @@ describe('boot with the full bridge', () => {
     // detected one is a startup guess that can name a different card entirely
     // (issue #226).
     expect($('device-label').textContent).toBe('gpu-live'); // no temp reported yet → bare name
+    // No power or fan reading yet: dashes, not zeros.
+    expect([$('gpu-power').textContent, $('gpu-fan').textContent]).toEqual(['—', '—']);
+    cbs.stats({ total: '135.7', acceptedLabel: '34', uptime: '5m 00s', estDay: '$0.42', gpu: 'gpu-live', temp: 0, points: [1, 2, 3], power: 199.99, fan: 65 });
+    expect([$('gpu-power').textContent, $('gpu-fan').textContent]).toEqual(['200 W', '65%']);
+    // A laptop card has no fan reading; its power still shows.
+    cbs.stats({ total: '1.2', acceptedLabel: '34', uptime: '5m 00s', estDay: '$0.42', gpu: 'gpu-live', temp: 0, points: [1, 2, 3], power: 95, fan: null });
+    expect([$('gpu-power').textContent, $('gpu-fan').textContent]).toEqual(['95 W', '—']);
     expect($('mk-line').getAttribute('d')).toMatch(/^M0 .* L480 /);
     // Once the engine reports a core temperature it rides alongside the name, so
     // a rig that keeps crashing can be checked for heat without nvidia-smi.
@@ -677,8 +749,8 @@ describe('boot with the full bridge', () => {
     expect($('engine-status').classList.contains('err')).toBe(true);
     cbs.engine({ phase: 'error' });
     expect($('engine-status').textContent).toMatch(/Engine setup failed/);
-    // main-process stop resets the dashboard, and unlocks the pool
-    expect($('set-pool').disabled).toBe(true);
+    // main-process stop resets the dashboard; the pool is never locked
+    expect($('set-pool').disabled).toBe(false);
     cbs.stopped();
     expect($('set-pool').disabled).toBe(false);
     expect($('btn-start').hidden).toBe(false);
@@ -1687,6 +1759,105 @@ describe('Background settings: tray, start with the computer, idle-only', () => 
     expect($('pref-idle').checked).toBe(true);
   });
 
+  // The sun/moon button by the gear: dark is theme.css on top of the original
+  // light sheet, so light switches that sheet off. Saved through main.
+  it('switches between the dark and light themes and saves the choice', async () => {
+    // The page's <head> is not loaded here; the theme's <link> lives there.
+    if (!document.getElementById('theme-dark')) {
+      const link = document.createElement('link');
+      link.id = 'theme-dark';
+      document.head.appendChild(link);
+    }
+    const { api, cbs } = makeFullApi();
+    withPrefs(api, cbs, { closeToTray: true, runAtStartup: false, mineWhenIdle: false, lightTheme: false });
+    await boot({ api });
+    await flush();
+    expect($('theme-dark').disabled).toBe(false);
+    expect($('btn-theme').title).toBe('Switch to light theme');
+    click($('btn-theme'));
+    expect($('theme-dark').disabled).toBe(true);
+    expect(document.documentElement.classList.contains('light')).toBe(true);
+    expect($('btn-theme').title).toBe('Switch to dark theme');
+    expect(api.setPrefs).toHaveBeenLastCalledWith({ lightTheme: true });
+    await flush();
+    click($('btn-theme'));
+    expect($('theme-dark').disabled).toBe(false);
+    expect(api.setPrefs).toHaveBeenLastCalledWith({ lightTheme: false });
+  });
+
+  it('opens in the light theme when that was saved', async () => {
+    // The page's <head> is not loaded here; the theme's <link> lives there.
+    if (!document.getElementById('theme-dark')) {
+      const link = document.createElement('link');
+      link.id = 'theme-dark';
+      document.head.appendChild(link);
+    }
+    const { api, cbs } = makeFullApi();
+    withPrefs(api, cbs, { closeToTray: true, runAtStartup: false, mineWhenIdle: false, lightTheme: true });
+    await boot({ api });
+    await flush();
+    expect($('theme-dark').disabled).toBe(true);
+    expect($('btn-theme').title).toBe('Switch to dark theme');
+  });
+
+  it('shows the alert settings and saves each change', async () => {
+    const { api, cbs } = makeFullApi();
+    withPrefs(api, cbs, { closeToTray: true, runAtStartup: false, mineWhenIdle: false, alertHot: true, alertTempC: 85, alertStop: false });
+    await boot({ api });
+    await flush();
+    expect($('pref-alert-hot').checked).toBe(true);
+    expect($('pref-alert-temp').value).toBe('85');
+    expect($('pref-alert-stop').checked).toBe(false);
+    $('pref-alert-temp').value = '78';
+    $('pref-alert-temp').dispatchEvent(new window.Event('change'));
+    expect(api.setPrefs).toHaveBeenLastCalledWith({ alertTempC: 78 });
+    $('pref-alert-hot').checked = false;
+    $('pref-alert-hot').dispatchEvent(new window.Event('change'));
+    expect(api.setPrefs).toHaveBeenLastCalledWith({ alertHot: false });
+    expect($('pref-alert-temp').disabled).toBe(true);
+    $('pref-alert-stop').checked = true;
+    $('pref-alert-stop').dispatchEvent(new window.Event('change'));
+    expect(api.setPrefs).toHaveBeenLastCalledWith({ alertStop: true });
+  });
+
+  // Settings → Earnings: the $/day as earnings, or minus the GPU's power for a day.
+  it('shows earnings or profit after power, and saves the choice and the price', async () => {
+    const { api, cbs } = makeFullApi();
+    withPrefs(api, cbs, { closeToTray: true, runAtStartup: false, mineWhenIdle: false, profitAfterPower: false, elecPrice: 0.12 });
+    await boot({ api });
+    await flush();
+    setInput($('addr-input'), ADDR);
+    click($('btn-start'));
+    const frame = { total: '135.7', acceptedLabel: '1', uptime: '1m', estDay: '$1.83', estDayUsd: 1.83, points: [1, 2], power: 200, fan: 60 };
+    cbs.stats(frame);
+    expect($('estday').textContent).toBe('$1.83');
+    expect($('estday-label').textContent).toBe('per day');
+
+    // 200 W for 24 h is 4.8 kWh: $0.576 at $0.12.
+    click(document.querySelector('[data-profit="net"]'));
+    expect(api.setPrefs).toHaveBeenLastCalledWith({ profitAfterPower: true });
+    expect($('estday').textContent).toBe('$1.25');
+    expect($('estday-label').textContent).toBe('profit / day');
+    expect($('estday').title).toBe('Earnings $1.83 − power $0.58 (200 W for 24 h at $0.12/kWh)');
+
+    // Costlier power than it earns: a loss, in red.
+    $('pref-elec').value = '0.5';
+    $('pref-elec').dispatchEvent(new window.Event('change'));
+    expect(api.setPrefs).toHaveBeenLastCalledWith({ elecPrice: 0.5 });
+    expect($('estday').textContent).toBe('-$0.57');
+    expect($('estday').classList.contains('loss')).toBe(true);
+
+    // No power reading: nothing to take off, and the tooltip says so.
+    cbs.stats(Object.assign({}, frame, { power: null }));
+    expect($('estday').textContent).toBe('$1.83');
+    expect($('estday').title).toMatch(/No power reading/);
+
+    click(document.querySelector('[data-profit="gross"]'));
+    cbs.stats(frame);
+    expect($('estday').textContent).toBe('$1.83');
+    expect($('estday').classList.contains('loss')).toBe(false);
+  });
+
   // A dev run, or Linux outside an AppImage, cannot start with the computer.
   // Main says so, and the switch goes back off.
   it('shows what main says holds, not just what was clicked', async () => {
@@ -1868,9 +2039,9 @@ describe('CPU mining', () => {
 
     click($('btn-start'));
     expect(api.startMiner).toHaveBeenCalledWith(expect.objectContaining({ cpuMining: true, xmrAddress: XMR_ADDR, cpuThreads: 3 }));
-    // Locked while mining: the settings ride on the START.
-    expect($('set-xmr').disabled).toBe(true);
-    expect($('set-cpu-threads').disabled).toBe(true);
+    // Still editable while mining; a change restarts the run.
+    expect($('set-xmr').disabled).toBe(false);
+    expect($('set-cpu-threads').disabled).toBe(false);
     expect($('cpu-meta').textContent).toBe('Starting…');
     expect($('cpu-dot').className).toBe('dot2');
 
@@ -2173,5 +2344,224 @@ describe('a saved Kryptex account', () => {
     expect($('addr-error').hidden).toBe(true);
     expect($('addr-error').classList.contains('wrap')).toBe(false);
     expect($('btn-start').disabled).toBe(false);
+  });
+});
+
+// ── Logs → Show Payouts ───────────────────────────────────────────
+describe('Logs → Show Payouts', () => {
+  const T1 = Date.parse('2026-12-06T18:12:19Z');
+  const T2 = Date.parse('2026-12-05T23:07:40Z');
+  const local = (ms) => new Date(ms).toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+
+  async function openPayouts(result) {
+    const { api } = makeFullApi();
+    api.getPayouts = jest.fn().mockResolvedValue(result);
+    await boot({ api });
+    // The log has no payouts link of its own; the list opens from the main page.
+    click($('btn-logs'));
+    expect($('btn-payouts').hidden).toBe(true);
+    click($('btn-logs'));
+    click($('btn-show-payouts'));
+    expect($('btn-payouts').hidden).toBe(false);
+    await flush();
+    return api;
+  }
+
+  it('swaps the log for every payout, newest first, in local time with the total', async () => {
+    const api = await openPayouts({
+      payouts: [
+        { txid: 'e9cbaaaaaaaaaaaa', time: T1, prl: 1.02591332, height: 153459, label: null, confirmed: true },
+        { txid: 'b953bbbbbbbbbbbb', time: T2, prl: 1.0028788, height: 153122, label: 'Hero Miners payout', confirmed: true },
+      ],
+      total: 2.02879212, priceUsd: 2, totalUsd: 4.05758424, partial: false,
+    });
+    expect(api.getPayouts).toHaveBeenCalledWith(ADDR);
+    expect($('log-term').hidden).toBe(true);
+    expect($('payouts-view').hidden).toBe(false);
+    expect($('payouts-label').textContent).toBe('Show Logs');
+    expect($('logs-title').textContent).toBe('Payouts');
+    expect($('payouts-sum').textContent).toContain('2 payouts');
+    expect($('payouts-sum').textContent).toContain('2.0288 PRL');
+    const rows = document.querySelectorAll('.po-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain(local(T1));
+    expect(rows[0].textContent).toContain('+1.0259 PRL');
+    expect(rows[0].textContent).toContain('≈ $2.05');
+    expect(rows[1].textContent).toContain(local(T2));
+    expect(rows[1].textContent).toContain('Hero Miners payout · block 153122');
+
+    // The transaction id copies on a click.
+    click(rows[1].querySelector('.po-sub'));
+    expect(api.copyText).toHaveBeenCalledWith('b953bbbbbbbbbbbb');
+
+    // And back to the log.
+    click($('btn-payouts'));
+    expect($('log-term').hidden).toBe(false);
+    expect($('payouts-view').hidden).toBe(true);
+    expect($('payouts-label').textContent).toBe('Show Payouts');
+    expect($('btn-payouts').hidden).toBe(true);
+  });
+
+  // The earnings history over the list: PRL per local day for 14 days, or per
+  // week (from Monday) for 12, ending today. Built from the same payouts.
+  it('charts PRL received per day and per week', async () => {
+    const at = (m, d, h) => new Date(2026, m, d, h).getTime();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(at(11, 7, 12)); // Monday 7 December
+    try {
+      await openPayouts({
+        payouts: [
+          { txid: 'a1', time: at(11, 6, 20), prl: 0.5, height: 3, label: null, confirmed: true },
+          { txid: 'a2', time: at(11, 6, 10), prl: 1, height: 2, label: null, confirmed: true },
+          { txid: 'a3', time: at(11, 1, 9), prl: 2, height: 1, label: null, confirmed: true },
+          { txid: 'a4', time: at(10, 7, 9), prl: 2, height: 0, label: null, confirmed: true },
+        ],
+        total: 5.5, priceUsd: 2, totalUsd: 11, partial: false,
+      });
+      expect($('po-hist').hidden).toBe(false);
+      let bars = document.querySelectorAll('.po-bar');
+      expect(bars).toHaveLength(14);
+      expect($('po-hist-title').textContent).toBe('Last 14 days · 3.5000 PRL ≈ $7.00');
+      // Today has nothing yet; yesterday's two payouts make one bar, 1.5 of the 2.0 peak.
+      expect(bars[13].classList.contains('zero')).toBe(true);
+      expect(bars[12].style.height).toBe('75%');
+      expect(bars[12].title).toContain('1.5000 PRL (2 payouts)');
+      expect($('po-hist-to').textContent).toBe('today');
+
+      click(document.querySelector('[data-hist="week"]'));
+      bars = document.querySelectorAll('.po-bar');
+      expect(bars).toHaveLength(12);
+      expect($('po-hist-title').textContent).toBe('Last 12 weeks · 5.5000 PRL ≈ $11.00');
+      expect(document.querySelector('[data-hist="week"]').classList.contains('active')).toBe(true);
+      expect($('po-hist-to').textContent).toBe('this week');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('hides the history when there is nothing to chart', async () => {
+    await openPayouts({ payouts: [], total: 0, priceUsd: null, totalUsd: null, partial: false });
+    expect($('po-hist').hidden).toBe(true);
+  });
+
+  it('says when there are no payouts yet', async () => {
+    await openPayouts({ payouts: [], total: 0, priceUsd: null, totalUsd: null, partial: false });
+    expect($('payouts-list').textContent).toMatch(/No payouts to this address yet/);
+  });
+
+  it('shows the error main sends', async () => {
+    await openPayouts({ error: 'Could not reach prlscan.com to read your payouts. Check your connection.' });
+    expect($('payouts-list').querySelector('.payouts-msg.error').textContent).toMatch(/prlscan/);
+  });
+});
+
+// ── Total Mined over Unpaid Balance ────────────────────────────────
+describe('Total Mined and Unpaid Balance', () => {
+  async function bootWith(balance) {
+    const { api } = makeFullApi();
+    api.getBalance = jest.fn().mockResolvedValue(balance);
+    await boot({ api });
+    jest.advanceTimersByTime(1000);
+    await flush();
+  }
+
+  it('shows everything earned as Total Mined and the unpaid part as Unpaid Balance, each in dollars', async () => {
+    await bootWith({ pending: 0.72697771, paid: 2.02879212, earned: 2.75576983, usd: 3.858 });
+    const meta = $('balance-meta').textContent.replace(/\s+/g, ' ');
+    expect(meta).toContain('Total Mined 2.756PRL ≈ $3.86');
+    expect(meta).toContain('Unpaid Balance 0.727PRL ≈ $1.02');
+    // The original's single "Balance 2.756 PRL" line is gone.
+    expect(meta.trim().startsWith('Balance')).toBe(false);
+  });
+
+  it('Unpaid Balance is zero, and $0.00, before anything is earned', async () => {
+    await bootWith({ pending: 0, paid: 0, earned: 0, usd: 0 });
+    expect($('balance-current').textContent).toBe('0.000');
+    expect($('balance-current-usd').textContent).toBe('≈ $0.00');
+  });
+
+  it('drops the dollars when there is no price', async () => {
+    await bootWith({ pending: 1, paid: 1, earned: 2, usd: null });
+    expect($('balance-current').textContent).toBe('1.000');
+    expect($('balance-current-usd').textContent).toBe('');
+  });
+});
+
+// ── SHOW PAYOUTS in the footer, above VIEW LOGS ───────────────────
+describe('footer SHOW PAYOUTS', () => {
+  async function bootWithPayouts() {
+    const { api } = makeFullApi();
+    api.getPayouts = jest.fn().mockResolvedValue({
+      payouts: [{ txid: 'e9cb', time: Date.parse('2026-12-06T18:12:19Z'), prl: 1.02591332, height: 153459, label: null, confirmed: true }],
+      total: 1.02591332, priceUsd: null, totalUsd: null, partial: false,
+    });
+    await boot({ api });
+    return api;
+  }
+
+  it('sits above VIEW LOGS on the main screen', async () => {
+    await bootWithPayouts();
+    const links = [...document.querySelectorAll('.foot-left .foot-link')].map((e) => e.id);
+    expect(links).toEqual(['btn-show-payouts', 'btn-logs']);
+    expect($('btn-show-payouts').textContent).toBe('SHOW PAYOUTS');
+  });
+
+  it('opens the payout list in one click, and CLOSE PAYOUTS goes back', async () => {
+    const api = await bootWithPayouts();
+    click($('btn-show-payouts'));
+    await flush();
+    expect($('view-logs').hidden).toBe(false);
+    expect($('view-mine').hidden).toBe(true);
+    expect($('payouts-view').hidden).toBe(false);
+    expect($('log-term').hidden).toBe(true);
+    expect(api.getPayouts).toHaveBeenCalledWith(ADDR);
+    expect(document.querySelectorAll('.po-row')).toHaveLength(1);
+    expect($('btn-show-payouts').textContent).toBe('CLOSE PAYOUTS');
+    expect($('btn-logs').textContent).toBe('VIEW LOGS');
+
+    click($('btn-show-payouts'));
+    expect($('view-mine').hidden).toBe(false);
+    expect($('btn-show-payouts').textContent).toBe('SHOW PAYOUTS');
+  });
+
+  it('VIEW LOGS from the payout list switches to the log, then CLOSE LOGS goes back', async () => {
+    await bootWithPayouts();
+    click($('btn-show-payouts'));
+    await flush();
+    click($('btn-logs'));
+    expect($('view-logs').hidden).toBe(false);
+    expect($('log-term').hidden).toBe(false);
+    expect($('payouts-view').hidden).toBe(true);
+    expect($('btn-logs').textContent).toBe('CLOSE LOGS');
+    expect($('btn-show-payouts').textContent).toBe('SHOW PAYOUTS');
+    click($('btn-logs'));
+    expect($('view-mine').hidden).toBe(false);
+  });
+});
+
+describe('footer SHOW PAYOUTS is only on the main page', () => {
+  it('hides on Chat, API, Settings and the log, and comes back on the main page', async () => {
+    const { api } = makeFullApi();
+    api.getPayouts = jest.fn().mockResolvedValue({ payouts: [], total: 0, priceUsd: null, totalUsd: null, partial: false });
+    await boot({ api });
+    expect($('btn-show-payouts').hidden).toBe(false);
+    click($('tab-chat'));
+    expect($('btn-show-payouts').hidden).toBe(true);
+    click($('tab-api'));
+    expect($('btn-show-payouts').hidden).toBe(true);
+    click($('btn-settings'));
+    expect($('btn-show-payouts').hidden).toBe(true);
+    click($('tab-mine'));
+    expect($('btn-show-payouts').hidden).toBe(false);
+    click($('btn-logs'));
+    expect($('btn-show-payouts').hidden).toBe(true);
+    click($('btn-logs'));
+    expect($('btn-show-payouts').hidden).toBe(false);
+    // On the payout list it stays, as CLOSE PAYOUTS.
+    click($('btn-show-payouts'));
+    await flush();
+    expect($('btn-show-payouts').hidden).toBe(false);
+    expect($('btn-show-payouts').textContent).toBe('CLOSE PAYOUTS');
   });
 });

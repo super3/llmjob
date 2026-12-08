@@ -45,13 +45,29 @@ function trayIcon() {
   return icon;
 }
 
+// The window's background before the page paints, per theme, so opening it
+// never flashes the other colour.
+const THEME_BG = { dark: '#0b0d12', light: '#fcfcfb' };
+
+// The light look (styles.css) or the dark one (theme.css): the title bar, the native
+// scrollbars and the window background follow. The page switches its own
+// stylesheet; this is the part only the main process can change.
+function applyTheme(light) {
+  const { nativeTheme } = require('electron');
+  if (nativeTheme) nativeTheme.themeSource = light ? 'light' : 'dark';
+  if (win && !win.isDestroyed() && win.setBackgroundColor) win.setBackgroundColor(light ? THEME_BG.light : THEME_BG.dark);
+}
+
 function createWindow() {
+  let light = false;
+  try { light = !!(getPrefs() || {}).lightTheme; } catch (e) { /* prefs unreadable: dark */ }
+  applyTheme(light);
   win = new BrowserWindow({
     width: 620,
     height: 650,
     minWidth: 560,
     minHeight: 560,
-    backgroundColor: '#fcfcfb',
+    backgroundColor: light ? THEME_BG.light : THEME_BG.dark,
     autoHideMenuBar: true,
     show: false,
     title: 'LLMJob Earn',
@@ -237,4 +253,4 @@ share({
   hiddenLaunch: { get: () => hiddenLaunch, set: (v) => { hiddenLaunch = v; } },
 }, {});
 
-module.exports = { TRAY_WAIT_MS, createWindow, showWindow, createTray, confirmTray, fitWindowToContent };
+module.exports = { TRAY_WAIT_MS, applyTheme, createWindow, showWindow, createTray, confirmTray, fitWindowToContent };

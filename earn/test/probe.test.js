@@ -169,6 +169,26 @@ describe('detectMinerGpus', () => {
   });
 });
 
+describe('detectGpuSensors', () => {
+  it('maps card index to board power (W) and fan speed (%)', async () => {
+    execCb(null, '0, 199.99, 65\n1, 88.40, 31\n');
+    expect(await probe.detectGpuSensors()).toEqual({ 0: { power: 199.99, fan: 65 }, 1: { power: 88.4, fan: 31 } });
+    expect(execFile.mock.calls[0][1][0]).toBe('--query-gpu=index,power.draw,fan.speed');
+  });
+
+  // A laptop GPU has no fan of its own to read: its power still shows.
+  it('keeps a card with one reading and drops one with neither', async () => {
+    execCb(null, '0, 95.1, [N/A]\n1, [N/A], [N/A]\n');
+    expect(await probe.detectGpuSensors()).toEqual({ 0: { power: 95.1, fan: null } });
+  });
+
+  it('returns {} on error or output that does not parse', async () => {
+    execCb(new Error('no smi'));
+    expect(await probe.detectGpuSensors()).toEqual({});
+    expect(probe.parseGpuSensors('garbage')).toEqual({});
+  });
+});
+
 describe('detectGpuTemps', () => {
   it('maps card index to degrees', async () => {
     execCb(null, '0, 71\n1, 64\n');

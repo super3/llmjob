@@ -61,13 +61,17 @@ body {
 .app-head { display: flex; align-items: stretch; gap: 22px; margin-bottom: 22px; border-bottom: 1px solid #eceae2; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-weight: 800; font-size: 18px; letter-spacing: -.02em; color: var(--ink); padding: 12px 0; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; }
 .brand.active { border-bottom-color: var(--accent); }
-.brand .bolt { display: inline-flex; width: 26px; height: 26px; border-radius: 7px; background: var(--ink); align-items: center; justify-content: center; }
+.brand .bolt { display: inline-flex; width: 26px; height: 26px; border-radius: 7px; background: #7c3aed; align-items: center; justify-content: center; }
 .tabs { display: flex; gap: 18px; align-items: stretch; }
 .tab { display: inline-flex; align-items: center; padding: 0 2px; font-size: 14px; font-weight: 500; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; transition: color .14s; }
 .tab:hover { color: var(--ink-3); }
 .tab.active { font-weight: 700; color: #0e0f10; border-bottom-color: var(--accent); }
 .head-spacer { flex: 1; }
 .settings-gear { align-self: center; width: 36px; height: 36px; flex: none; border: 1px solid #e3e1d9; background: #fff; border-radius: 9px; color: #6b7077; display: grid; place-items: center; cursor: pointer; transition: border-color .14s, color .14s, background .14s; }
+/* The theme button sits beside the gear and shows one icon at a time. */
+.theme-toggle { margin-right: 8px; }
+.theme-toggle .ic-moon, html.light .theme-toggle .ic-sun { display: none; }
+html.light .theme-toggle .ic-moon { display: block; }
 .settings-gear:hover, .settings-gear.active { border-color: #dbe6fb; color: var(--accent); background: #eff4ff; }
 
 /* field labels */
@@ -78,6 +82,10 @@ body {
 .field-label .meta b { color: var(--ink); font-weight: 600; }
 .field-label .meta .prl { margin-left: 3px; }
 .field-label .meta .usd { color: var(--muted-2); }
+/* Total Mined over Current Mined, right-aligned; the label sits on the bottom line. */
+.field-label .bal-meta { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.45; }
+.field-label .bal-meta[hidden] { display: none; }
+.field-label:has(.bal-meta:not([hidden])) { align-items: flex-end; }
 .field-label .meta.addr-error { color: #dc2626; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 12px; }
 /* The Kryptex note is the whole fix, so it wraps rather than hide its second sentence. */
 .field-label .meta.addr-error.wrap { white-space: normal; text-align: right; }
@@ -117,16 +125,20 @@ input.field-box { user-select: text; }
 /* CHART_PX in renderer.js, which sizes the viewBox to match, and the svg's
    height attribute in index.html. */
 .chart-card svg { display: block; height: calc(108px + var(--fill, 0px)); }
-/* Under the chart: the shares on the left, the uptime in the middle and the
-   GPU on the right. The GPU's name is the one that can run long, so it
-   shrinks and ends in an ellipsis, with the whole name in its title. */
 .mk-stats { display: flex; justify-content: space-between; gap: 16px; margin-top: 16px; padding-top: 14px; border-top: 1px solid #ebe9e1; }
 .mk-stat { flex: none; min-width: 0; }
-.mk-stat:nth-child(2) { text-align: center; }
-.mk-stat:nth-child(3) { flex: 0 1 auto; text-align: right; }
 .mk-stat .k { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 3px; }
 .mk-stat .v { font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mk-stat .v .day { font-size: 12px; font-weight: 500; color: var(--muted-2); }
+/* Under the chart: the shares with the uptime under them on the left; the GPU
+   on the right with power and fan speed side by side under it. The GPU name is
+   the one that can run long, so it shrinks and ends in an ellipsis. */
+.mk-stats { align-items: flex-start; }
+.mk-col { display: flex; flex-direction: column; gap: 10px; flex: none; }
+.mk-right { flex: 0 1 auto; min-width: 0; align-items: flex-end; text-align: right; }
+.mk-right > .mk-gpu { max-width: 100%; }
+.mk-row { display: flex; justify-content: flex-end; gap: 22px; }
+.mk-row > .mk-stat { flex: none; }
 
 /* buttons */
 .start-btn { width: 100%; border: none; cursor: pointer; background: var(--green); color: #fff; font-family: inherit; font-weight: 800; font-size: 16px; letter-spacing: .08em; padding: 18px; border-radius: 11px; box-shadow: 0 12px 26px -10px rgba(22,163,74,.7); transition: background .15s, box-shadow .15s; }
@@ -194,7 +206,7 @@ input.field-box { user-select: text; }
 
 /* empty-state placeholder (chat/api when the LLM isn't running) */
 .tab-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 20px 0; }
-.tab-empty .empty-bolt { display: inline-flex; width: 46px; height: 46px; border-radius: 13px; background: var(--ink); align-items: center; justify-content: center; }
+.tab-empty .empty-bolt { display: inline-flex; width: 46px; height: 46px; border-radius: 13px; background: #7c3aed; align-items: center; justify-content: center; }
 .tab-empty h3 { font-weight: 800; font-size: 20px; letter-spacing: -.02em; margin: 18px 0 0; }
 .tab-empty p { font-size: 13.5px; line-height: 1.55; color: var(--muted); margin: 8px 0 0; max-width: 320px; }
 .tab-empty p b { color: var(--ink-3); }
@@ -245,6 +257,16 @@ input.field-box { user-select: text; }
 .seg-btn { border: none; border-radius: 7px; padding: 7px 0; font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; background: transparent; color: var(--muted); transition: background .14s, color .14s; }
 .seg-btn:hover { color: var(--ink-3); }
 .seg-btn.active { background: #fff; color: var(--accent); box-shadow: 0 1px 4px rgba(20,20,15,.10); }
+/* Two choices (Earnings / Profit after power) in place of the mode's three. */
+.seg.seg-2 { grid-template-columns: repeat(2, 1fr); }
+.elec-price { width: 58px; }
+/* An "i" beside a section title; its explanation shows on hover or focus. */
+.info-tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; margin-left: 5px; border: 1px solid currentColor; border-radius: 50%; font-size: 9.5px; font-weight: 700; font-style: normal; letter-spacing: 0; text-transform: none; line-height: 1; vertical-align: 1px; cursor: help; opacity: .8; }
+.info-tip:hover, .info-tip:focus-visible { opacity: 1; outline: none; }
+.info-tip::after { content: attr(data-tip); position: absolute; top: calc(100% + 7px); left: -6px; z-index: 30; width: 290px; padding: 9px 11px; border-radius: 9px; background: #1d2330; color: #e8ebf2; font-size: 12px; font-weight: 400; line-height: 1.45; letter-spacing: 0; text-transform: none; white-space: normal; box-shadow: 0 10px 28px -8px rgba(0, 0, 0, .45); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s; }
+.info-tip:hover::after, .info-tip:focus-visible::after { opacity: 1; visibility: visible; }
+/* Profit after power below zero: the card costs more to run than it earns. */
+.reading-num .num.loss { color: #dc2626; }
 
 /* settings + logs views */
 .view-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
@@ -353,9 +375,45 @@ select.rv-input:disabled { cursor: default; color: var(--muted); }
 .log-term::-webkit-scrollbar-thumb { background: #2a3b32; border: 2px solid #0d1411; border-radius: 8px; }
 .log-term::-webkit-scrollbar-thumb:hover { background: #3c5548; }
 
+/* Logs → Show Payouts: the same dark card as the log, a row per payout. */
+.log-term[hidden], .payouts-view[hidden] { display: none; }
+.payouts-view { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; background: #0d1411; border: 1px solid #1b2922; border-radius: 11px; overflow: hidden; }
+.payouts-sum { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #1b2922; font-size: 12.5px; color: #9fb3a6; }
+.payouts-sum b { color: #e8f5ec; font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-weight: 600; }
+.payouts-list { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 4px 0; font-family: 'IBM Plex Mono', ui-monospace, Consolas, monospace; font-size: 12px; scrollbar-width: thin; scrollbar-color: #2a3b32 transparent; }
+.payouts-list::-webkit-scrollbar { width: 10px; }
+.payouts-list::-webkit-scrollbar-thumb { background: #2a3b32; border: 2px solid #0d1411; border-radius: 8px; }
+.po-row { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; align-items: center; padding: 8px 16px; border-bottom: 1px solid #131d18; }
+.po-row:last-child { border-bottom: none; }
+.po-when { color: #cfe9d8; white-space: nowrap; min-width: 0; }
+.po-sub { display: block; color: #5c6f63; font-size: 11px; margin-top: 2px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+.po-sub:hover { color: #9fe6bb; }
+.po-amt { color: #9fe6bb; font-weight: 600; text-align: right; white-space: nowrap; }
+.po-usd { color: #5c6f63; text-align: right; white-space: nowrap; min-width: 64px; }
+.po-row.pending .po-amt { color: #f0d58c; }
+.payouts-msg { padding: 18px 16px; color: #9fb3a6; font-size: 12.5px; line-height: 1.6; }
+.payouts-msg.error { color: #f3a5a5; }
+/* Earnings history: a bar per day (or week) of PRL received, oldest on the left. */
+.po-hist { padding: 12px 16px 10px; border-bottom: 1px solid #1b2922; }
+.po-hist[hidden] { display: none; }
+.po-hist-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+.po-hist-title { font-size: 12.5px; color: #9fb3a6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.po-hist-seg { display: inline-flex; flex: none; background: #0a100d; border: 1px solid #1b2922; border-radius: 7px; padding: 2px; }
+.po-hist-seg button { border: none; background: transparent; color: #6f8578; font: inherit; font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 5px; cursor: pointer; }
+.po-hist-seg button.active { background: #1b2922; color: #e8f5ec; }
+.po-bars { display: flex; align-items: flex-end; gap: 4px; height: 64px; border-bottom: 1px solid #1b2922; }
+.po-bar { flex: 1 1 0; min-width: 0; background: linear-gradient(180deg, #6ee7a8, #22a06b); border-radius: 3px 3px 0 0; transition: filter .12s; }
+.po-bar:hover { filter: brightness(1.2); }
+.po-bar.zero { height: 2px !important; background: #1f2d26; border-radius: 1px; }
+.po-hist-axis { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11px; color: #5c6f63; }
+
 /* footer */
 .app-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 28px; padding-top: 18px; border-top: 1px solid #f0ede5; }
 .foot-link { font-size: 12.5px; font-weight: 600; letter-spacing: .04em; color: var(--accent); cursor: pointer; }
+/* SHOW PAYOUTS above VIEW LOGS; NEED HELP? stays level with VIEW LOGS. */
+.app-foot:has(.foot-left) { align-items: flex-end; }
+.foot-left { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.foot-left .foot-link[hidden] { display: none; }
 
 /* Update banner on the Mine view (v2 mock). A downloaded update used to be
    announced only inside Settings, which is the one screen a user has no reason
@@ -400,3 +458,6 @@ select.rv-input:disabled { cursor: default; color: var(--muted); }
 .bg-text { flex: 1; min-width: 0; }
 .bg-row .rk { display: block; font-size: 13px; line-height: 1.35; color: var(--ink-3); font-weight: 600; }
 .bg-desc { display: block; margin-top: 1px; font-size: 12px; line-height: 1.35; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The alert temperature, typed inline in its row's description. */
+.alert-temp { width: 46px; padding: 1px 4px; margin: 0 1px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); color: var(--ink); font: inherit; font-weight: 600; text-align: center; }
+.alert-temp:disabled { opacity: .5; }

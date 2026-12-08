@@ -227,6 +227,35 @@ function detectGpuTemps() {
   });
 }
 
+// Per-card board power (W) and fan speed (%) via nvidia-smi, as a map of card
+// index → { power, fan }. Either is null when the card reports "[N/A]" (a
+// laptop GPU has no fan of its own to read; some boards hide the power draw).
+// Resolves {} on any failure and never rejects, like detectGpuTemps: a rig
+// without nvidia-smi shows no reading rather than a wrong one. A spawn, so the
+// caller samples it on a slow timer.
+function detectGpuSensors() {
+  return runNvidiaSmi('index,power.draw,fan.speed').then((stdout) => parseGpuSensors(stdout));
+}
+
+function parseGpuSensors(stdout) {
+  const out = {};
+  if (stdout == null) return out;
+  const num = (x) => {
+    const n = parseFloat(x);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  for (const row of String(stdout).split(/\r?\n/)) {
+    const parts = row.split(',').map((x) => x.trim());
+    const index = parseInt(parts[0], 10);
+    if (parts.length < 3 || !Number.isFinite(index)) continue;
+    const power = num(parts[1]);
+    const fan = num(parts[2]);
+    if (power == null && fan == null) continue;
+    out[index] = { power, fan };
+  }
+  return out;
+}
+
 // Each card's compute capability and the driver version, in one nvidia-smi
 // call: what decides which build of the Pearl core this rig loads (see
 // shared/coreVariant). Resolves [{ index, major, minor, driverMajor }], or []
@@ -457,6 +486,8 @@ module.exports = {
   detectBoardGpus,
   detectMinerGpus,
   detectGpuTemps,
+  detectGpuSensors,
+  parseGpuSensors,
   detectCudaCards,
   detectPciBusIds,
   detectAmdBusIds,

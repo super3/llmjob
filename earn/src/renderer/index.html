@@ -6,6 +6,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>LLMJob Earn</title>
 <link rel="stylesheet" href="styles.css" />
+<!-- The dark theme: colours, surfaces and type over the same layout. Off until
+     the theme button turns it on (renderer.js applyTheme). -->
+<link id="theme-dark" rel="stylesheet" href="theme.css" disabled />
 </head>
 <body>
 <div class="app">
@@ -19,6 +22,11 @@
       <span class="tab" id="tab-api" data-tab="api">API</span>
     </nav>
     <span class="head-spacer"></span>
+    <!-- Light / dark: the sun shows in dark mode (click for light), the moon in light. -->
+    <button id="btn-theme" class="settings-gear theme-toggle" type="button" title="Switch to light theme" aria-label="Switch to light theme">
+      <svg class="ic-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path></svg>
+      <svg class="ic-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+    </button>
     <button id="btn-settings" class="settings-gear" type="button" title="Settings" aria-label="Settings">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
     </button>
@@ -32,7 +40,12 @@
       </div>
     <div class="field-label">
       <span class="lbl">Payout address</span>
-      <span class="meta" id="balance-meta" hidden>Balance <b class="mono" id="balance">0.000</b><b class="prl">PRL</b> <span class="usd" id="balance-usd">≈ $0.00</span></span>
+      <!-- Total Mined: paid out + still at the pool. Unpaid Balance: still at
+           the pool, not paid out yet. -->
+      <span class="meta bal-meta" id="balance-meta" hidden>
+        <span class="bal-line">Total Mined <b class="mono" id="balance">0.000</b><b class="prl">PRL</b> <span class="usd" id="balance-usd">≈ $0.00</span></span>
+        <span class="bal-line">Unpaid Balance <b class="mono" id="balance-current">0.000</b><b class="prl">PRL</b> <span class="usd" id="balance-current-usd">≈ $0.00</span></span>
+      </span>
       <!-- The Kryptex note for an account saved before v0.7.8 goes here, in
            the balance's place, so the Mine screen keeps its height. -->
       <span class="meta addr-error" id="addr-error" hidden></span>
@@ -60,7 +73,7 @@
         </div>
         <div class="reading right">
           <div class="reading-num"><span class="num accent" id="estday">$0.00</span></div>
-          <div class="reading-sub"><span class="reading-label">per day</span></div>
+          <div class="reading-sub"><span class="reading-label" id="estday-label">per day</span></div>
         </div>
       </div>
       <svg id="mk-chart" viewBox="0 0 480 72" width="100%" height="108" preserveAspectRatio="none">
@@ -69,9 +82,18 @@
         <path id="mk-line" d="M0 71 L480 71" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>
       </svg>
       <div class="mk-stats">
-        <div class="mk-stat"><div class="k">Accepted shares</div><div class="v"><span id="accepted">0</span><span id="cpu-shares" hidden><span class="day"> PRL</span> · <span id="cpu-accepted">0</span><span class="day"> XMR</span></span></div></div>
-        <div class="mk-stat"><div class="k">Uptime</div><div class="v" id="uptime">0m 00s</div></div>
-        <div class="mk-stat"><div class="k">GPU</div><div class="v" id="device-label">GPU · auto-detect</div></div>
+        <!-- Left: the shares, the uptime under them. Right: the GPU, power and fan speed under it. -->
+        <div class="mk-col">
+          <div class="mk-stat"><div class="k">Accepted shares</div><div class="v"><span id="accepted">0</span><span id="cpu-shares" hidden><span class="day"> PRL</span> · <span id="cpu-accepted">0</span><span class="day"> XMR</span></span></div></div>
+          <div class="mk-stat"><div class="k">Uptime</div><div class="v" id="uptime">0m 00s</div></div>
+        </div>
+        <div class="mk-col mk-right">
+          <div class="mk-stat mk-gpu"><div class="k">GPU</div><div class="v" id="device-label">GPU · auto-detect</div></div>
+          <div class="mk-row">
+            <div class="mk-stat"><div class="k">Power</div><div class="v" id="gpu-power">—</div></div>
+            <div class="mk-stat"><div class="k">Fan speed</div><div class="v" id="gpu-fan">—</div></div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -225,6 +247,13 @@
     <p id="cpu-note" class="settings-note one-line" hidden></p>
 
     <!-- One card, a row per switch, each saying what it does. -->
+    <div class="settings-section">Earnings <span class="info-tip" id="earnings-tip" tabindex="0" role="img" aria-label="What the $/day on the main screen shows. Earnings: what mining pays, from your hashrate and the Pearl price. Profit after power: earnings minus the electricity the GPU uses in a day (its measured power draw × 24 hours × your price per kWh). Find the price on your electricity bill." data-tip="What the $/day on the main screen shows. Earnings: what mining pays, from your hashrate and the Pearl price. Profit after power: earnings minus the electricity the GPU uses in a day (its measured power draw × 24 hours × your price per kWh). Find the price on your electricity bill.">i</span></div>
+    <div id="profit-seg" class="seg seg-2">
+      <button class="seg-btn" type="button" data-profit="gross">Earnings</button>
+      <button class="seg-btn" type="button" data-profit="net">Profit after power</button>
+    </div>
+    <p class="settings-note">Electricity <input id="pref-elec" class="alert-temp elec-price" type="number" min="0" max="5" step="0.01" value="0.12" aria-label="Electricity price in dollars per kWh" /> $/kWh. Profit takes the GPU's power draw for 24 hours off the $/day.</p>
+
     <div class="settings-section">Background</div>
     <div class="bg-list">
       <label class="bg-row">
@@ -241,17 +270,51 @@
       </label>
     </div>
 
+    <div class="settings-section">Alerts</div>
+    <div class="bg-list">
+      <label class="bg-row">
+        <span class="bg-text"><span class="rk">GPU too hot</span><span class="bg-desc">Notifies you when the GPU stays above <input id="pref-alert-temp" class="alert-temp" type="number" min="50" max="100" step="1" value="80" aria-label="Alert temperature in degrees Celsius" /> °C for 30 seconds.</span></span>
+        <input id="pref-alert-hot" class="toggle" type="checkbox" />
+      </label>
+      <label class="bg-row">
+        <span class="bg-text"><span class="rk">Mining stops</span><span class="bg-desc">Notifies you if mining stops or stalls without you pressing STOP.</span></span>
+        <input id="pref-alert-stop" class="toggle" type="checkbox" />
+      </label>
+    </div>
+
   </section>
 
   <!-- ══════════ LOGS ══════════ -->
   <section id="view-logs" hidden>
-    <div class="view-head"><span class="head-title"><span class="back" data-back>← Back</span><span class="lbl">Logs</span></span></div>
+    <div class="view-head">
+      <span class="head-title"><span class="back" data-back>← Back</span><span class="lbl" id="logs-title">Logs</span></span>
+      <span class="head-actions">
+        <button id="btn-payouts" class="update-check-btn" type="button"><svg class="update-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1v22"></path><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg><span id="payouts-label">Show Payouts</span></button>
+      </span>
+    </div>
     <div id="log-term" class="log-term"></div>
+    <!-- Logs → Show Payouts: every payout to the address, from the chain, in local time. -->
+    <div id="payouts-view" class="payouts-view" hidden>
+      <div class="payouts-sum" id="payouts-sum"></div>
+      <!-- Earnings history: PRL received per day or per week, from the payouts below. -->
+      <div class="po-hist" id="po-hist" hidden>
+        <div class="po-hist-head">
+          <span class="po-hist-title" id="po-hist-title"></span>
+          <span class="po-hist-seg"><button type="button" class="active" data-hist="day">Days</button><button type="button" data-hist="week">Weeks</button></span>
+        </div>
+        <div class="po-bars" id="po-bars"></div>
+        <div class="po-hist-axis"><span id="po-hist-from"></span><span id="po-hist-to"></span></div>
+      </div>
+      <div class="payouts-list" id="payouts-list"></div>
+    </div>
   </section>
 
   <!-- FOOTER -->
   <div class="app-foot">
-    <span id="btn-logs" class="foot-link">VIEW LOGS</span>
+    <span class="foot-left">
+      <span id="btn-show-payouts" class="foot-link">SHOW PAYOUTS</span>
+      <span id="btn-logs" class="foot-link">VIEW LOGS</span>
+    </span>
     <span class="foot-link" data-ext="https://discord.gg/JnERcTKjUS">NEED HELP?</span>
   </div>
 </div>

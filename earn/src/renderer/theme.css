@@ -1,0 +1,277 @@
+/* Dark theme — loaded after styles.css when the theme button turns it on.
+ *
+ * Colours, surfaces, type and buttons only. Sizes, spacing and the fixed
+ * 470px screen heights stay as styles.css sets them, so the window fits and
+ * the footer stays put exactly as before. Dark graphite with the logo's violet
+ * as the accent, green for money and "running", red for stop and errors.
+ */
+
+:root {
+  color-scheme: dark;
+  --bg: #0b0d12;
+  --surface: #11141b;
+  --surface-2: #171b24;
+  --surface-3: #1e2330;
+  --border: #232937;
+  --border-soft: #1a1f2a;
+  --text: #eef0f5;
+  --text-2: #c7ccd6;
+  --text-3: #a3aab8;
+  --muted: #7d8597;
+  --muted-2: #626a7c;
+  --violet: #8b5cf6;
+  --violet-hi: #a78bfa;
+  --violet-soft: #c4b5fd;
+  --indigo: #6366f1;
+  --grad: linear-gradient(135deg, #8b5cf6 0%, #6366f1 100%);
+  --grad-go: linear-gradient(135deg, #22c55e 0%, #10b981 100%);
+  --money: #34d399;
+  --red: #f87171;
+  --amber: #fbbf24;
+  --sans: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  --display: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+
+  /* styles.css reads these names */
+  --ink: var(--text);
+  --ink-2: var(--text);
+  --ink-3: var(--text-2);
+  --line: var(--border);
+  --field: var(--surface-2);
+  --accent: var(--violet-hi);
+  --green: #22c55e;
+}
+
+/* ── Base ─────────────────────────────────────────────────────────────── */
+body {
+  background:
+    radial-gradient(900px 340px at 18% -160px, rgba(139, 92, 246, .16), transparent 70%),
+    radial-gradient(700px 300px at 100% -120px, rgba(99, 102, 241, .10), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+  color: var(--text);
+  font-family: var(--sans);
+}
+.mono, .field-box, .endpoint-url, .rv-input, .pool-name, .log-term, .payouts-list, .payouts-sum b { font-family: var(--mono); }
+::selection { background: rgba(139, 92, 246, .35); color: #fff; }
+
+/* Dark, slim scrollbars everywhere. */
+body, #view-settings, .chat-list, .payouts-list, .log-term, #api-running { scrollbar-color: #2a3142 transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2a3142; border: 2px solid var(--bg); border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: #3a4357; }
+#view-settings::-webkit-scrollbar-thumb, .chat-list::-webkit-scrollbar-thumb { background: #2a3142; border-color: var(--surface); }
+
+/* ── Header ───────────────────────────────────────────────────────────── */
+.app-head { border-bottom-color: var(--border-soft); }
+.brand { color: var(--text); font-family: var(--display); font-weight: 750; letter-spacing: -.015em; }
+.brand .bolt, .tab-empty .empty-bolt, .msg-bolt {
+  background: var(--grad);
+  box-shadow: 0 6px 18px -6px rgba(139, 92, 246, .75), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+.brand.active, .tab.active { border-bottom-color: var(--violet); }
+.tab { color: var(--muted); }
+.tab:hover { color: var(--text-2); }
+.tab.active { color: var(--text); }
+.settings-gear { background: var(--surface); border-color: var(--border); color: var(--text-3); }
+.settings-gear:hover, .settings-gear.active { background: rgba(139, 92, 246, .12); border-color: rgba(139, 92, 246, .45); color: var(--violet-soft); }
+
+/* ── Payout address + balance ─────────────────────────────────────────── */
+.field-label .lbl, .view-head .lbl { color: var(--text); letter-spacing: -.005em; }
+.field-label .meta { color: var(--muted); }
+.field-label .meta b { color: var(--text); font-variant-numeric: tabular-nums; }
+.field-label .meta .usd { color: var(--money); opacity: .85; }
+.field-label .meta.addr-error, .field-label .meta.addr-error.wrap { color: var(--red); }
+.get-wallet, .back, .link-inline { color: var(--violet-hi); }
+
+.field-box {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-2);
+  border-radius: 11px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .35);
+  transition: border-color .15s, box-shadow .15s;
+}
+.field-box:focus { border-color: rgba(139, 92, 246, .7); box-shadow: 0 0 0 3px rgba(139, 92, 246, .18), inset 0 1px 2px rgba(0, 0, 0, .35); }
+.field-box::placeholder, .chat-input::placeholder, .rv-input::placeholder { color: var(--muted-2); }
+
+/* ── Mining card ──────────────────────────────────────────────────────── */
+.chart-card {
+  position: relative;
+  background:
+    radial-gradient(500px 160px at 0% 0%, rgba(139, 92, 246, .10), transparent 70%),
+    linear-gradient(180deg, #141822 0%, #10131a 100%);
+  border-color: var(--border);
+  border-radius: 16px;
+  box-shadow: 0 18px 40px -18px rgba(0, 0, 0, .8), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+.reading-num .num {
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 27px;
+  letter-spacing: -.025em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.reading-num .num.accent {
+  background: linear-gradient(90deg, #34d399, #22d3ee);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.reading-num .num.accent.loss { background: linear-gradient(90deg, #f87171, #fb923c); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.reading-num .unit { color: var(--muted); font-weight: 600; }
+.reading-label { color: var(--text-3); font-weight: 600; }
+.reading-detail { color: var(--muted); }
+.reading-detail.err { color: var(--red); }
+
+/* The hashrate line in violet with a soft glow, its fill fading to nothing. */
+#mk-line { stroke: var(--violet-hi); stroke-width: 2.2; filter: drop-shadow(0 0 5px rgba(139, 92, 246, .55)); }
+#mkFill stop:first-child { stop-color: #8b5cf6; stop-opacity: .32; }
+#mkFill stop:last-child { stop-color: #6366f1; stop-opacity: 0; }
+
+.mk-stats { border-top-color: var(--border-soft); }
+.mk-stat .k { color: var(--muted); font-weight: 600; letter-spacing: .01em; }
+.mk-stat .v { color: var(--text); font-family: var(--display); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: .005em; }
+.mk-stat .v .day { color: var(--muted); }
+
+/* Status dots: grey idle, green with a halo when running, amber busy, red error. */
+.dot2, .llm-dot { background: #3a4254; }
+.dot2.on, .llm-dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .18), 0 0 10px rgba(34, 197, 94, .6); }
+.dot2.busy { background: var(--amber); box-shadow: 0 0 0 3px rgba(251, 191, 36, .15); }
+.dot2.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .18); }
+
+/* ── Main buttons ─────────────────────────────────────────────────────── */
+.start-btn, .start-llm-btn {
+  background: var(--grad-go);
+  color: #fff;
+  box-shadow: 0 14px 30px -12px rgba(16, 185, 129, .75), inset 0 1px 0 rgba(255, 255, 255, .25);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, .15);
+  transition: filter .15s, box-shadow .15s, transform .1s;
+}
+.start-btn:hover:not(:disabled), .start-llm-btn:hover { filter: brightness(1.08); background: var(--grad-go); box-shadow: 0 16px 36px -12px rgba(16, 185, 129, .9), inset 0 1px 0 rgba(255, 255, 255, .25); }
+.start-btn:active:not(:disabled), .stop-btn:active, .start-llm-btn:active { transform: translateY(1px); }
+.start-btn:disabled { background: var(--surface-2); color: var(--muted-2); box-shadow: inset 0 0 0 1px var(--border); text-shadow: none; }
+.stop-btn {
+  background: var(--grad);
+  color: #fff;
+  box-shadow: 0 14px 30px -12px rgba(139, 92, 246, .8), inset 0 1px 0 rgba(255, 255, 255, .22);
+  transition: background .15s, box-shadow .15s, transform .1s;
+}
+.stop-btn:hover { background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); box-shadow: 0 14px 30px -12px rgba(239, 68, 68, .8), inset 0 1px 0 rgba(255, 255, 255, .2); }
+.engine-status { color: var(--muted); }
+.engine-status.err { color: var(--red); }
+
+/* ── Small controls ───────────────────────────────────────────────────── */
+.chip, .connect-alt-btn { background: var(--surface-2); border-color: var(--border); color: var(--text-2); }
+.chip:hover, .connect-alt-btn:hover { color: var(--violet-soft); border-color: rgba(139, 92, 246, .5); background: rgba(139, 92, 246, .1); }
+.toggle { background: #2a3142; }
+.toggle::after { background: #e9ecf2; box-shadow: 0 1px 3px rgba(0, 0, 0, .5); }
+.toggle:checked { background: var(--grad); box-shadow: 0 0 12px -2px rgba(139, 92, 246, .7); }
+.toggle:focus-visible, .cpu-threads:focus-visible { outline-color: var(--violet); }
+.update-check-btn { color: var(--violet-hi); }
+.update-check-btn.ready { background: var(--grad); }
+.update-check-btn.ready:hover:not(:disabled) { background: var(--grad); filter: brightness(1.1); }
+.update-check-btn:disabled { color: var(--muted); }
+
+/* ── Chat ─────────────────────────────────────────────────────────────── */
+.chat-list { background: var(--surface); border-color: var(--border); border-radius: 14px; }
+.chat-empty { color: var(--muted); }
+.chat-model { color: var(--muted); }
+.suggest { background: var(--surface-2); border-color: var(--border); color: var(--text-2); }
+.suggest:hover { border-color: rgba(139, 92, 246, .55); color: var(--violet-soft); background: rgba(139, 92, 246, .1); }
+.chat-msg.user .bubble { background: var(--grad); color: #fff; box-shadow: 0 8px 20px -10px rgba(139, 92, 246, .8); }
+.chat-msg.assistant .bubble { color: var(--text-2); }
+.chat-msg.assistant .bubble.err { color: var(--red); }
+.chat-input { background: var(--surface-2); border-color: var(--border); color: var(--text); border-radius: 11px; transition: border-color .15s, box-shadow .15s; }
+.chat-input:focus { border-color: rgba(139, 92, 246, .7); box-shadow: 0 0 0 3px rgba(139, 92, 246, .18); }
+.chat-send { background: var(--grad); border-radius: 11px; box-shadow: 0 8px 20px -10px rgba(139, 92, 246, .9); }
+.chat-send:disabled { background: var(--surface-2); color: var(--muted-2); box-shadow: inset 0 0 0 1px var(--border); }
+
+/* Chat / API when the local AI is off. */
+.tab-empty h3 { color: var(--text); font-family: var(--display); font-weight: 700; }
+.tab-empty p { color: var(--muted); }
+.tab-empty p b { color: var(--text-2); }
+
+/* ── API ──────────────────────────────────────────────────────────────── */
+.endpoint-row, .model-row { background: var(--surface); border-color: var(--border); border-radius: 12px; }
+.endpoint-url { color: var(--text-2); }
+.model-row .meta, .api-note, .api-lan { color: var(--muted); }
+.api-note b, .api-lan b { color: var(--text-2); }
+
+/* ── Settings ─────────────────────────────────────────────────────────── */
+.head-version { color: var(--muted); }
+.settings-section { color: var(--muted-2); letter-spacing: .09em; }
+.settings-note, .row-sub, .bg-desc { color: var(--muted); }
+.settings-note.err, .row-sub.err, .update-status.err { color: var(--red); }
+.update-status { color: var(--muted); }
+.seg { background: var(--surface); border-color: var(--border); border-radius: 12px; }
+.seg-btn { color: var(--muted); border-radius: 8px; }
+.seg-btn:hover { color: var(--text-2); }
+.seg-btn.active { background: var(--surface-3); color: var(--violet-soft); box-shadow: 0 1px 0 rgba(255, 255, 255, .05) inset, 0 4px 14px -6px rgba(0, 0, 0, .8), 0 0 0 1px rgba(139, 92, 246, .35); }
+.conn-field .fk { color: var(--muted); }
+.rv-input, .pool-pick { background: var(--surface-2); border-color: var(--border); color: var(--text-2); }
+.pool-pick select.rv-input { background: transparent; }
+.rv-input:focus, .pool-pick:focus-within { border-color: rgba(139, 92, 246, .7); }
+.pool-name { color: var(--text-2); }
+select.rv-input:disabled, .pool-pick:has(select:disabled) .pool-name { color: var(--muted); }
+select option, select optgroup { background: var(--surface-2); color: var(--text); }
+.cpu-threads { background: transparent; color: var(--muted); }
+.settings-rows, .bg-list { background: var(--surface); border-color: var(--border); border-radius: 12px; }
+.settings-row, .bg-row + .bg-row { border-color: var(--border-soft); }
+.settings-row .rk, .bg-row .rk { color: var(--text); }
+.section-meta { color: var(--muted); }
+.section-meta b { color: var(--text); }
+.section-meta .usd { color: var(--money); opacity: .85; }
+.badge-xmr { background: rgba(249, 115, 22, .14); color: #fb923c; }
+.alert-temp { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+.alert-temp:focus { outline: none; border-color: rgba(139, 92, 246, .7); }
+.info-tip::after { background: #232a3a; border: 1px solid rgba(139, 92, 246, .35); color: var(--text); }
+.info-tip:hover, .info-tip:focus-visible { color: var(--violet-soft); }
+
+/* ── Logs and payouts ─────────────────────────────────────────────────── */
+.log-term, .payouts-view { background: #07090d; border-color: var(--border); border-radius: 14px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .03); }
+.log-term .ln .t { color: #4b5466; }
+.log-term .ln .m, .log-term .ln.info .m { color: #c9d1de; }
+.log-term .ln.warn .m { color: var(--amber); }
+.log-term .ln.error .m { color: var(--red); }
+.log-term::-webkit-scrollbar-thumb, .payouts-list::-webkit-scrollbar-thumb { border-color: #07090d; }
+.payouts-sum { border-bottom-color: var(--border-soft); color: var(--muted); font-family: var(--sans); }
+.payouts-sum b { color: var(--money); }
+.po-row { border-bottom-color: #121620; transition: background .12s; }
+.po-row:hover { background: rgba(139, 92, 246, .06); }
+.po-when { color: var(--text-2); }
+.po-sub { color: var(--muted-2); }
+.po-sub:hover { color: var(--violet-soft); }
+.po-amt { color: var(--money); }
+.po-row.pending .po-amt { color: var(--amber); }
+.po-usd { color: var(--muted); }
+.payouts-msg { color: var(--muted); }
+.payouts-msg.error { color: var(--red); }
+.po-hist { border-bottom-color: var(--border-soft); }
+.po-hist-title { color: var(--muted); }
+.po-hist-seg { background: var(--surface); border-color: var(--border); }
+.po-hist-seg button { color: var(--muted); }
+.po-hist-seg button.active { background: var(--surface-3); color: var(--violet-soft); }
+.po-bars { border-bottom-color: var(--border-soft); }
+.po-bar { background: linear-gradient(180deg, #a78bfa, #6366f1); box-shadow: 0 0 10px -3px rgba(139, 92, 246, .6); }
+.po-bar.zero { background: #1c2230; box-shadow: none; }
+.po-hist-axis { color: var(--muted-2); }
+
+/* ── Footer and banners ───────────────────────────────────────────────── */
+.app-foot { border-top-color: var(--border-soft); }
+.foot-link { color: var(--violet-hi); transition: color .14s; }
+.foot-link:hover { color: var(--violet-soft); }
+.update-bar { background: rgba(139, 92, 246, .1); border-color: rgba(139, 92, 246, .35); }
+.update-bar span { color: var(--violet-soft); }
+.update-bar-btn { background: var(--grad); }
+.update-bar-btn:hover { background: var(--grad); filter: brightness(1.1); }
+
+/* Account-link cards (dark like the rest). */
+.connect-card { background: rgba(139, 92, 246, .08); border-color: rgba(139, 92, 246, .3); }
+.connect-card p, .connected-title { color: var(--text-2); }
+.connect-input { background: var(--surface-2); border-color: var(--border); color: var(--text); }
+.connected-card { background: rgba(34, 197, 94, .08); border-color: rgba(34, 197, 94, .3); }
+.connected-sub { color: #86efac; }
+.connect-error { color: var(--red); }
