@@ -28,6 +28,8 @@ module.exports = {
     // What both shells share for the network node and the LLM's start-up. Their
     // copies used to sit in main.js, outside this gate, and in the CLI.
     'src/main/nodeClient.js', 'src/main/llmLaunch.js',
+    // Where models live and how they download (#336): both shells use them.
+    'src/main/modelDirs.js', 'src/main/modelDownload.js',
     // Our own Pearl miner: the protocol/lifecycle half. The CUDA core it
     // drives lives in earn/native and is not measurable here — which is
     // exactly why the JS side is held to the full gate.
