@@ -262,7 +262,9 @@ describe('the Qwen4 35B A3B tier', () => {
     expect(s).toContain('--cache-type-k q8_0 --cache-type-v q8_0');
     expect(s).toContain('-fa 1');
     expect(s).toContain('--cache-ram 0');
-    expect(s).toContain('-lm mmap');
+    // Not mmap: on Windows the mapped weights never leave RAM (8 Dec).
+    expect(s).toContain('-lm none');
+    expect(s).not.toContain('-lm mmap');
     expect(s).toContain('--jinja');
     expect(s).toContain('--spec-type draft-mtp');
     expect(s).toContain('--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0');

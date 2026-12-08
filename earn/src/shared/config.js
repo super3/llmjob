@@ -339,9 +339,21 @@ const LLM = {
     //                          slots sharing the pool until the founder asked
     //                          for one, the same day.
     //   --cache-ram 0          no prompt cache in system RAM
-    //   -lm mmap               the files are memory-mapped, so the n-gram table
-    //                          (~11 GiB) is read from system RAM and never
-    //                          copied to the card
+    //   -lm none               no memory map for the weights. The n-gram table
+    //                          (per_layer_token_embd, 10,986 MiB) is still
+    //                          mapped and read on demand: b12969's --lazy-mode
+    //                          auto does that for any tensor over 4 GiB, with
+    //                          or without mmap, and it is never copied to the
+    //                          card. It was `-lm mmap` until 8 Dec 2026. With
+    //                          mmap the weights reach the card through the
+    //                          map, and on Windows llama.cpp never unmaps them
+    //                          (unmap_fragment does nothing there), so all
+    //                          20.5 GB stayed in llama-server's memory. On
+    //                          rig01 (16 GB RAM, 4090, mining) that took free
+    //                          RAM from 16 GB to under 2 GB before the load
+    //                          finished. With `none`, free RAM stayed above
+    //                          12.3 GB, llama-server peaked under 1 GB, and it
+    //                          loaded in 32 s.
     //   --jinja                the model's own chat template
     //   --spec-type draft-mtp  self-speculation from the MTP head in the GGUF
     //   sampling               Qwen's thinking-mode values: temp 1.0,
@@ -378,7 +390,7 @@ const LLM = {
         '-fa', '1',
         '--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0',
         '--cache-ram', '0',
-        '-lm', 'mmap',
+        '-lm', 'none',
         '--jinja',
         '--spec-type', 'draft-mtp',
         '--temp', '1.0', '--top-p', '0.95', '--top-k', '20', '--min-p', '0',
