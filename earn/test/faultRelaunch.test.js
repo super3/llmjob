@@ -1,6 +1,6 @@
 'use strict';
 
-const { FAULT_RELAUNCH_LIMIT, FAULT_RELAUNCH_WINDOW_MS, nextRelaunches } = require('../src/shared/faultRelaunch');
+const { FAULT_RELAUNCH_LIMIT, FAULT_RELAUNCH_WINDOW_MS, nextRelaunches, processLost } = require('../src/shared/faultRelaunch');
 
 describe('nextRelaunches', () => {
   const HOUR = FAULT_RELAUNCH_WINDOW_MS;
@@ -26,5 +26,18 @@ describe('nextRelaunches', () => {
   test('drops entries that are not past times', () => {
     expect(nextRelaunches(['x', null, 5000, 999999], 6000)).toEqual([5000, 6000]);
     expect(nextRelaunches({ times: 1 }, 6000)).toEqual([6000]);
+  });
+});
+
+describe('processLost', () => {
+  test('knows the AMD core saying the process has lost the GPU', () => {
+    expect(processLost('HIP stopped working in this process (unspecified launch failure): after a GPU error ROCm '
+      + 'refuses every later call; restart the miner')).toBe(true);
+  });
+  test('is false for a card fault, nothing at all, or something that is not a string', () => {
+    expect(processLost('GPU 0: misaligned address')).toBe(false);
+    expect(processLost(undefined)).toBe(false);
+    expect(processLost(null)).toBe(false);
+    expect(processLost(42)).toBe(false);
   });
 });

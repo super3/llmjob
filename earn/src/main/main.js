@@ -27,7 +27,7 @@ const probe = require('./probe');
 const nodeStore = require('./nodeStore');
 const { loadNode } = nodeStore;
 const settingsStore = require('../shared/settingsStore');
-const { nextRelaunches } = require('../shared/faultRelaunch');
+const { nextRelaunches, processLost } = require('../shared/faultRelaunch');
 const { initStats, applyEvent, snapshot, offPool } = require('../shared/miningStats');
 const { minerDeps } = require('../shared/minerDeps');
 const {
@@ -549,6 +549,11 @@ async function startMining(settings, llmCoRuns) {
   try {
     miner.start(Object.assign({}, settings, { endpoint, gpus, gpu: settings.gpu || null }, clocks.start));
   } catch (e) {
+    // A START in a process that has lost the GPU (an AMD fault earlier on) can only work in a new one.
+    if (processLost(e && e.message) && relaunchAfterFault()) {
+      send('miner:log', { level: 'error', line: 'the GPU stopped working in this process. Starting LLMJob Earn again to bring it back.' });
+      return;
+    }
     reportLaunchFailure(e);
   }
   // A prompt that is running now keeps its card from mining.

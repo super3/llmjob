@@ -1,5 +1,6 @@
 'use strict';
 
+const { processLost } = require('../shared/faultRelaunch');
 const { EventEmitter } = require('events');
 const {
   buildAuthorize, buildSubmit, encode, parseMessage, isKryptexHost,
@@ -2130,7 +2131,8 @@ class PearlMiner extends EventEmitter {
   // at 0 TH/s until the app was restarted by hand. Only a new process mines on it again, so ask the shell
   // for one. It says no (too many already, or nothing to restart the CLI) and the card gets its restarts.
   _stuckFault(slot, device, message) {
-    if (!this.relaunch || !message.endsWith(slot.fault)) return false;
+    // AMD says it outright: its reopen error is not the fault itself but "HIP stopped working in this process".
+    if (!this.relaunch || !(message.endsWith(slot.fault) || processLost(message))) return false;
     if (!this.relaunch({ device, fault: slot.fault })) return false;
     this.emit('log', {
       level: 'error',

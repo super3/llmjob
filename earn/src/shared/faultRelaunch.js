@@ -16,4 +16,13 @@ function nextRelaunches(times, now) {
   return recent.length >= FAULT_RELAUNCH_LIMIT ? null : recent.concat(now);
 }
 
-module.exports = { FAULT_RELAUNCH_LIMIT, FAULT_RELAUNCH_WINDOW_MS, nextRelaunches };
+// An error that says the whole process has lost the GPU, not just one card's core. After a GPU fault ROCm
+// refuses every later HIP call in the process (native/amd pearl_host_hip.cpp), so opening a card again, or
+// pressing START again, fails with this until the process is new. On Jesster's RX 9070 XT (9 Dec) a driver
+// reset during an LLM job left Pearl at 0 for good while the LLM, a separate process, came back by itself.
+const PROCESS_LOST = /stopped working in this process/;
+function processLost(message) {
+  return PROCESS_LOST.test(String(message || ''));
+}
+
+module.exports = { FAULT_RELAUNCH_LIMIT, FAULT_RELAUNCH_WINDOW_MS, nextRelaunches, processLost };

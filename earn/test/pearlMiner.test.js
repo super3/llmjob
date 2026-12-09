@@ -1675,6 +1675,26 @@ describe('PearlMiner — a core that fails mid-run', () => {
     expect(b.m.createCore).toHaveBeenCalledTimes(1);
   });
 
+  // AMD's reopen error isn't the fault itself: ROCm refuses every later HIP call in the process and the core
+  // says so (Jesster's RX 9070 XT after a driver reset, 9 Dec). That also asks the shell for a new process.
+  test('an AMD card whose process lost HIP asks the shell for a new process', () => {
+    const b = rig();
+    b.m.relaunch = jest.fn(() => true);
+    b.m.start({ ...settings, gpus: GPUS });
+    b.sock.emit('connect');
+    b.m.createCore = jest.fn(() => {
+      throw new Error('HIP stopped working in this process (unspecified launch failure): after a GPU error ROCm '
+        + 'refuses every later call; restart the miner');
+    });
+    b.made[0].emit('error', new Error('GPU 0: unspecified launch failure'));
+    jest.advanceTimersByTime(RESTART_MS);
+    expect(b.m.relaunch).toHaveBeenCalledWith({
+      device: { index: 0, name: 'NVIDIA GeForce RTX 5090' }, fault: 'unspecified launch failure',
+    });
+    expect(b.events.stopped).toEqual([{ failed: true }]);
+    expect(b.m.isRunning()).toBe(false);
+  });
+
   // A shell that says no (too many new processes this hour, or a CLI nothing would start again) leaves the
   // card to its restarts; a restart that fails some other way never asks.
   test('without a new process, or with another error, the card keeps its restarts', () => {

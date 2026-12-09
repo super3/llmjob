@@ -5332,6 +5332,35 @@ describe('starting again for a card whose CUDA state is lost', () => {
     expect(relaunch()).toBe(false);
   });
 
+  // AMD: after a GPU fault ROCm refuses every HIP call in the process, so a START fails until the app is new
+  // (Jesster's RX 9070 XT, 9 Dec). That START starts the app again instead of reporting a dead end.
+  it('a START that fails because the process lost the GPU starts the app again', async () => {
+    const store = { body: null };
+    const FILE = path.join('/tmp/userData', 'fault-relaunches.json');
+    const ctx = await boot({
+      before: (c) => {
+        c.fs.existsSync.mockImplementation((p) => p === FILE && store.body != null);
+        c.fs.readFileSync.mockImplementation((p) => (p === FILE ? store.body : '{}'));
+        c.fs.writeFileSync.mockImplementation((p, data) => { if (p === FILE) store.body = data; });
+      },
+    });
+    ctx.PearlEngine.startError = new Error('HIP stopped working in this process (unspecified launch failure): after '
+      + 'a GPU error ROCm refuses every later call; restart the miner');
+    try {
+      for (let i = 0; i < 4; i++) {
+        ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+        await flush();
+      }
+    } finally {
+      ctx.PearlEngine.startError = null;
+    }
+    const lines = ctx.sent('miner:log').map((l) => l.line);
+    // Three new starts in an hour, then the fourth is reported as before.
+    expect(lines.filter((l) => /Starting LLMJob Earn again/.test(l))).toHaveLength(3);
+    expect(lines.filter((l) => /could not start mining: HIP stopped/.test(l))).toHaveLength(1);
+    expect(ctx.electron.app.relaunch).toHaveBeenCalledTimes(3);
+  });
+
   it('counts a destroyed window as out of sight', async () => {
     const { ctx, relaunch } = await mining();
     ctx.win().isDestroyed.mockReturnValue(true);
