@@ -4405,6 +4405,112 @@ describe('the mining engine', () => {
   });
 });
 
+// Right after a restart the GPU driver can still be coming up when mining starts at login (Jesster's RX 9070 XT,
+// 9 Dec): a START that finds no card tries again in 30 s, up to 10 times in the app's first 10 minutes.
+describe('a START that finds no card while the driver is still starting', () => {
+  const NO_CARD = 'no CUDA device found — is an NVIDIA driver installed?';
+  function laterCalls(spy) {
+    return spy.mock.calls.filter((c) => c[1] === 30000).map((c) => c[0]);
+  }
+
+  it('tries again until a card answers, then mines', async () => {
+    const ctx = await boot();
+    const timers = jest.spyOn(global, 'setTimeout');
+    try {
+      ctx.PearlEngine.instances.length = 0;
+      ctx.PearlEngine.startError = new Error(NO_CARD);
+      ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+      await flush();
+      const lines = () => ctx.sent('miner:log').map((l) => l.line);
+      expect(lines().filter((l) => /no GPU answered yet/.test(l))).toEqual([
+        'no GPU answered yet (' + NO_CARD + '). This happens while the driver is still starting after a restart or'
+          + ' an update; trying again in 30 s (1 of 10)',
+      ]);
+      expect(lines().some((l) => /could not start mining/.test(l))).toBe(false);
+      ctx.PearlEngine.startError = null;
+      laterCalls(timers).forEach((f) => f());
+      await flush();
+      expect(ctx.PearlEngine.instances).toHaveLength(2);
+      expect(ctx.PearlEngine.instances[1].start).toHaveBeenCalled();
+    } finally {
+      ctx.PearlEngine.startError = null;
+      timers.mockRestore();
+    }
+  });
+
+  it('reports the failure after ten tries, or once the app has been up ten minutes', async () => {
+    const ctx = await boot();
+    const timers = jest.spyOn(global, 'setTimeout');
+    try {
+      ctx.PearlEngine.startError = new Error(NO_CARD);
+      ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+      await flush();
+      for (let i = 0; i < 10; i++) {
+        const next = laterCalls(timers).pop();
+        timers.mockClear();
+        next();
+        await flush();
+      }
+      const lines = ctx.sent('miner:log').map((l) => l.line);
+      expect(lines.filter((l) => /no GPU answered yet/.test(l))).toHaveLength(10);
+      expect(lines.filter((l) => /could not start mining: no CUDA device found/.test(l))).toHaveLength(1);
+    } finally {
+      ctx.PearlEngine.startError = null;
+      timers.mockRestore();
+    }
+  });
+
+  it('does not wait once the app has been up for ten minutes', async () => {
+    const ctx = await boot();
+    const up = jest.spyOn(process, 'uptime').mockReturnValue(601);
+    try {
+      ctx.PearlEngine.startError = new Error(NO_CARD);
+      ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+      await flush();
+      const lines = ctx.sent('miner:log').map((l) => l.line);
+      expect(lines.some((l) => /no GPU answered yet/.test(l))).toBe(false);
+      expect(lines.some((l) => /could not start mining: no CUDA device found/.test(l))).toBe(true);
+    } finally {
+      ctx.PearlEngine.startError = null;
+      up.mockRestore();
+    }
+  });
+
+  it('a START that throws something with no message is reported as before', async () => {
+    const ctx = await boot();
+    ctx.PearlEngine.startError = {};
+    try {
+      ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+      await flush();
+      const lines = ctx.sent('miner:log').map((l) => l.line);
+      expect(lines.some((l) => /no GPU answered yet/.test(l))).toBe(false);
+      expect(lines).toContain('could not start mining: the Pearl core did not initialise');
+    } finally {
+      ctx.PearlEngine.startError = null;
+    }
+  });
+
+  it('a STOP in the meantime wins: no start after it', async () => {
+    const ctx = await boot();
+    const timers = jest.spyOn(global, 'setTimeout');
+    try {
+      ctx.PearlEngine.instances.length = 0;
+      ctx.PearlEngine.startError = new Error(NO_CARD);
+      ctx.emit('miner:start', { address: VALID_ADDR, mode: 'mining' });
+      await flush();
+      ctx.PearlEngine.startError = null;
+      ctx.emit('miner:stop');
+      await flush();
+      laterCalls(timers).forEach((f) => f());
+      await flush();
+      expect(ctx.PearlEngine.instances).toHaveLength(1);
+    } finally {
+      ctx.PearlEngine.startError = null;
+      timers.mockRestore();
+    }
+  });
+});
+
 // ── tray, start with the computer, idle-only mining ───────────────────────────
 
 const os = require('os');
