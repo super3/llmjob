@@ -294,7 +294,7 @@ describe('the host keeps the operands in the order the fold reads', () => {
   });
 
   test('auto picks the split fold on Alchemist, and the older folds keep their names', () => {
-    const pick = slice(HOST, 'bool pick_fold(Ctx *ctx, char *err, size_t err_len) {', '\n}\n');
+    const pick = slice(HOST, 'bool pick_fold(Ctx *ctx, const char *asked, char *err, size_t err_len) {', '\n}\n');
     expect(pick).toContain('ctx->fold = auto_fold(sg, is_bmg(ctx->dev));');
     // goal-b50a: xmx16f on Battlemage only; the other sub-group 16 cards keep xmx16 until one has run it.
     expect(HOST).toContain('int auto_fold(int sg, bool bmg) { return sg == 16 ? (bmg ? kXmx16F : kXmx16) : sg == 8 ? kXmx8W : kDot; }');

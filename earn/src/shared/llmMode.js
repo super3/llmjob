@@ -3,8 +3,8 @@
 // The GPU can mine and run inference at the same time (slower), so "how to use
 // the GPU" is a mode the user picks. This is the pure policy: given the mode and
 // what's currently possible, decide which engines should run. main.js applies the
-// plan (start/stop miner + llama-server). Auto's demand-driven smarts land in
-// Phase 4; for now Auto co-runs when the LLM is available.
+// plan (start/stop miner + llama-server). Auto co-runs when the LLM is
+// available.
 
 // Three modes (v2 mocks). There used to be a fourth, 'both' / "Mining+LLM",
 // which resolved to EXACTLY what 'auto' resolves to — the same plan under a
@@ -14,9 +14,9 @@ const MODES = ['mining', 'llm', 'auto'];
 // Shared fallback for BOTH clients: co-run mining and the LLM. Serving
 // inference is the point of the network, and a mining-only default meant every
 // headless rig that passes no --mode mined silently and never served, with
-// nothing in the log to say why. (The HiveOS package is the exception: its
-// h-config.sh adds --mode mining unless Extra config sets a mode, because auto
-// would download a 5-18 GB model onto the HiveOS drive.) Auto still
+// nothing in the log to say why. HiveOS runs it too: there the CLI first checks
+// the rig's CPU threads, RAM and disk, and watches the LLM once it runs
+// (shared/llmGuard). Auto still
 // fails soft: the VRAM preflight skips the LLM on a card with no room, and a
 // failed binary/model setup never takes the miner down.
 const DEFAULT_MODE = 'auto';
@@ -42,7 +42,7 @@ function resolvePlan(mode, ctx = {}) {
   switch (normalizeMode(mode)) {
     case 'llm':
       return { miner: false, llm: canLlm };
-    case 'auto': // Phase 2: co-run whenever the LLM is available (Phase 4 makes this demand-driven)
+    case 'auto': // co-run whenever the LLM is available
       return { miner: canMine, llm: canLlm };
     case 'mining':
     default:

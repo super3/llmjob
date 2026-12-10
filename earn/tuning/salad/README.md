@@ -138,7 +138,7 @@ With `yield: "auto"` the rules count on that credit ratio. On that day it would 
    sometimes fails for minutes at a time (6 in a row once), so both clocks count only up to the last
    log read that worked, and neither leaves a PC the pool got a share from in the last 6 min. After 10
    min of failed reads there's one `WARN` event. A PC's lines can also reach the log service minutes late, so
-   each read starts `log_overlap_min` (10) before the last one ended, and a line read twice counts once.
+   each read starts `log_overlap_min` (5; 10 until 3 December) before the last one ended, and a line read twice counts once.
    Until 28 October that overlap was 2 min, and 5070-97's lines came 2.5 to 4 min late: the ledger had no
    reading of it for 30 min and the table showed it at 0 TH/s at a loss, while the log service had a line a
    minute at 132 TH/s (only its pool shares kept it on its PC). A PC that sends no log lines at all has no
@@ -526,6 +526,13 @@ Base `https://api.salad.com/api/public/organizations/<org>`, key in the `Salad-A
 - `POST /log-entries`: `page_size` must be 1 to 100. A call takes 1 to 10 s and sometimes returns 408 or
   500. A query per group made a round take 11 minutes, so the watcher reads all container lines in one
   query a round.
+- **Log queries are limited** since 2 December: 3,000 a day an org and 6,000 an account, counting
+  `log-entries` and system-log calls from the API, CLI and Portal; past that they return 429 and
+  containers log as normal. Reading every minute with a 10 min overlap, 20 boxes took 5 to 7 queries a
+  read and went past it. So the watcher reads every `log_every_s` (120) at most, failed reads too, with
+  a 5 min overlap, and cuts a window the last read says holds more than `log_chunk` (80) lines into
+  pieces up front: about 2 queries a read, some 1,500 a day an org with 20 boxes. `amdtest.py logs`
+  counts too: test boxes in llmjob2 share that org's 3,000.
 - **When more lines match than `page_size`, which ones come back isn't reliable**, whatever
   `sort_order` says. Asking for the last 12 lines of a group over 40 minutes returned lines from 19:43
   to 19:54 and missed 19:57 to 20:02; asking for 100 returned all 34. Only a reply with fewer lines
@@ -543,11 +550,57 @@ Base `https://api.salad.com/api/public/organizations/<org>`, key in the `Salad-A
   `/opt/rocm-wsl`, but on our boxes it answered `static --json` with nothing and `monitor` with only a
   header, so there's no power reading. `rocminfo` and AMD's OpenCL see the card.
 
+## Test-box leases (testlease.py)
+
+Rules for agents that rent test boxes. They exist because boxes were deleted while in use and left running
+after agents stopped.
+
+- **Test boxes live in llmjob2 only** (`SALAD_ORG=llmjob2`). Never touch `llmjob`, the live fleet.
+- **Take a lock first:** `python testlease.py take --agent <you>` (lowercase letters and digits, e.g. `q4nv30`).
+  It makes `locks/salad-<slot>` with mkdir and writes `lease.json` (`agent`, `slot`, `groups`,
+  `heartbeat_utc`). Hold one lock at most. A lock that exists is never yours to take, even if it looks stale:
+  only the reaper frees one.
+- **Name groups `t<slot>-<agent>-<card>-<n>`**, card being amdtest.py's short class name:
+  `t5-q4nv30-3090-1`, `t7-q4amd-9070xt-2`. `amdtest.py create` refuses any other name, and any name whose slot's
+  lease isn't that agent's. The class can be left out; it comes from the card. Old names (`amdtest-rdna4-2`,
+  `nvtest-rtx3090`) can still be read, stopped and deleted, but not created. A name may carry one lane part
+  before the card, `t<slot>-<agent>-<lane>-<card>-<n>`, and an `r<bump>` after the number; bench.py's lanes
+  make those (`t6-bnv2030-20-rtx2080ti-1`, `-1r1`). The slot and agent are always the first two parts.
+- **bench.py leases too** when `BENCH_PREFIX` is `t<slot>-<agent>-` (`BENCH_PREFIX=t6-bnv2030-`). It refuses to
+  start unless `SALAD_ORG=llmjob2` and that agent holds that slot's lease, writes each group to the lease as
+  `creating` before the POST and `live` after, refreshes the heartbeat every minute, and deletes with the
+  verified delete (`deleting`, then out of the lease once Salad answers 404). A `BENCH_TAG` with a dash in it
+  would add a second lane part, so a leased run refuses it. A restart lists the group its state file already
+  has. Any other prefix (`bench-`, `b1114-`) runs as before and touches no lease.
+- **Use the repo's amdtest.py**, not a private copy, so the lease checks run. Every amdtest.py command on your
+  box refreshes your heartbeat; during a long wait with no amdtest.py call, run `testlease.py heartbeat --agent
+  <you>` at least every 10 minutes.
+- **Never delete by hand** (no raw API calls). `amdtest.py delete NAME` deletes, waits for Salad's 404, and only
+  then takes the group out of your lease. When the lease is empty, `testlease.py release --agent <you> --slot N`.
+- **Boxes exit on their own**: 10 minutes after the job is done with no new job (`set-env` starts one), and 3
+  hours after boot regardless. While a job runs the box prints `boot job running` every 4 minutes, so a long
+  silent step still shows up as activity. The timers are at the top of amdtest.py (`BOX_*`) and testlease.py.
+- **Longer than 3 hours needs the coordinator.** `testlease.py extend --group G --hours N --reason "..."` only
+  writes a request in `locks/requests`; then message the coordinator. The coordinator runs `testlease.py approve
+  --group G --until <ISO UTC or +Nh>`, which writes `locks/approvals/G.json`. The new cap applies the next time
+  the box is created or `set-env` restarts it: both read the approval into `BOX_MAX_SECS`, which can't be set by
+  hand. No approval means 3 hours.
+- **The reaper cleans up.** The coordinator's 15-minute report runs `testlease.py reap`. It looks only at
+  `t5-`..`t9-` groups in llmjob2 and does nothing if the listing fails. A group is reaped when its lease's
+  heartbeat is over 10 minutes old and the box has logged no `[amdtest]`/`[nvtest]`/`[bench]` line for 10 minutes: one pass
+  stops it, the next deletes it, waits for the 404, and frees the lock once the lease is empty. Groups with other
+  names, or that no lease lists, are reported and never deleted. Every action goes to `locks/reaper.log` (JSONL).
+  On day one (21 Nov) it is a dry run (`REAP_LIVE_DEFAULT = False`): it logs what it would do and changes
+  nothing. Run it with `--live`, or flip the setting, once a day of dry runs looks right.
+- Not yet checked live: whether Salad stops billing a group whose container exited (restart policy `never`).
+  If it doesn't, the reaper's stop and delete still end the bill.
+
 ## AMD test boxes (amdtest.py)
 
 `amdtest.py` runs test boxes for the AMD (HIP) Pearl core in `earn/native/amd` on Salad's AMD classes. It
-manages only the groups `amdtest-rdna3` and `amdtest-rdna4`, or those with `-2` to `-99` after them
-(`amdtest-rdna4-2`), and refuses any other name. Each box runs
+creates only leased `t<slot>-<agent>-[<lane>-]<card>-<n>` groups (see "Test-box leases" above); it still reads, stops
+and deletes the older `amdtest-rdna3` and `amdtest-rdna4` groups (or those with `-2` to `-99` after them), and
+refuses any other name. Each box runs
 `amdtest.sh` on the `rocm/dev-ubuntu-24.04:7.2` image (high priority, 4 vCPU, 8 GB by default): it installs
 git, Node 22 and node-addon-api, fetches the repo at `BASE_SHA`, applies `PATCH_GZ_B64` if set, runs the tasks
 in `TASKS`, prints `[amdtest] HH:MM:SS <tag> ...` lines and sleeps. The tasks are listed at the top of
@@ -729,9 +782,20 @@ fold is on by default from 0.7.0), so the table gets an "Ours, no fold" column a
 not used and why, or nothing). The build takes 8 to 15 minutes, so a box gets 80 minutes (90 with the second leg),
 and 4 vCPUs and 8 GB. The release path is unchanged when `BENCH_OURS_SRC` is unset.
 
+`BENCH_VER=v0.7.8` makes each NVIDIA box download that release of ours rather than bench.sh's default. With
+`BENCH_VPOOL` (and a full `BENCH_BASE_SHA` for the stand-in's code) a release run also mines on the stand-in pool,
+and `BENCH_VERIFY_SECS` then runs bench.sh's hit check on each of the release's cores first (21 November, the
+v0.7.8 rerun). Every hit check's result is kept under `hitchecks` in the row.
+
 `BENCH_PART=b` with `BENCH_CLASSES` runs some of a lane's classes in files and group names of their own
 (`bench-rtx-30b.json`, `bench-30b-...`), so a slot done with its own lane can take the end of a longer one. Pass
 every lane's and part's file to `bench.py table`.
+
+`BENCH_WANT` names the rows a run is after when a class only sometimes hands that card out (a 2060 Super from the
+2060 class). A card that isn't wanted is still raced and recorded under its own row, unless `BENCH_WANT_ONLY=1`:
+then the box moves to another PC as soon as it names its card, so a hunt for a rare card doesn't pay for races
+nobody asked for (26 November). Each result also keeps `watts`, every miner's mean power draw over its leg, from
+the `power.draw` in each sample's `gpu=`.
 
 Known issue (12–13 November): on two RTX 4060 PCs (`3239c03f`, `70b185b0`) the box ran every miner and printed
 "all done", but the driver never recorded the PC and kept waiting until its 90-minute limit moved the group on.

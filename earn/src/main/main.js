@@ -27,7 +27,7 @@ const probe = require('./probe');
 const nodeStore = require('./nodeStore');
 const { loadNode } = nodeStore;
 const settingsStore = require('../shared/settingsStore');
-const { nextRelaunches } = require('../shared/faultRelaunch');
+const { nextRelaunches, processLost } = require('../shared/faultRelaunch');
 const { initStats, applyEvent, snapshot, offPool } = require('../shared/miningStats');
 const { minerDeps } = require('../shared/minerDeps');
 const {
@@ -41,6 +41,7 @@ const gpuLoss = require('../shared/gpuLoss');
 const { makeLogFile } = require('./logFile');
 const { createPromptPause } = require('../shared/promptPause');
 const { DEFAULT_MODE } = require('../shared/llmMode');
+const { desktopLlmState } = require('../shared/llmGuard');
 const { minerSupported, autoUpdateSupported } = require('../shared/platform');
 const { fetchBalance, fetchXmrBalance } = require('./balances');
 const { checkXmrAddress } = require('../shared/xmr/address');
@@ -432,6 +433,8 @@ async function startMining(settings, llmCoRuns) {
     },
     // The machine's RAM, and the CPU miner's hashrate (null when it isn't running).
     host: () => hostStats(os, cpu.engine()),
+    // The mode and what the LLM is doing, as two short codes (shared/llmGuard).
+    llm: () => desktopLlmState({ mode: settings.mode, status: ctx.llmStatus }),
     post: postMinerReport,
   });
   report();
@@ -493,7 +496,7 @@ async function startMining(settings, llmCoRuns) {
   // ignored, so a typo keeps the default rather than silently dropping it. Not
   // while the LLM co-runs: llama-server is memory-bandwidth-bound, and here
   // 'auto' always co-runs (resolvePlan gives { miner, llm } and runPlan starts
-  // both; the GUI has no demand mode), so plan.llm is the whole of the GUI's
+  // both), so plan.llm is the whole of the GUI's
   // co-run condition. The plan rides on the start call, not on `settings`,
   // so persistSettings never writes it to disk.
   // nvidia-smi's cards only: the lock is nvidia-smi's. Given the AMD plan, it
@@ -533,6 +536,7 @@ async function startMining(settings, llmCoRuns) {
       cards: cudaCards,
       intel: intelCount(amdCards),
       amd: amdCards && amdCards.amd,
+      nvidia: amdCards && amdCards.nvidia,
       log: coreLog,
     }), {
       store: parts.shapeStore(),
@@ -545,10 +549,46 @@ async function startMining(settings, llmCoRuns) {
   try {
     miner.start(Object.assign({}, settings, { endpoint, gpus, gpu: settings.gpu || null }, clocks.start));
   } catch (e) {
+    // A START in a process that has lost the GPU (an AMD fault earlier on) can only work in a new one.
+    if (processLost(e && e.message) && relaunchAfterFault()) {
+      send('miner:log', { level: 'error', line: 'the GPU stopped working in this process. Starting LLMJob Earn again to bring it back.' });
+      return;
+    }
+    if (retryNoCardSoon(e, settings, llmCoRuns, epoch)) return;
     reportLaunchFailure(e);
   }
   // A prompt that is running now keeps its card from mining.
   promptPause.reapply();
+}
+
+// Right after Windows starts, or after a driver update, the GPU driver can still be coming up when the app
+// starts mining at login: no core finds a card and the OS lists none yet. On Jesster's RX 9070 XT (9 Dec)
+// that START said "no CUDA device found — is an NVIDIA driver installed?" and stayed there, though the same
+// START worked a minute later by hand. So in the first minutes after the app opens, a START that finds no
+// card tries again every NO_CARD_RETRY_MS, up to NO_CARD_RETRIES times, before it reports the failure.
+const NO_CARD_RETRY_MS = 30 * 1000;
+const NO_CARD_RETRIES = 10;
+const NO_CARD_RETRY_WINDOW_S = 10 * 60;
+const NO_CARD = /no CUDA device found|no AMD GPU found|no Intel GPU found/;
+let noCardRetries = 0;
+function retryNoCardSoon(err, settings, llmCoRuns, epoch) {
+  const message = (err && err.message) || '';
+  if (!NO_CARD.test(message) || process.uptime() > NO_CARD_RETRY_WINDOW_S || noCardRetries >= NO_CARD_RETRIES) {
+    return false;
+  }
+  noCardRetries++;
+  send('miner:log', {
+    level: 'warn',
+    line: 'no GPU answered yet (' + message + '). This happens while the driver is still starting after a restart'
+      + ' or an update; trying again in ' + Math.round(NO_CARD_RETRY_MS / 1000) + ' s (' + noCardRetries + ' of '
+      + NO_CARD_RETRIES + ')',
+  });
+  setTimeout(() => {
+    // STOP, or another START, since: that one decides.
+    if (epoch !== miningEpoch || (miner && miner.isRunning())) return;
+    startMiningOnce(settings, llmCoRuns);
+  }, NO_CARD_RETRY_MS);
+  return true;
 }
 
 // A card's CUDA state is lost for the life of this process (PearlMiner._stuckFault): only a new process mines

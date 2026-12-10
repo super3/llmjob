@@ -30,12 +30,14 @@ const { withShapePick } = require('../shared/shapePick');
 const { writeFileAtomic } = require('../shared/settingsStore');
 const { extractLlamaZip } = require('../main/io');
 const {
-  detectRegion, detectGpusVram, detectMinerGpus, postMinerReport,
+  detectRegion, detectLlmGpus, detectMinerGpus, postMinerReport,
 } = require('../main/probe');
 const probe = require('../main/probe');
 const nodeStore = require('../main/nodeStore');
 const { createNodeClient, serverOf } = require('../main/nodeClient');
-const { llmEngine, makeLlmFleet, llmRunOptions } = require('../main/llmLaunch');
+const llmLaunch = require('../main/llmLaunch');
+const { cliModelDir, ownModelDir } = require('../main/modelDirs');
+const { llmEngine, llmCudaEngine, makeLlmFleet, llmRunOptions } = llmLaunch;
 const { initStats, applyEvent, snapshot, offPool, createRateMeter, meterSample, meterRead } = require('../shared/miningStats');
 const { minerDeps } = require('../shared/minerDeps');
 const { progressThrottle } = require('../shared/progressThrottle');
@@ -44,22 +46,25 @@ const {
 } = require('../shared/config');
 const { isKryptexHost } = require('../shared/miner/stratum');
 const { defaultWorker } = require('../shared/worker');
-const { hostStats, reportToBoard } = require('../shared/minerReport');
+const { hostStats, reportToBoard, readRamMb } = require('../shared/minerReport');
+const { createLlmGuard, llmState, freeDiskMb } = require('../shared/llmGuard');
 const { statsFilePayload } = require('../shared/statsFile');
 const { shortenAddress, isValidAddress, isKryptexAccount, KRYPTEX_ACCOUNT_GONE } = require('../shared/address');
-const { requiredFreeMb, pickLlmGpu, waitForFreeVram } = require('../shared/vram');
+const { requiredFreeMb, pickLlmGpu } = require('../shared/vram');
 const { planLlmInstances, vramShortfall } = require('../shared/llmPlan');
-const { allModels, pickModel, ctxLadder, planAutoMode } = require('../shared/models');
+const { allModels, pickModel, ctxLadder, downloadMb } = require('../shared/models');
 const { createPromptPause, cardForPrompt } = require('../shared/promptPause');
 const {
   AMD: CORE_AMD, INTEL: CORE_INTEL, INTEL_DIR: CORE_INTEL_DIR, FILES: CORE_FILES, pickCoreVariant,
 } = require('../shared/coreVariant');
-const { createAutoGate, createServeGate } = require('../main/autoGate');
+const { createServeGate } = require('../main/autoGate');
 const { lanAddresses } = require('../main/lanShare');
 const { amdWait } = require('../shared/amdWait');
 const { resolvePlan, normalizeMode } = require('../shared/llmMode');
 const { minerSupported, minerUnsupportedNote } = require('../shared/platform');
-const { resolveServerUrl, placeLlmPlan, restrictLlmPlan, describeLlmStart } = require('../shared/llama');
+const {
+  resolveServerUrl, placeLlmPlan, restrictLlmPlan, describeLlmStart, wantsCudaServer, hasNvidiaDevice, describeLlmDevice, cudaServerUrl,
+} = require('../shared/llama');
 const {
   alignCudaDeviceOrder, clearCudaVisibleDevices, describeClearedCuda, parseGpuIndexList,
   describeSkippedGpus, planMinerGpus, describeAmdPlan,
@@ -84,6 +89,9 @@ const clearedCuda = clearCudaVisibleDevices(process.env);
 
 // The shortest gap between two mining status lines. See the miner event handler.
 const MINE_LOG_MS = 1000;
+// What the line's rate is averaged over: a moving average of the last 15 s of hashing.
+// A second alone holds too few launches on small cards (see createRateMeter).
+const MINE_RATE_WINDOW_MS = 15000;
 // And between two CPU miner lines. Its worker reports every 2 s; a Monero
 // share takes about a minute on a desktop CPU, so this is plenty.
 const CPU_LOG_MS = 30000;
@@ -103,13 +111,6 @@ function log(line, stream) {
 // from others.
 function logAt(level, line) {
   log(line, level === 'error' || level === 'warn' ? process.stderr : process.stdout);
-}
-
-// The quiet window this run uses: the operator's --gate-quiet if given,
-// otherwise the product default. Infinity means "never hand the card back",
-// which is what --gate-quiet 0 asks for.
-function gateQuietMs(settings) {
-  return settings.gateQuietMs == null ? LLM.gate.quietMs : settings.gateQuietMs;
 }
 
 // The port the gate listens on: --gate-port, or the documented default.
@@ -144,21 +145,16 @@ function gpuChoice(settings, env) {
 }
 
 // nvidia-smi's cards the local LLM may use: those --gpu-index or
-// PEARL_GPU_INDEX chose, else every card (shared/gpu llmCards). Sizing, the
-// fleet and demand mode's waits all read the cards through here, so a second
-// instance on one box keeps off the first one's card.
+// PEARL_GPU_INDEX chose, else every card (shared/gpu llmCards). Sizing and
+// the fleet read the cards through here, so a second instance on one box keeps
+// off the first one's card.
 async function detectLlmCards(settings) {
-  return llmCards(await detectGpusVram(), settings.llmGpuIndices);
+  return llmCards(await detectLlmGpus(), settings.llmGpuIndices);
 }
 
 // "2 GPUs [0, 2]"
 function cardList(indices) {
   return indices.length + (indices.length === 1 ? ' GPU' : ' GPUs') + ' [' + indices.join(', ') + ']';
-}
-
-function quietLabel(settings) {
-  const ms = gateQuietMs(settings);
-  return ms === Infinity ? 'no amount of quiet' : Math.round(ms / 1000) + 's';
 }
 
 // Explicit `llmjob-earn-cli update` — check the latest release and, if this is
@@ -307,9 +303,17 @@ async function checkHiveUpdate() {
   return updateHivePackage(plan);
 }
 
-// Where the CLI caches the local-LLM binary + model (mirrors the engine dir).
+// Where the CLI caches the local-LLM binary (mirrors the engine dir). Per
+// instance: under $HOME.
 function llmDir() {
   return path.join(os.homedir(), '.local', 'share', 'llmjob-earn', 'llm');
+}
+
+// Where the CLI keeps models: --model-dir, else LLMJOB_MODEL_DIR, else the same
+// folder under the user's real home, so instances that each set their own HOME
+// share it (modelDirs.js).
+function modelDir(settings) {
+  return ownModelDir(cliModelDir(), { override: settings.modelDir });
 }
 
 // Download progress. In the foreground it redraws one line. Beside a running
@@ -337,14 +341,14 @@ function downloadProgress(label, background) {
 // only then download the llama.cpp release and unpack it (io.extractLlamaZip:
 // tar for Linux's .tar.gz). If that fails, the error names the tool that failed
 // and points at --llm-binary as the escape hatch.
-async function resolveLlmBinary(settings, dir, background) {
+async function resolveLlmBinary(settings, dir, background, model) {
   if (settings.llmBinary) {
     if (!fs.existsSync(settings.llmBinary)) {
       throw new Error('llama-server binary not found: ' + settings.llmBinary);
     }
     return settings.llmBinary;
   }
-  const engine = llmEngine(dir, (zip, dest) => extractLlamaZip(zip, dest));
+  const engine = llmEngine(dir, (zip, dest) => extractLlamaZip(zip, dest), model);
   if (engine.isServerInstalled()) {
     log('LLM server found: ' + engine.serverBinaryPath());
     // Through ensureServer, not straight to the path: it puts the execute bit
@@ -352,7 +356,7 @@ async function resolveLlmBinary(settings, dir, background) {
     // and such a binary failed with EACCES on every start.
     return engine.ensureServer();
   }
-  log('downloading llama-server from ' + resolveServerUrl(process.platform, process.arch) + ' …');
+  log('downloading llama-server from ' + resolveServerUrl(process.platform, process.arch, model) + ' …');
   const progress = downloadProgress('downloading…', background);
   try {
     return await engine.ensureServer(progress.onPct);
@@ -360,6 +364,28 @@ async function resolveLlmBinary(settings, dir, background) {
     throw new Error(e.message + ' — pass --llm-binary </path/to/llama-server> instead');
   } finally {
     progress.done();
+  }
+}
+
+// The CUDA build of llama-server, the first choice when nvidia-smi lists cards
+// (llama.wantsCudaServer). Downloaded once into its own folder. Resolves its
+// path, or null when it can't be had, and the Vulkan build runs instead.
+// Never throws. `model` picks the build (shared/llama.modelServer).
+async function fetchCudaServer(dir, background, model) {
+  const engine = llmCudaEngine(dir, extractLlamaZip, pkg.version, model);
+  try {
+    if (engine.isServerInstalled()) return await engine.ensureServer();
+    log('downloading llama-server (CUDA) from ' + cudaServerUrl(pkg.version, process.platform, model) + ' …');
+    const progress = downloadProgress('downloading…', background);
+    try {
+      return await engine.ensureServer(progress.onPct);
+    } finally {
+      progress.done();
+    }
+  } catch (e) {
+    log('LLM: could not get the CUDA build of llama-server (' + e.message + '); using the Vulkan build',
+      process.stderr);
+    return null;
   }
 }
 
@@ -379,10 +405,12 @@ async function resolveLlmModel(settings, dir, model, background) {
     }
     return { modelPath: settings.llmModel, mmprojPath: null };
   }
-  const engine = llmEngine(dir);
+  const engine = llmEngine(dir, undefined, undefined, modelDir(settings));
   let modelPath;
   if (engine.isModelInstalled(m)) {
-    modelPath = engine.modelPath(m);
+    // Through ensureModel, which links a model from another instance's folder
+    // into this one and answers with the path to use.
+    modelPath = await engine.ensureModel(null, m);
     log('LLM model found: ' + modelPath);
   } else {
     log('downloading LLM model (' + m.name + ') …');
@@ -419,6 +447,15 @@ let servePinger = null;
 // metrics.model put the same wrong name in the `model` field of every gateway
 // completion it served. Seeded with the default, replaced once startLlm picks.
 let serveLlmState = { ready: false, tps: 0, model: LLM.model };
+// The local LLM's guard (shared/llmGuard): on HiveOS in auto mode it checks the
+// rig before the LLM starts and watches it after. Everywhere it records why the
+// LLM is off, for the board and the stats file. run() replaces this one.
+let llmGuard = createLlmGuard({ enabled: false, log });
+// Note why the LLM is off (or, with the checks on, hand a failed start or a
+// death to the start's watch, which retries once).
+function noteLlmOff(reason, message, from) {
+  llmGuard.note(reason, message, from);
+}
 // No model is up: nothing ready, no rate. `model` stays, because it names what
 // this node serves, and the last telemetry ping should still say so.
 function resetServeLlmState() {
@@ -493,13 +530,10 @@ async function sparseTelemetry(node) {
 }
 
 // Full telemetry for the serving run: live model/readiness/tok-s/active jobs.
-// `demandJobs` are the jobs running on demand mode's own worker, which no fleet
-// owns: a demand wake starts its fleet without workers, so counting the fleet
-// alone reported 0 active jobs all through a demand node's work.
-async function fullTelemetry(node, demandJobs = 0) {
+async function fullTelemetry(node) {
   return nodeClient.telemetry({
     model: serveLlmState.model, ready: serveLlmState.ready, tokensPerSec: serveLlmState.tps,
-    activeJobs: (serveFleet ? serveFleet.activeJobs() : 0) + demandJobs,
+    activeJobs: serveFleet ? serveFleet.activeJobs() : 0,
     name: node.name,
   });
 }
@@ -510,15 +544,11 @@ function stopServe() {
   serveNodeId = null;
 }
 
-// Node identity and its server registration, resolved ONCE per process.
-//
-// This used to live inside startLlm, which was fine while a fleet was the only
-// thing that ever served. Demand mode needs an identity before any model is
-// loaded -- it polls for cluster work while mining -- and resolving it twice
-// would register the node twice and log it twice.
+// Node identity and its server registration, resolved ONCE per process, so a
+// fleet that starts again does not register the node twice or log it twice.
 //
 // Never throws. Minting an identity writes node.json, and a disk that refuses
-// it used to end demand and llm runs with 'fatal'. The LLM runs locally then,
+// it used to end llm runs with 'fatal'. The LLM runs locally then,
 // for the rest of the run.
 let serveIdentity = null;
 async function resolveServeIdentity(settings) {
@@ -547,12 +577,9 @@ async function resolveServeIdentity(settings) {
 }
 
 // A cluster job-worker for the llama-server at `baseUrl`: one per serving GPU,
-// built by the fleet, or demand mode's own. `baseUrl` may be a thunk: in demand
-// mode no server exists when the worker is built, and the port is not known
-// until one is spawned. `gate`, when given, makes this worker WAKE the model
-// rather than assume one is loaded.
-function makeCliJobWorker(nodeCfg, baseUrl, gate, track) {
-  return nodeClient.makeJobWorker(nodeCfg, { baseUrl, gate, servingModel: () => serveLlmState.model, track });
+// built by the fleet.
+function makeCliJobWorker(nodeCfg, baseUrl, track) {
+  return nodeClient.makeJobWorker(nodeCfg, { baseUrl, servingModel: () => serveLlmState.model, track });
 }
 
 // Start the local LLM (llama.cpp llama-server) alongside — or instead of — the
@@ -561,17 +588,9 @@ function makeCliJobWorker(nodeCfg, baseUrl, gate, track) {
 // (keeping `reserveMb` free for mining), spawns the fleet, and logs its
 // OpenAI-compatible endpoint. Returns the LlmFleet, or null if setup failed
 // (best-effort — a failing LLM never takes the miner down).
-// modelOverride pins the tier. Demand mode has already chosen one, and choosing
-// again here would re-run that decision against whatever VRAM happens to be free
-// at the moment of the switch -- see waitForCardRoom for why that is not the same
-// number a moment later.
-// armServe=false leaves cluster polling AND the keep-alive ping to the caller.
-// Demand mode owns both: it has to poll and stay online while no fleet exists,
-// and a fleet arming its own on every wake would double-poll, race for the same
-// jobs, and leak a ping timer per cycle.
-async function startLlm(settings, reserveMb, modelOverride, armServe = true) {
-  const planned = await planLlm(settings, reserveMb, modelOverride);
-  return planned ? launchLlm(settings, planned, armServe) : null;
+async function startLlm(settings, reserveMb) {
+  const planned = await planLlm(settings, reserveMb);
+  return planned ? launchLlm(settings, planned) : null;
 }
 
 // The models this node may pick from: null (the whole catalogue) unless the
@@ -589,7 +608,7 @@ function candidateModels(settings) {
 // The VRAM half of startLlm: which model, on which cards. Reads the cards and
 // downloads nothing, so co-running auto can make this call before the miner
 // claims its share of the card and leave the slow half for later.
-async function planLlm(settings, reserveMb, modelOverride) {
+async function planLlm(settings, reserveMb) {
   // Plan one llama-server per eligible GPU before doing anything expensive
   // (downloading a ~5 GB model). Each instance runs --split-mode none and is
   // pinned to its card (--device, or --main-gpu), so the per-card free VRAM is
@@ -602,14 +621,13 @@ async function planLlm(settings, reserveMb, modelOverride) {
   // for those and planned on those. Every card still goes to the placement
   // (launchLlm), which matches nvidia-smi's cards to llama-server's and pairs
   // cards of the same name in order, so it needs to see them all.
-  const allCards = await detectGpusVram();
+  const allCards = await detectLlmGpus();
   const cards = llmCards(allCards, settings.llmGpuIndices);
   // Which model this run serves, from the best card's free VRAM. The headless
   // shell has to make the same choice the GUI does, or a large card running
   // under systemd silently keeps serving the small default.
   const bestCard = pickLlmGpu(cards);
-  let model = modelOverride
-    || pickModel(bestCard ? bestCard.freeMb : null, reserveMb || 0, candidateModels(settings));
+  let model = pickModel(bestCard ? bestCard.freeMb : null, reserveMb || 0, candidateModels(settings));
   // The operator's own copy of a larger model that does not fit here. pickModel
   // falls back to the default, and the file would start under the default's
   // name and settings: the 27B's weights taking Gemma's jobs, without the 27B's
@@ -622,6 +640,7 @@ async function planLlm(settings, reserveMb, modelOverride) {
       log('not enough free VRAM on any single GPU for --llm-model: ' + bestCard.freeMb + ' MB free on GPU '
         + bestCard.index + ', need ~' + requiredFreeMb(asked, reserveMb) + ' MB for ' + asked.name
         + ' — skipping the LLM.', process.stderr);
+      noteLlmOff('vram');
       return null;
     }
     model = asked;
@@ -642,6 +661,7 @@ async function planLlm(settings, reserveMb, modelOverride) {
     log('not enough free VRAM on any single GPU for the local LLM: ' + gpu.freeMb
       + ' MB free on GPU ' + gpu.index + ', need ~' + gpu.needMb
       + ' MB for ' + model.name + ' — skipping the LLM.', process.stderr);
+    noteLlmOff('vram');
     return null;
   }
   return { model, plan, cards: allCards };
@@ -673,26 +693,51 @@ async function restrictLlm(binaryPath, plan, devices) {
 // already running beside it (co-running auto), which only changes how download
 // progress is printed. `onBusy` hears each card start and finish a prompt
 // ({ index, busy }); it is attached before any card can take one.
-async function launchLlm(settings, planned, armServe, background, onBusy) {
+async function launchLlm(settings, planned, background, onBusy) {
   const dir = llmDir();
   const { model, cards } = planned;
+  // This start's watch, when the checks are on (startCoRun began it). Read now,
+  // so a later start's watch never hears this fleet.
+  const watch = llmGuard.watch();
   log('preparing local LLM (' + model.name + ') …');
 
+  // On NVIDIA cards the CUDA build comes first and the Vulkan build is the
+  // fallback (LLM.cudaServer says why).
+  const cuda = !settings.llmBinary && wantsCudaServer(process.platform, cards)
+    ? await fetchCudaServer(dir, background, model) : null;
   let binaryPath, modelPath, mmprojPath = null;
   try {
-    binaryPath = await resolveLlmBinary(settings, dir, background);
+    binaryPath = cuda || await resolveLlmBinary(settings, dir, background, model);
     ({ modelPath, mmprojPath } = await resolveLlmModel(settings, dir, model, background));
   } catch (e) {
     log('LLM setup failed: ' + e.message, process.stderr);
+    noteLlmOff('start-failed', e.message, watch);
     return null;
   }
 
   // llama-server counts cards its own way, so ask it for its list and put each
   // instance on the card it was planned for (shared/llama.placeLlmPlan). With
   // the model, it reads each card's bus id too, which prompt pause needs.
-  const [devices, busIds] = await Promise.all([
+  const [listed, busIds] = await Promise.all([
     probe.detectLlmDevices(binaryPath, modelPath), probe.detectPciBusIds(),
   ]);
+  let devices = listed;
+  // A CUDA build that lists no NVIDIA card can't run here (a driver too old
+  // for it, say), so the Vulkan build runs instead.
+  if (cuda && !hasNvidiaDevice(devices)) {
+    log('LLM: the CUDA build of llama-server lists no NVIDIA card; using the Vulkan build', process.stderr);
+    try {
+      binaryPath = await resolveLlmBinary(settings, dir, background, model);
+    } catch (e) {
+      log('LLM setup failed: ' + e.message, process.stderr);
+      noteLlmOff('start-failed', e.message, watch);
+      return null;
+    }
+    devices = await probe.detectLlmDevices(binaryPath, modelPath);
+  }
+  // A watch that tripped while the files downloaded has stopped this start,
+  // and its retry may be under way, so this one spawns nothing.
+  if (watch && watch.isTripped()) return null;
   // A --llm-binary built for another GPU vendor runs but sees no card: a rig
   // swapped from an RTX 5090 to an RX 9070 XT kept its CUDA build (6 Nov).
   if (settings.llmBinary && !devices.length) {
@@ -703,6 +748,7 @@ async function launchLlm(settings, planned, armServe, background, onBusy) {
   const placed = placeLlmPlan(planned.plan, cards, devices, busIds);
   for (const w of placed.warnings) log(w);
   const plan = settings.llmGpuIndices ? await restrictLlm(binaryPath, placed.plan, devices) : placed.plan;
+  log(describeLlmDevice(plan, devices));
 
   // Serve cluster jobs once a model is up — by DEFAULT, account or not. A rig
   // that can run the model is useful to the network whether or not anyone has
@@ -716,67 +762,55 @@ async function launchLlm(settings, planned, armServe, background, onBusy) {
 
   // One fleet spawns a llama-server per plan entry (llmLaunch.makeLlmFleet, as
   // the GUI does) and builds a cluster worker per ready card.
-  const fleet = makeLlmFleet({ makeWorker: (baseUrl, index, track) => makeCliJobWorker(nodeCfg, baseUrl, undefined, track) });
+  // --llm-port pins the port; without it the fleet finds a free one.
+  const fleet = makeLlmFleet(Object.assign(
+    { makeWorker: (baseUrl, index, track) => makeCliJobWorker(nodeCfg, baseUrl, track) },
+    settings.llmPort != null ? { basePort: settings.llmPort, pinPort: true } : {}));
   serveFleet = fleet;
   fleet.on('log', (l) => logAt(l.level, l.line));
   fleet.on('ready', ({ baseUrl }) => {
     serveLlmState.ready = true;
     log('🧠 local LLM ready — OpenAI endpoint ' + baseUrl + '/v1');
+    llmGuard.clear();
+    if (watch) watch.ready();
   });
   // A card's server died and is restarting. Telemetry and the stats file said
   // ready all through it; now they say so only while another card serves, and
   // 'ready' above puts it back when the restart lands.
-  fleet.on('crashed', () => { serveLlmState.ready = fleet.isReady(); });
+  fleet.on('crashed', () => {
+    serveLlmState.ready = fleet.isReady();
+    if (watch) watch.crashed();
+  });
   // One keep-alive ping loop for the whole fleet, started on the first ready
   // card: pings ride along with serving so the node stays online on the
   // dashboard (and never gets pruned) while it works.
   fleet.on('first-ready', () => {
-    if (!canServe || !armServe) return;
+    if (!canServe) return;
     const pingFull = async () => nodeClient.ping(nodeCfg, await fullTelemetry(nodeCfg));
     pingFull();
     servePinger = setInterval(pingFull, NODE.pingIntervalMs);
     servePinger.unref();
     log('serving cluster jobs for the LLMJob network');
   });
-  fleet.on('stats', ({ tokensPerSec, promptTokensPerSec }) => {
+  fleet.on('stats', ({ tokensPerSec, promptTokensPerSec, sample }) => {
     serveLlmState.tps = Number(tokensPerSec) || 0;
     serveLlmState.promptTps = Number(promptTokensPerSec) || 0;
     // Only the generation rate is logged. Prefill is an order of magnitude
     // higher, so printing both under one label read like the rig had sped up.
     log('🧠 ' + Number(serveLlmState.tps).toFixed(1) + ' tok/s');
+    // Only a fresh rate from a reply long enough to measure (LlmFleet's
+    // `sample`): the fleet repeats its last rate on every prompt line, and a
+    // two-token reply's rate means nothing.
+    if (watch && sample != null) watch.tokens(sample);
   });
   fleet.on('error', (err) => log('LLM error: ' + err.message, process.stderr));
   if (onBusy) fleet.on('busy', onBusy);
 
-  fleet.syncWorkers(canServe && armServe); // arm serving before instances come up
+  fleet.syncWorkers(canServe); // arm serving before instances come up
   // The same run options the GUI passes (llmLaunch.llmRunOptions).
   await fleet.start(plan, llmRunOptions(model, { binaryPath, modelPath, mmprojPath }));
   log(describeLlmStart(plan));
   return fleet;
-}
-
-// Demand mode's model, fetched while the miner runs. Without this the first
-// request stopped the miner and then downloaded the model (about 30 GB for the
-// 5090 tier) with the card idle. Never throws: a failed download is logged and
-// the wake tries again, as it always has.
-async function prefetchLlm(settings, model) {
-  const dir = llmDir();
-  try {
-    await resolveLlmBinary(settings, dir, true);
-    await resolveLlmModel(settings, dir, model, true);
-    log('auto:       ' + model.name + ' is on disk; a request now waits only for it to load');
-  } catch (e) {
-    log('LLM download failed: ' + e.message + ' — it will be tried again when a request arrives', process.stderr);
-  }
-}
-
-// Wait for the emptiest GPU this run may use (detectLlmCards) to actually
-// report `needMb` free, after the miner stopped (shared/vram waitForFreeVram
-// has why). 8s is far more than the release needs, and short enough that a
-// card which genuinely has no room fails fast instead of stalling the first
-// request behind a doomed wait.
-function waitForCardRoom(settings, needMb, timeoutMs = 8000) {
-  return waitForFreeVram({ needMb, read: () => detectLlmCards(settings), pick: pickLlmGpu, timeoutMs });
 }
 
 // ── Connect with LLMJob (node pairing + ping) ────────────────────────────────
@@ -927,10 +961,11 @@ function setUpCpuMining(settings, parts) {
 // What a mining run's rig is, worked out and logged before anything starts:
 // the knobs the user didn't pin (worker, region, card name), which cards get a
 // core (shared/gpu planMiningCards), the pool, and the lines that say so.
-// Returns { endpoint, amdGpus, intelGpus, intelCards, amdListed }:
+// Returns { endpoint, amdGpus, intelGpus, intelCards, amdListed, nvidiaListed }:
 //   amdGpus, intelGpus  planAmdGpus' and planIntelGpus' cards
 //   intelCards  the Intel Arc cards the system lists on a rig with no NVIDIA or AMD card
 //   amdListed   the AMD cards the OS lists, for the core's error when HIP lists none
+//   nvidiaListed the NVIDIA cards Windows lists when nvidia-smi lists none: their driver is down
 // Sets settings.worker, region, gpu, gpus and gpuCount as it goes.
 async function prepareMiningRig(settings, gpuPick, hive) {
   // Auto-detect the knobs the user didn't pin. Best-effort: any failure falls
@@ -1036,12 +1071,12 @@ async function prepareMiningRig(settings, gpuPick, hive) {
       log(wait.line);
     }
   }
-  return { endpoint, amdGpus, intelGpus, intelCards, amdListed };
+  return { endpoint, amdGpus, intelGpus, intelCards, amdListed, nvidiaListed: det && det.nvidia };
 }
 
 // No mining run: nothing planned.
 function noRig() {
-  return { endpoint: null, amdGpus: [], intelGpus: [], intelCards: 0, amdListed: null };
+  return { endpoint: null, amdGpus: [], intelGpus: [], intelCards: 0, amdListed: null, nvidiaListed: null };
 }
 
 // The mining core this rig loads (pearlCore coreFactory, wrapped with the
@@ -1049,7 +1084,7 @@ function noRig() {
 // { createCore, cudaCards }. createCore is null when no core loads; the loader
 // has said why, and this adds where the file goes. `rig` is prepareMiningRig's.
 async function loadMiningCore(settings, rig, parts, hive) {
-  const { intelCards, amdListed } = rig;
+  const { intelCards, amdListed, nvidiaListed } = rig;
   const cudaCards = await probe.detectCudaCards();
   // Set when the loader found a core that would not load. It has said why
   // (a missing library, too old a glibc), and "not found" would contradict it.
@@ -1066,6 +1101,7 @@ async function loadMiningCore(settings, rig, parts, hive) {
     cards: cudaCards,
     intel: intelCards,
     amd: amdListed,
+    nvidia: nvidiaListed,
     coreFlag: !!settings.core,
     log: coreLog,
   }), {
@@ -1191,13 +1227,6 @@ function createRunState() {
     llm: null,
     reporter: null,
     statsWriter: null,
-    // Set once the auto plan is known, for demand mode only: the node id this
-    // machine serves under. Its presence is what tells the reporter below that a
-    // model is available on request even though none is loaded.
-    demandServing: null,
-    // The reporter's own function, hoisted so the demand plan can fire one extra
-    // board row the moment it knows what this node will serve.
-    reportNow: null,
     stopping: false,
     // The exit code a deliberate shutdown ends with: 0, unless it is a failed
     // trial (shared/hiveos), which HiveOS's h-run.sh rolls back on.
@@ -1206,40 +1235,34 @@ function createRunState() {
     hashed: false,
     // Set once the run has ended (finish).
     settled: false,
-    // The gate in front of the LLM (demand mode's, or the plain one). A
-    // deliberate switch must not look like an engine dying: the handlers below
-    // tear the process down, and the gate stops engines on purpose.
+    // The gate in front of the LLM: the public endpoint on the gate port.
     auto: null,
-    // Demand mode's own cluster poller and keep-alive. Not owned by the fleet,
-    // so they outlive every wake/sleep cycle and have to be stopped explicitly.
-    demandWorker: null,
-    demandPinger: null,
     // A run with nothing to do on purpose has nothing else holding the process
     // open, so it would exit at once. This timer keeps it waiting for a signal.
     idle: null,
     // HiveOS only: the update check every few hours, and a new version's trial.
     updateTimer: null,
     trialTimer: null,
-    // Demand mode's model, fetched while mining (prefetchLlm). The gate waits on
-    // it BEFORE stopping the miner, so a request that arrives mid-download keeps
-    // the card mining until the files are there.
-    prefetch: null,
+    // The LLM guard's timer (startLlmWatch), and what its watch compares
+    // against: each card's hashrate before the LLM, and when a prompt last
+    // started or finished on a card.
+    guardTimer: null,
+    llmBaseline: null,
+    lastBusyMs: 0,
     // The end of the run (makeFinish) and a deliberate stop (makeShutdown).
     finish: null,
     shutdown: null,
   };
   // The numbers the board and the stats file publish: no hashrate while the
-  // pool connection is down or the miner is stopped (demand mode serving the
-  // LLM), since the pool is getting none. The stats file used to read the raw
+  // pool connection is down, since the pool is getting none. The stats file used to read the raw
   // snapshot, so HiveOS showed the last hashrate while the GPU served.
   r.poolSnapshot = () => {
     const live = snapshot(r.stats, Date.now());
     return r.miner && !r.miner.poolConnected() ? offPool(live) : live;
   };
   // Co-running only: mining stops on a card while the LLM beside it answers a
-  // prompt, and starts again a little after (shared/promptPause). Demand mode
-  // has the whole card stop mining for as long as it serves, and LLM-only has no
-  // miner, so neither feeds it: there is always a miner when this is called. One
+  // prompt, and starts again a little after (shared/promptPause). LLM-only has
+  // no miner, so it never feeds it: there is always a miner when this is called. One
   // that has stopped pauses and resumes nothing (PearlMiner).
   r.promptPause = createPromptPause({
     pause: (indices) => r.miner.pauseCards(indices).length > 0,
@@ -1287,11 +1310,12 @@ function watchMining(r) {
   // its hashrate about twice a second, so a 13-card rig would write 26 copies
   // of the same totals every second into the journal. One a second is plenty
   // — no card's numbers are lost, they are all in the total.
-  // The line prints the rig's rate averaged over the second since the last line,
+  // The line prints the rig's rate averaged over the last MINE_RATE_WINDOW_MS,
   // not the latest card window: printing every other window could lock onto one
-  // phase of an alternating pattern (see createRateMeter).
+  // phase of an alternating pattern, and one second of launches steps by a
+  // tenth on small cards (see createRateMeter).
   let lastMineLog = 0;
-  const meter = createRateMeter();
+  const meter = createRateMeter(MINE_RATE_WINDOW_MS);
   r.miner.on('event', (evt) => {
     applyEvent(r.stats, evt, Date.now());
     if (evt.type === 'status' && evt.hashrate > 0) r.hashed = true;
@@ -1335,73 +1359,27 @@ function startBoardReport(r, settings, gpuPick, xmr) {
     // GPU runs. `nodeId` rides along only while this machine is armed to serve
     // cluster jobs — running the model and serving the cluster are different
     // things, and the board should be able to tell them apart.
-    //
-    // In demand mode the model is deliberately NOT loaded between requests, so
-    // keying this off a live fleet left the board's model column blank for a
-    // node whose whole purpose is to serve that model — it appeared only for
-    // the seconds either side of an actual request. "Not resident" is not the
-    // same as "not available": the card answers for it within seconds, and the
-    // tier was pinned at startup, so the honest thing to report is the model
-    // this node serves. `indices` is the card the wake would land on, which is
-    // the same card pickLlmGpu will choose then, from the cards this run may use.
-    serving: (allVram) => {
-      if (serveFleet) return { model: serveLlmState.model.name, indices: serveFleet.servingIndices(), nodeId: serveNodeId };
-      if (!r.demandServing) return null;
-      const best = pickLlmGpu(llmCards(allVram, settings.llmGpuIndices));
-      return { model: serveLlmState.model.name, indices: best ? [best.index] : [], nodeId: r.demandServing.nodeId };
-    },
+    serving: () => (serveFleet
+      ? { model: serveLlmState.model.name, indices: serveFleet.servingIndices(), nodeId: serveNodeId }
+      : null),
     // The machine's RAM, and the CPU miner's hashrate (null when it isn't
     // running), for every row. The CPU miner starts after this reporter and
     // can give up on its own, so it is read at each report.
     host: () => hostStats(os, xmr && xmr.engine),
+    // The mode and what the LLM is doing, as two short codes.
+    llm: () => boardLlmState(settings),
     post: postMinerReport,
   });
-  r.reportNow = report;
   report();
   r.reporter = setInterval(report, NETWORK.reportIntervalMs);
   r.reporter.unref();
 }
 
 // What the local LLM does in this run, decided before anything starts: co-run
-// beside the miner, wait for requests (demand), or serve alone, and the clock
-// plan that follows from it. An LLM with no miner beside it starts here.
-// Returns { autoPlan, demand, demandServe, coRun }.
+// beside the miner, or serve alone, and the clock plan that follows from it.
+// An LLM with no miner beside it starts here. Returns { coRun }.
 async function planLlmRun(r, settings, plan, rig, cudaCards) {
   const { amdGpus, intelGpus } = rig;
-  // Auto on a card that could serve a BIGGER model with the GPU to itself than it
-  // can while mining does not co-run: it mines until something asks for tokens.
-  // planAutoMode makes that call and returns 'corun' whenever the two choices
-  // agree, so a small card behaves exactly as before.
-  let autoPlan = null;
-  if (plan.llm && plan.miner && normalizeMode(settings.mode) === 'auto') {
-    const best = pickLlmGpu(await detectLlmCards(settings));
-    autoPlan = planAutoMode(best ? best.freeMb : null, LLM.miningReserveMb, candidateModels(settings));
-  }
-  // `miner` is null when the mining core failed to load. Without that guard the
-  // node believed it was in demand mode, skipped the up-front LLM start, never
-  // built the gate (which needs a miner), and fell through to "nothing to run" --
-  // exiting 1 on a card that could have served perfectly well.
-  const demand = !!(r.miner && autoPlan && autoPlan.strategy === 'demand');
-  // Demand mode polls for cluster work WHILE MINING, so it needs its identity
-  // before any model exists -- not on the first wake, which may never come.
-  const demandServe = demand ? await resolveServeIdentity(settings) : null;
-  if (demand) {
-    r.demandServing = { nodeId: demandServe && demandServe.canServe ? demandServe.nodeCfg.nodeId : null };
-    // The first report already went out, before the plan was known, and would
-    // otherwise leave the board blank until the next one a minute later.
-    if (r.reportNow) r.reportNow();
-  }
-  // And it has to ADVERTISE the tier it will serve, not the one it has loaded --
-  // which is none. serveLlmState.model is seeded with the small default and only
-  // replaced inside startLlm, which demand mode reaches only on a wake, so
-  // everything reading it while mining saw a model this node never serves: the
-  // board and dashboard named the wrong one, and the ping is what the server
-  // routes on, so a job asking for the tier was never offered to the one node
-  // running it while a job asking for the default would have been answered by it.
-  if (demand) serveLlmState.model = autoPlan.model;
-  if (demand) {
-    log('auto:       ' + autoPlan.model.name + ' needs the GPU to itself — mining until a request arrives');
-  }
 
   // Which cards lock their memory clock while mining, and at what: the
   // RTX 5090 default, which tries the lock and keeps it only where the card
@@ -1409,14 +1387,8 @@ async function planLlmRun(r, settings, plan, rig, cudaCards) {
   // where the LLM plan is known, because the lock is only safe while nothing
   // else wants the memory. LLM decode is memory-bandwidth-bound -- the opposite
   // of the fold -- so a model served from a locked card slows down with the
-  // memory clock. Demand mode never overlaps the two: the miner's stop()
-  // releases the lock, and ends a trial, before the gate starts llama-server.
-  // Each of its mining runs takes the answer remembered for the card (the
-  // engine's memClockStore, above), or starts the trial when there is none: a
-  // run that ends before its trial does leaves no answer. A co-running LLM
-  // shares the card for the whole run, so that drops the plan, and the miner
-  // never has to ask which mode it is in. Set on `settings` so the gate's
-  // restarts (startMinerArgs) carry the same plan.
+  // memory clock. A co-running LLM shares the card for the whole run, so that
+  // drops the plan, and the miner never has to ask which mode it is in.
   // Not on an AMD core: the plan is nvidia-smi's, and on a rig with an NVIDIA
   // card beside the AMD ones it would lock that idle card's memory clock.
   // An AMD core the CLI picked itself (HiveOS passes no --core) mines the AMD
@@ -1424,8 +1396,7 @@ async function planLlmRun(r, settings, plan, rig, cudaCards) {
   //
   // The core clock offset trial (--mine-core-offset auto, shared/coreOffset) is
   // planned beside it and by the same rules: NVIDIA cards only, so never on an
-  // AMD core, and never while an LLM co-runs. In demand mode the miner's stop()
-  // puts every card back at offset 0 before the gate starts llama-server.
+  // AMD core, and never while an LLM co-runs.
   // An Intel core is the same on both counts: none of its cards is nvidia-smi's.
   if (r.miner && (wantsAmdCore() || wantsIntelCore())) {
     Object.assign(settings, noClocks());
@@ -1437,14 +1408,13 @@ async function planLlmRun(r, settings, plan, rig, cudaCards) {
     const clocks = planClocks({
       memMhz: settings.mineMemClockMhz, offset: settings.mineCoreOffset,
       cards: cudaCards, gpus: amdGpus.length || intelGpus.length ? [] : settings.gpus,
-      llmCoRuns: !!(plan.llm && !demand), rotationFold: settings.rotationFold,
+      llmCoRuns: !!plan.llm, rotationFold: settings.rotationFold,
     });
     Object.assign(settings, clocks.start);
     for (const l of clocks.lines) logAt(l.level, l.line);
   }
 
-  // Keep a mining reserve free only when co-running with the miner. In demand
-  // mode nothing is co-resident, so the model is sized against the whole card.
+  // Keep a mining reserve free only when co-running with the miner.
   //
   // Co-running with a miner, only the VRAM plan is made here, while the card is
   // still empty -- the same reading and the same reserve as before. Fetching the
@@ -1454,11 +1424,11 @@ async function planLlmRun(r, settings, plan, rig, cudaCards) {
   // That includes a run meant to mine whose core failed: nothing else is on the
   // card, so it keeps no reserve.
   let coRun = null;
-  if (plan.llm && !demand) {
+  if (plan.llm) {
     if (r.miner) coRun = await planLlm(settings, LLM.miningReserveMb);
     else r.llm = await startLlm(settings, 0);
   }
-  return { autoPlan, demand, demandServe, coRun };
+  return { coRun };
 }
 
 // The end of a run, whichever way it comes: stop what still runs and resolve
@@ -1470,11 +1440,10 @@ function makeFinish(r, resolve, xmr) {
     // Every exit path runs through here, so the gate's listening socket is
     // released whether we stopped on a signal or an engine died underneath us.
     if (r.auto) { r.auto.stop(); r.auto = null; }
-    if (r.demandWorker) { r.demandWorker.stop(); r.demandWorker = null; }
-    if (r.demandPinger) { clearInterval(r.demandPinger); r.demandPinger = null; }
     if (r.idle) { clearInterval(r.idle); r.idle = null; }
     if (r.updateTimer) { clearInterval(r.updateTimer); r.updateTimer = null; }
     if (r.trialTimer) { clearInterval(r.trialTimer); r.trialTimer = null; }
+    if (r.guardTimer) { clearInterval(r.guardTimer); r.guardTimer = null; }
     if (xmr) xmr.engine.stop();
     resolve(code);
   };
@@ -1494,32 +1463,24 @@ function makeShutdown(r) {
     if (r.statsWriter) clearInterval(r.statsWriter);
     stopServe();
     if (r.llm) r.llm.stop();
-    // Stop the gate FIRST, so nothing can start a new transition -- or restart
-    // the miner -- while we are tearing down.
     if (r.auto) { r.auto.stop(); r.auto = null; }
-    // isRunning(), not truthiness. In demand mode the gate has usually already
-    // stopped the miner, and PearlEngine.stop() on a stopped miner emits
-    // nothing: `miner` was still truthy, so the else arm never ran, finish()
-    // was never called, and the run never resolved. The process then sat until
-    // TimeoutStopSec while its release timer restarted the miner underneath the
-    // shutdown and its worker kept claiming jobs it would never finish. A
-    // self-update is a restart, so the rollout mechanism hit this every time.
+    // isRunning(), not truthiness: PearlEngine.stop() on a stopped miner emits
+    // nothing, so finish() would never be called and the run never resolve.
     if (r.miner && r.miner.isRunning()) r.miner.stop();
     else r.finish(r.stopCode); // nothing running that will resolve us with a 'stopped'
   };
 }
 
 // The LLM/gate startup: watch an LLM already running, and stand up the gate
-// in front of it (demand mode's, or the plain one for LLM-only). Returns
-// startCoRun, which starts a co-running LLM once the miner is up.
+// in front of it. Returns startCoRun, which starts a co-running LLM once the
+// miner is up.
 function startLlmAndGates(r, settings, plan, rig, llmRun) {
   const { amdGpus, intelGpus } = rig;
-  const { autoPlan, demand, demandServe, coRun } = llmRun;
+  const { coRun } = llmRun;
   // The context window the gate reports while the model is down, from the
   // fleet once a card has loaded or dropped down its ladder. Before, the gate
   // kept the ladder's top rung, so after one step down the 27B's ladder
-  // clients were told twice the real window. Kept after the fleet stops:
-  // demand mode answers from it all the time it mines.
+  // clients were told twice the real window.
   const advertiseCtx = (fleet) => {
     const sync = () => { if (r.auto) r.auto.setCtxSize(fleet.ctxSize()); };
     fleet.on('ready', sync);
@@ -1534,14 +1495,12 @@ function startLlmAndGates(r, settings, plan, rig, llmRun) {
   const watchLlm = (fleet) => {
     advertiseCtx(fleet);
     fleet.on('stopped', (code) => {
-      // No demand-mode guard needed here: this handler is only registered for
-      // an LLM started up front or beside the miner, which demand mode never
-      // does.
       resetServeLlmState();
       // Nothing is left to answer a prompt: every card mines now.
       r.promptPause.reset();
       stopServe();
       log('local LLM exited (code ' + code + ')', process.stderr);
+      noteLlmOff('crashed', code);
       if (!r.miner) r.finish(code || 1);
     });
   };
@@ -1552,6 +1511,16 @@ function startLlmAndGates(r, settings, plan, rig, llmRun) {
   // on, as it did when the LLM started first. A run that ended while the model
   // was downloading must not leave a server behind.
   const startCoRun = async () => {
+    // With the checks on, this start gets a watch, and what it compares against:
+    // each card's hashrate and the rig's shares from before the LLM.
+    const watch = llmGuard.begin();
+    if (watch) {
+      await waitForRates(r);
+      if (r.settled || r.stopping) return;
+      const before = snapshot(r.stats, Date.now());
+      r.llmBaseline = new Map(before.gpus.map((g) => [g.index, g.hashrate]));
+      watch.shares(before);
+    }
     // How many cards mine. The AMD or Intel plan can name a card its core
     // doesn't have; it fails on its own, so count the cards that started, as
     // the GUI does. A rig left mining on one card still pauses it for each prompt.
@@ -1560,17 +1529,19 @@ function startLlmAndGates(r, settings, plan, rig, llmRun) {
     // Each card's bus id, to tell which card a prompt runs on
     // (promptPause.cardForPrompt).
     const busIds = await probe.detectPciBusIds();
-    const fleet = await launchLlm(settings, coRun, true, true, (e) => {
+    const fleet = await launchLlm(settings, coRun, true, (e) => {
       const card = cardForPrompt(e, busIds, miningCards);
       if (card !== undefined) r.promptPause.setBusy(card, e.busy, undefined, e.low);
+      r.lastBusyMs = Date.now();
     });
     if (!fleet) return;
-    if (r.settled || r.stopping) { fleet.stop(); stopServe(); return; }
+    // A run that ended, or a watch that turned it off, while it was starting.
+    if (r.settled || r.stopping || (watch && watch.isTripped())) { fleet.stop(); stopServe(); return; }
     r.llm = fleet;
     watchLlm(fleet);
   };
 
-  // What both gates ask about the fleet `llm`. Whether a card is up to answer;
+  // What the gate asks about the fleet `llm`. Whether a card is up to answer;
   // and the port to proxy to. NOT LLM.port: llmFleet probes upward from it
   // when it is busy, so the server can land on 8081+ while the gate still
   // proxies to 8080 and every request 502s. Ask the fleet where it actually
@@ -1585,125 +1556,7 @@ function startLlmAndGates(r, settings, plan, rig, llmRun) {
   // Stood up BEFORE the miner starts, not after: a fatal start calls finish(),
   // and finish() closes the gate. Created afterwards it would bind the public
   // port on a run that had already resolved, leaving a listening socket behind.
-  // ── Demand-driven auto ───────────────────────────────────────────────────
-  // Stood up only when planAutoMode asked for it, so every other mode -- and
-  // every card where the model co-runs -- is untouched.
-  if (demand && r.miner) {
-    r.auto = createAutoGate({
-      miner: r.miner,
-      prepareLlm: () => r.prefetch,
-      startMinerArgs: () => Object.assign({}, settings, { endpoint: resolveEndpoint(settings) }),
-      isLlmReady,
-      // Returns the fleet; the gate owns waiting for it to answer.
-      startLlm: async () => {
-        // A fleet that is still up is restarting after a crash: the gate is
-        // SERVING with no card ready. Hand it back and the gate waits for its
-        // 'ready'. Planning another put a second server on the card and lost
-        // the handle to the first, which kept restarting with nothing able
-        // to stop it.
-        if (r.llm && r.llm.hasSpawned()) return r.llm;
-        // The miner has exited but the driver may not have reclaimed its VRAM
-        // yet; plan against the card as it will be, not as it momentarily reads.
-        // Ask for exactly what the planner will demand a moment later, using the
-        // planner's own function so the two cannot drift apart. Waiting on
-        // vramFullMb was waiting for LESS: the planner refuses below minVramMb
-        // (the measured cost plus a margin so we never spawn at the edge), so
-        // the wait could hand control back the instant there was ALMOST enough
-        // and the refusal that followed read as "not enough VRAM" on a card that
-        // would have been ready a second later. Reserve is 0: nothing co-resides.
-        await waitForCardRoom(settings, requiredFreeMb(autoPlan.model, 0));
-        // Sized against the whole card, and pinned to the tier already chosen:
-        // nothing is co-resident in demand mode.
-        r.llm = await startLlm(settings, 0, autoPlan.model, false);
-        if (r.llm) {
-          advertiseCtx(r.llm);
-          r.llm.on('stopped', () => {
-            if (r.auto && r.auto.isSwitching()) return;
-            resetServeLlmState();
-            stopServe();
-          });
-        }
-        return r.llm;
-      },
-      stopLlm: async () => {
-        // Wait for llama-server to EXIT, not merely to be signalled. Polling
-        // free VRAM instead was not enough: on a real handback the 30s poll
-        // expired with 1,341 MiB free of the ~2,081 the miner needs, the miner
-        // failed to start, and the node sat with no gate, no miner and a 30 GB
-        // model still resident until someone restarted it by hand.
-        // stopAndWait says so on the fleet's own log channel if it gives up.
-        if (r.llm) { try { await r.llm.stopAndWait(45000); } catch { /* already gone */ } }
-        r.llm = null;
-        // llm.stop() is a kill, not a join: LlmFleet.stop() signals the process
-        // and returns, so llama-server still holds its ~30 GB for a moment. The
-        // wake path already waits for the MINER's VRAM before spawning the
-        // model; without the mirror image here the miner is restarted into a
-        // card that is still full and its core fails to construct -- which,
-        // now that a failed restart is fatal, takes the whole node down.
-        // Observed on a 5090: 1,469 MiB free at the instant of the restart
-        // against the ~2,081 MiB the rank-128 profile needs.
-        // Backstop only, now that the exit is joined above: the driver can
-        // still lag the process by a moment.
-        await waitForCardRoom(settings, LLM.miningReserveMb, 15000);
-        // The 'stopped' handler above also calls this, but it early-returns
-        // while the gate is switching -- which is exactly this path. Without
-        // it the ping timer survived every sleep, so a node that woke and
-        // slept N times posted N duplicate telemetry pings per interval, each
-        // spawning its own nvidia-smi.
-        stopServe();
-        // Handing the card back does not change WHICH model this node serves,
-        // so the reported model survives the flip back to mining.
-        resetServeLlmState();
-      },
-      // A failed restart is fatal for the same reason it is at first start:
-      // the node would otherwise mine nothing while looking healthy.
-      onMinerFailed: () => {
-        log('engine failed to restart after serving — see the error above', process.stderr);
-        if (r.llm) r.llm.stop();
-        r.finish(1);
-      },
-      port: gatePort(settings),
-      host: settings.gateHost || undefined,
-      upstreamPort,
-      modelName: autoPlan.model.name, ctxSize: ctxLadder(autoPlan.model)[0],
-      quietMs: gateQuietMs(settings), log,
-    }).start();
-    log('auto:       serving on :' + gatePort(settings) + ' — '
-      + quietLabel(settings) + ' with no requests hands the GPU back to mining');
-
-    // Cluster work is PULLED, outbound, so a node behind NAT can serve with no
-    // inbound networking at all. But a JobWorker is only built per READY
-    // llama-server instance, and demand mode has no instance while mining --
-    // so a demand node stopped pulling cluster jobs entirely and served only
-    // whatever reached :8000 directly. On a NAT'd rig that is nothing: the
-    // most capable cards in the fleet went silently idle.
-    //
-    // Give demand mode a worker of its own that polls while mining and wakes
-    // the model the way an inbound request does.
-    if (demandServe && demandServe.canServe) {
-      const worker = makeCliJobWorker(demandServe.nodeCfg,
-        () => (r.llm && r.llm.webUrl && r.llm.webUrl()) || null, r.auto.gate);
-      r.demandWorker = worker;
-      worker.start();
-
-      // Keep-alive. The fleet's own ping loop is armed on its first ready card,
-      // which in demand mode means the node only appeared online during the
-      // seconds it happened to be serving and went stale on the board the rest
-      // of the time. This one runs on the mining side of the flip too.
-      //
-      // serveNodeId is re-asserted every tick because handing the card back
-      // runs stopServe(), which clears it -- correct for a node that has
-      // stopped serving, wrong for one that is merely between jobs.
-      const demandPing = async () => {
-        serveNodeId = demandServe.nodeCfg.nodeId;
-        return nodeClient.ping(demandServe.nodeCfg, await fullTelemetry(demandServe.nodeCfg, worker.activeJobs()));
-      };
-      demandPing();
-      r.demandPinger = setInterval(demandPing, NODE.pingIntervalMs);
-      r.demandPinger.unref();
-      log('auto:       polling for cluster jobs while mining');
-    }
-  } else if ((plan.llm && !r.miner) || coRun) {
+  if ((plan.llm && !r.miner) || coRun) {
     // Serving with the card to ourselves, or beside the miner. There is nothing
     // to switch, but the endpoint must not move: the gate port is THE
     // documented endpoint, and it used to exist only in auto -- so choosing llm
@@ -1737,7 +1590,7 @@ function startLlmAndGates(r, settings, plan, rig, llmRun) {
 // Write live stats JSON for external consumers (HiveOS h-stats.sh reads this
 // to feed the dashboard). Atomic write (tmp + rename) so readers never see a
 // torn file; best-effort — a failed write must never affect mining.
-function startStatsFile(r, settings, autoPlan, xmr) {
+function startStatsFile(r, settings, xmr) {
   // Each card's PCI bus id, read once. HiveOS needs it to put each card's
   // hashrate on the right dashboard row. Not awaited: mining shouldn't wait
   // on nvidia-smi, and the first writes simply go out without it.
@@ -1749,10 +1602,10 @@ function startStatsFile(r, settings, autoPlan, xmr) {
         version: pkg.version,
         nowMs: Date.now(),
         mode: normalizeMode(settings.mode),
-        strategy: autoPlan ? autoPlan.strategy : null,
         gate: r.auto ? r.auto.gate.state : null,
         mining: !!(r.miner && r.miner.isRunning()),
         llm: serveLlmState,
+        llmOff: llmGuard.off(),
         pciBusIds,
         xmr: xmr ? xmr.engine.snapshot() : null,
       });
@@ -1848,12 +1701,127 @@ function startCpuMiner(r, settings, xmr) {
   });
 }
 
+// Wait, up to two minutes, for every mining card to report a hashrate, so the
+// LLM guard's watch has each card's rate from before the LLM to compare with.
+// The miner has only just started when the co-running LLM is set going.
+async function waitForRates(r) {
+  for (let i = 0; i < 24 && !r.settled && !r.stopping; i++) {
+    const snap = snapshot(r.stats, Date.now());
+    if (snap.gpus.length && snap.gpus.every((g) => g.hashrate > 0)) return;
+    await new Promise((resolve) => setTimeout(resolve, 5000).unref());
+  }
+}
+
+// This run's LLM guard (shared/llmGuard). Its checks apply on HiveOS in auto
+// mode: an owner who set llm or mining chose for themselves. A trip stops the
+// LLM and leaves the miner alone; the one retry starts it beside the miner again.
+// Under HiveOS, the LLM going off is also posted to the dashboard.
+function makeLlmGuard(r, settings, hive) {
+  return createLlmGuard({
+    enabled: !!hive && normalizeMode(settings.mode) === 'auto',
+    log: (line) => {
+      log(line);
+      if (hive && line.startsWith('LLM off')) hiveos.postMessage('info', line);
+    },
+    stop: () => {
+      const fleet = r.llm;
+      r.llm = null;
+      if (fleet) fleet.stop();
+      resetServeLlmState();
+      r.promptPause.reset();
+      stopServe();
+    },
+    retry: () => r.startCoRun().catch((e) => {
+      log('LLM start failed: ' + e.message + ' — mining carries on', process.stderr);
+      noteLlmOff('start-failed', e.message);
+    }),
+    schedule: (fn, ms) => setTimeout(fn, ms).unref(),
+  });
+}
+
+// The checks before the LLM starts beside the miner: CPU threads, free RAM,
+// and free disk for a model not downloaded yet (the one the best card takes
+// beside the miner). VRAM is checked as before, when
+// the LLM is planned. True when it may start. Fails safe: a check that throws
+// leaves the LLM off.
+async function llmPreflight(settings, rig, xmr) {
+  try {
+    const facts = readCpuFacts({ fs, os });
+    const quota = Number(facts.quotaCpus);
+    const cpus = quota > 0 ? Math.max(1, Math.min(facts.cpus, Math.floor(quota))) : facts.cpus;
+    const ram = readRamMb(os);
+    const best = pickLlmGpu(await detectLlmCards(settings));
+    const model = pickModel(best ? best.freeMb : null, LLM.miningReserveMb, candidateModels(settings));
+    const engine = llmEngine(llmDir(), undefined, undefined, modelDir(settings));
+    const onDisk = !!settings.llmModel || engine.isModelInstalled(model);
+    return llmGuard.preflight({
+      cpus,
+      miningCards: rig.amdGpus.length || rig.intelGpus.length || Math.max(1, settings.gpus.length),
+      cpuMinerThreads: xmr ? xmr.threads : 0,
+      freeRamMb: ram.usedMb == null ? null : ram.totalMb - ram.usedMb,
+      freeDiskMb: freeDiskMb(fs, path, engine.modelDirs[0]),
+      needDiskMb: onDisk ? 0 : downloadMb(model),
+    });
+  } catch (e) {
+    log('LLM off: the checks before it could not run (' + e.message + '). Mining carries on.');
+    noteLlmOff('start-failed', e.message);
+    return false;
+  }
+}
+
+// The board's mode and LLM fields for this run (shared/llmGuard llmState).
+function boardLlmState(settings) {
+  const off = llmGuard.off();
+  return llmState({ mode: settings.mode, off: off && off.reason });
+}
+
+// The co-running LLM's watch on HiveOS (shared/llmGuard), fed every few
+// seconds: how late this timer runs (a CPU so busy the miner's own timers lag),
+// whether the start has answered in time, and once it is up, the shared cards'
+// hashrate and the rig's shares each minute and llama-server's /health. A trip
+// stops the LLM through the guard; nothing here touches the miner.
+function startLlmWatch(r) {
+  const L = llmGuard.limits;
+  let last = Date.now();
+  let lastHash = last;
+  let lastHealth = last;
+  r.guardTimer = setInterval(() => {
+    const now = Date.now();
+    const late = now - last - L.tickMs;
+    last = now;
+    const w = llmGuard.watch();
+    if (!w || w.isTripped()) return;
+    if (w.lag(late) || !r.llm || !w.isReady()) return;
+    if (now - lastHash >= L.hashEveryMs) {
+      lastHash = now;
+      const snap = snapshot(r.stats, now);
+      // The stats keep every card they have seen, so each baseline card has a rate.
+      const rates = new Map(snap.gpus.map((g) => [g.index, g.hashrate]));
+      const shared = new Set(r.llm.servingIndices());
+      let rate = 0;
+      let baseline = 0;
+      for (const [index, before] of r.llmBaseline) {
+        if (!shared.has(index)) continue;
+        rate += rates.get(index);
+        baseline += before;
+      }
+      const paused = r.promptPause.pausedNow() || now - r.lastBusyMs < L.hashEveryMs / 2;
+      if (w.hashrate({ rate, baseline, paused }) || w.shares(snap)) return;
+    }
+    if (now - lastHealth >= L.healthEveryMs) {
+      lastHealth = now;
+      // A watch that has tripped since ignores the answer.
+      llmLaunch.probeLlmHealth(r.llm.webUrl(), L.healthTimeoutMs).then((ok) => w.health(ok));
+    }
+  }, L.tickMs);
+  r.guardTimer.unref();
+}
+
 // Start the GPU miner, and end the run when it stops. Once it is up, the
-// co-running LLM starts beside it, or demand mode fetches its model.
+// co-running LLM starts beside it.
 function runMiner(r, settings, llmRun, startCoRun) {
-  const { autoPlan, demand, coRun } = llmRun;
+  const { coRun } = llmRun;
   r.miner.on('stopped', (code) => {
-    if (r.auto && r.auto.isSwitching()) return;   // handed to the LLM on purpose
     if (r.reporter) clearInterval(r.reporter);
     if (r.statsWriter) clearInterval(r.statsWriter);
     stopServe();
@@ -1868,16 +1836,18 @@ function runMiner(r, settings, llmRun, startCoRun) {
     // under Restart=always is a ten-second restart loop that mines nothing and
     // looks healthy to systemd. Exit non-zero so a supervisor can see it.
     // No LLM to stop on either failure: a co-running one starts only once the
-    // miner has, and demand mode loads one only on request.
+    // miner has.
     if (r.miner.start(Object.assign({}, settings, { endpoint: resolveEndpoint(settings) })) === false) {
       log('engine failed to start — see the error above', process.stderr);
       r.finish(1);
     } else if (coRun) {
       // Not awaited, so nothing may escape it: an unhandled rejection would
       // end the process, miner and all.
-      startCoRun().catch((e) => log('LLM start failed: ' + e.message + ' — mining carries on', process.stderr));
-    } else if (demand) {
-      r.prefetch = prefetchLlm(settings, autoPlan.model);
+      startCoRun().catch((e) => {
+        log('LLM start failed: ' + e.message + ' — mining carries on', process.stderr);
+        noteLlmOff('start-failed', e.message);
+      });
+      if (llmGuard.enabled) startLlmWatch(r);
     }
   } catch (e) {
     log('failed to launch engine: ' + e.message, process.stderr);
@@ -1916,9 +1886,13 @@ async function run(argv) {
   // own setup (binary/model) fails soft below if it can't start. `canMine` also
   // asks the platform: macOS has no mining core, and a Mac left ungated would go
   // looking for a Linux one (see shared/platform).
+  // HiveOS turns every card off (power limit 1, GPU_DISABLE) to keep them idle,
+  // so auto there serves no LLM on them either, nor on the CPU beside Monero:
+  // the rig mines Monero only, as it did when HiveOS ran --mode mining. Elsewhere
+  // none only stops the mining half, and --mode llm still serves.
   const plan = resolvePlan(settings.mode, {
     canMine: isValidAddress(settings.address) && minerSupported(process.platform) && !noGpus,
-    canLlm: true,
+    canLlm: !(hive && noGpus && normalizeMode(settings.mode) === 'auto'),
   });
   const idleByChoice = noGpus && !plan.llm;
 
@@ -1961,6 +1935,10 @@ async function run(argv) {
   }
 
   // ── Local LLM ──────────────────────────────────────────────────────────────
+  // On HiveOS in auto mode the rig must have room for the LLM beside mining
+  // (shared/llmGuard). When it hasn't, this run only mines.
+  llmGuard = makeLlmGuard(r, settings, hive);
+  if (plan.llm && r.miner && llmGuard.enabled && !(await llmPreflight(settings, rig, xmr))) plan.llm = false;
   const llmRun = await planLlmRun(r, settings, plan, rig, cudaCards);
 
   // Nothing to run (e.g. the LLM failed to set up and there's no miner): exit
@@ -1988,10 +1966,11 @@ async function run(argv) {
     process.on('SIGINT', r.shutdown);
     process.on('SIGTERM', r.shutdown);
     const startCoRun = startLlmAndGates(r, settings, plan, rig, llmRun);
+    r.startCoRun = startCoRun;
     // Placed HERE, after the gate exists, rather than beside the miner report:
     // it used to live inside `if (plan.miner)`, so `--mode llm` wrote nothing at
     // all, and it could not see the model or the gate even when they were up.
-    if (settings.statsFile) startStatsFile(r, settings, llmRun.autoPlan, xmr);
+    if (settings.statsFile) startStatsFile(r, settings, xmr);
     startHiveTimers(r, settings, hive, trial);
     if (xmr) startCpuMiner(r, settings, xmr);
     if (r.miner) runMiner(r, settings, llmRun, startCoRun);

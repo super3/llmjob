@@ -26,8 +26,8 @@
 // LLM decode is the opposite: llama-server is memory-bandwidth-bound, so a card
 // must never serve a model with this lock in place. The miner releases it in
 // stop(), synchronously, which is why this uses execFileSync: the reset has
-// finished before anything that follows a stop -- the demand gate starting
-// llama-server, or the process exiting -- gets to run.
+// finished before anything that follows a stop, such as the process exiting,
+// gets to run.
 //
 // Setting clocks needs root. A non-root process goes through `sudo -n`, which
 // never prompts: with no NOPASSWD rule it fails at once, and the miner carries

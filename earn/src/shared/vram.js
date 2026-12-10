@@ -22,9 +22,17 @@ function computeGpuLayers(freeMb, model, reserveMb) {
   const free = Number(freeMb);
   if (full <= 0 || !Number.isFinite(free)) return 0;
 
-  const budget = free - (Number(reserveMb) || 0);
+  const budget = free - reserveFor(model, reserveMb);
   if (budget < full) return 0;  // the whole model doesn't fit → don't use this card
   return ALL_LAYERS;
+}
+
+// The VRAM to set aside beside `model`: the caller's mining reserve, or the
+// model's own `minReserveMb` when that is larger. A model with minReserveMb is
+// only offered where it fits beside the miner, even when no miner runs, so the
+// cards that get it are the same in every mode.
+function reserveFor(model, reserveMb) {
+  return Math.max(Number(reserveMb) || 0, Number(model && model.minReserveMb) || 0);
 }
 
 // The minimum free VRAM (MB) we require before putting the model on the GPU: an
@@ -43,7 +51,7 @@ function requiredVramMb(model) {
 // the gates so the number shown cannot drift from the number enforced.
 function requiredFreeMb(model, reserveMb) {
   const full = Number(model && model.vramFullMb) || 0;
-  return Math.max(requiredVramMb(model), full + (Number(reserveMb) || 0));
+  return Math.max(requiredVramMb(model), full + reserveFor(model, reserveMb));
 }
 
 // Is `freeMb` enough to start the model on the GPU without risking an OOM?
@@ -88,35 +96,21 @@ function pickLlmGpu(cards) {
   return best;
 }
 
-// Wait for a card to report `needMb` free, as both shells do before planning
-// the LLM on a card a process has just left.
-//
-// A process exiting does not reclaim its VRAM synchronously: the miner's ~2.6 GB,
-// or a stopped llama-server's, is still counted for a moment after it has gone.
-// The LLM planner sizes against a live reading, so planning too early sees a
-// card short by exactly that much and quietly plans a SMALLER model -- observed
-// on a 5090, which fell back to Gemma because 29,959 MiB was read where 30,720
-// was needed. The release is sub-second in practice; a card that really has no
-// room is left for the planner to refuse, with a real reading.
-//
-//   read()        the cards now (probe.detectGpusVram)
-//   pick(cards)   the card to wait on, or null for none
-//   stepMs        the time between readings
-//   timeoutMs     stop once this long has passed (Date.now), or
-//   tries         stop after this many readings, each followed by a step
-//   stillWanted() false stops the wait (the desktop app's run was stopped)
-// Resolves the last card read, or undefined when the wait was stopped first.
-async function waitForFreeVram({
-  needMb, read, pick, stepMs = 250, timeoutMs = Infinity, tries = Infinity, stillWanted = () => true,
-}) {
-  const deadline = Date.now() + timeoutMs;
-  for (let i = 0; i < tries && stillWanted(); i++) {
-    const card = pick(await read());
-    if (!card || card.freeMb >= needMb) return card;
-    if (Date.now() >= deadline) return card;
-    await new Promise((r) => setTimeout(r, stepMs));
-  }
-  return undefined;
+// nvidia-smi's cards as they read before the miner started: `reserveMb` given
+// back on each card in `miningIndices`. Every check above takes the mining
+// reserve off the free VRAM it is handed, so a reading made with the miner
+// already running would count the miner twice. The desktop app reads after
+// the miner is up (it waits for a hashrate first), and that cost a mining
+// 32 GB card Q4_K_XL and a mining 8 GB card Gemma. Exact for any model whose
+// minReserveMb is at most the reserve: needing full + reserve of this figure
+// is needing full of the reading. A card that doesn't parse is left as it is.
+function beforeMiner(cards, miningIndices, reserveMb) {
+  const mining = new Set(Array.isArray(miningIndices) ? miningIndices : []);
+  const back = Number(reserveMb) || 0;
+  return (Array.isArray(cards) ? cards : []).map((c) => {
+    if (!c || !mining.has(c.index) || !Number.isFinite(Number(c.usedMb))) return c;
+    return Object.assign({}, c, { usedMb: Math.max(0, Number(c.usedMb) - back) });
+  });
 }
 
-module.exports = { ALL_LAYERS, computeGpuLayers, requiredVramMb, requiredFreeMb, hasEnoughVram, pickLlmGpu, waitForFreeVram };
+module.exports = { ALL_LAYERS, computeGpuLayers, requiredVramMb, requiredFreeMb, hasEnoughVram, pickLlmGpu, beforeMiner };

@@ -330,6 +330,9 @@ function processRuns(pid) {
 // avoid re-downloading on the minority of transfers that drop — especially now
 // that a stalled setup is visible on the hero rather than silent, so a user can
 // see what happened and retry deliberately.
+//
+// Models are the exception: modelDownload.js resumes them, with those checks,
+// because a 5-30 GB download starting again at 0% on every restart was worse.
 const DOWNLOAD_ATTEMPTS = 4;
 const DOWNLOAD_RETRY_MS = 2000;
 
@@ -536,6 +539,8 @@ module.exports = {
   postJson,
   getJson,
   downloadFile,
+  removeStaleParts,
+  processRuns,
   trustRecoveryCa,
   streamChatCompletion,
   extractLlamaZip,

@@ -29,6 +29,9 @@ const ADOPT_MISSES = 2;
 //                                       track(low) marks a job as running and
 //                                       returns its done() (see trackRequest)
 //   host, basePort                   -> where the first instance binds
+//   pinPort                          -> use basePort, basePort + 1, … as they
+//                                       are, with no probe, and never move off
+//                                       them (the CLI's --llm-port)
 //   probeHealth(baseUrl)             -> Promise<boolean> that never rejects,
 //                                       polled every adoptPollMs for an
 //                                       adopted server
@@ -48,6 +51,9 @@ const ADOPT_MISSES = 2;
 //                              restarting; it is out of service until 'ready'
 //   ctx-downgrade { index, from, to }  an instance would not load at `from` and
 //                              retries at `to` (see ctxSize())
+//   load-failed { index, busId, reason }  an instance never loaded the model
+//                              this start ('oom' or 'exited'); 'stopped' for
+//                              it follows
 //   gpu-lost { index, busId, losses }  an instance gave up on its card after
 //                              losing the GPU again and again
 //   stopped                    once, when the last running instance stops
@@ -60,6 +66,7 @@ class LlmFleet extends EventEmitter {
     this.makeWorker = opts.makeWorker || (() => null);
     this.host = opts.host;
     this.basePort = opts.basePort;
+    this.pinPort = !!opts.pinPort;
     // How long one instance gets to load before the next is started anyway.
     this.startSettleMs = opts.startSettleMs || 600000;
     this.probeHealth = opts.probeHealth || null;
@@ -167,7 +174,7 @@ class LlmFleet extends EventEmitter {
   }
 
   async _spawn(e) {
-    const port = await this.findFreePort(this.host, this._nextPort, 10);
+    const port = this.pinPort ? this._nextPort : await this.findFreePort(this.host, this._nextPort, 10);
     // stop() may have landed while we were probing for a port. If it did, the
     // instance list has already been drained and every manager stopped, so
     // spawning now would put a llama-server on the machine that NOTHING holds a
@@ -207,8 +214,14 @@ class LlmFleet extends EventEmitter {
       this._busyEvent(inst);
     });
     mgr.on('crashed', (info) => this._onCrashed(inst, info));
+    // Its port was taken and the next spawn moves (LlmManager._movePort).
+    // trackRequest finds the instance by port, so follow it.
+    mgr.on('port', ({ to }) => { inst.port = to; });
     mgr.on('ctx-downgrade', (info) => this._onCtxDowngrade(inst, info));
     mgr.on('gpu-lost', (info) => this._onGpuLost(inst, busId(), info));
+    // Passed on with the card, like 'gpu-lost', so the shell can try a smaller
+    // model and remember that this one did not fit there.
+    mgr.on('load-failed', (info) => this.emit('load-failed', Object.assign({ index: inst.index, busId: busId() }, info)));
     mgr.on('stopped', (code) => this._onStopped(inst, code));
     mgr.on('error', (err) => this.emit('error', err));
     // The card's memory clock goes back to the driver before a model loads on
@@ -226,6 +239,7 @@ class LlmFleet extends EventEmitter {
     mgr.start(Object.assign({}, this._run, {
       host: this.host,
       port,
+      pinPort: this.pinPort || undefined,
       nGpuLayers: e.nGpuLayers,
       mainGpu: e.index == null ? undefined : e.index,
       // llama-server's own name for the card, when the shell matched one
@@ -351,7 +365,10 @@ class LlmFleet extends EventEmitter {
     if (gen != null) this._lastTps = Number(gen) || 0;
     if (gen != null && Number(s.tokens) >= MIN_RATE_TOKENS) inst.tps = Number(gen);
     if (pre != null) this._lastPromptTps = Number(pre) || 0;
-    this.emit('stats', { tokensPerSec: this._lastTps, promptTokensPerSec: this._lastPromptTps });
+    // `sample`: this line's own generation rate, from a reply long enough to
+    // measure, or null. The two totals above repeat on every line.
+    const sample = gen != null && Number(s.tokens) >= MIN_RATE_TOKENS ? Number(gen) : null;
+    this.emit('stats', { tokensPerSec: this._lastTps, promptTokensPerSec: this._lastPromptTps, sample });
   }
 
   _onStopped(inst, code) {
@@ -493,51 +510,6 @@ class LlmFleet extends EventEmitter {
   // dropped — we only tag cards we can actually attribute.
   servingIndices() {
     return this.instances.filter((i) => i.ready && i.index != null).map((i) => i.index);
-  }
-
-  // stop(), but resolving only once every llama-server has actually EXITED.
-  //
-  // stop() signals and returns; the processes are still tearing down when it
-  // does, and a 30 GB model does not release its VRAM the instant it is asked
-  // to. The caller that restarts the miner needs the card back, not a promise
-  // that someone has been told to give it back -- so join the exits the same way
-  // autoGate joins the miner's, for the same reason.
-  //
-  // Listeners are attached BEFORE stop() or the event races us. A manager with
-  // no live process resolves at once rather than waiting for an event that will
-  // never come.
-  stopAndWait(timeoutMs = 60000) {
-    const waits = this.instances
-      .map((inst) => inst.mgr)
-      .filter(Boolean)
-      .map((mgr) => new Promise((resolve) => {
-        if (!mgr.running && !mgr.proc) return resolve();
-        mgr.once('stopped', resolve);
-      }));
-    this.stop();
-    if (!waits.length) return Promise.resolve(false);
-    // Never wedge the handback on a server that will not die: the VRAM check
-    // that follows is the backstop, and a stuck child is better reported by the
-    // miner failing to start than by hanging here forever.
-    let timer = null;
-    const expiry = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(true), timeoutMs);
-      timer.unref();
-    });
-    return Promise.race([Promise.all(waits).then(() => false), expiry])
-      .then((timedOut) => {
-        clearTimeout(timer);
-        // Said here rather than by the caller: the fleet knows its children did
-        // not die, and whoever is about to reuse the card needs it in the log.
-        if (timedOut) {
-          this.emit('log', {
-            level: 'error',
-            line: 'local LLM did not exit within ' + Math.round(timeoutMs / 1000)
-              + 's — the card may still be held',
-          });
-        }
-        return timedOut;
-      });
   }
 
   stop() {

@@ -339,6 +339,15 @@ describe('buildSettings — compute mode / LLM', () => {
       .toContain('invalid --llm-max-instances: two (must be a positive integer)');
   });
 
+  test('--llm-port is parsed, and rejected outside 1-65535', () => {
+    expect(parseCliArgs(['--address', ADDR, '--llm-port', '8090']).settings.llmPort).toBe(8090);
+    expect(parseCliArgs(['--address', ADDR]).settings.llmPort).toBeNull();
+    for (const bad of ['0', '65536', 'x']) {
+      expect(parseCliArgs(['--address', ADDR, '--llm-port', bad]).errors)
+        .toContain('invalid --llm-port: ' + bad + ' (must be 1-65535)');
+    }
+  });
+
   test('unknown mode is rejected with choices', () => {
     const r = parseCliArgs(['--address', ADDR, '--mode', 'turbo']);
     expect(r.errors).toContain('unknown mode: turbo (choices: mining, llm, auto)');
@@ -370,6 +379,11 @@ describe('buildSettings — compute mode / LLM', () => {
     ]).settings;
     expect(s.llmBinary).toBe('/opt/llama-server');
     expect(s.llmModel).toBe('/models/m.gguf');
+  });
+
+  test('--model-dir is captured, and is null when not given', () => {
+    expect(parseCliArgs(['--mode', 'llm', '--model-dir', '/srv/models']).settings.modelDir).toBe('/srv/models');
+    expect(parseCliArgs(['--mode', 'llm']).settings.modelDir).toBeNull();
   });
 });
 
@@ -463,39 +477,18 @@ describe('--gate-host', () => {
   });
 });
 
+// Demand mode is gone, and --gate-quiet with it. A flight sheet that still
+// passes it keeps starting: the flag and its value are read and ignored.
 describe('--gate-quiet', () => {
-  const errs = () => [];
-
-  test('defaults to null, letting the product default stand', () => {
-    expect(buildSettings({}, errs(), true, false).gateQuietMs).toBeNull();
+  test('is read and ignored, value and all', () => {
+    const { settings, errors } = parseCliArgs(['-a', ADDR, '--gate-quiet', '300', '--no-report']);
+    expect(errors).toEqual([]);
+    expect(settings.report).toBe(false);
+    expect(settings).not.toHaveProperty('gateQuietMs');
   });
 
-  test('seconds in, milliseconds out', () => {
-    expect(buildSettings({ '--gate-quiet': '600' }, errs(), true, false).gateQuietMs).toBe(600000);
-    expect(buildSettings({ '--gate-quiet': '1.5' }, errs(), true, false).gateQuietMs).toBe(1500);
-  });
-
-  // A rig dedicated to inference wants the model resident, full stop. Releasing
-  // it drops the prompt cache, so the next turn re-prefills the whole context.
-  test('0 means never hand the card back', () => {
-    expect(buildSettings({ '--gate-quiet': '0' }, errs(), true, false).gateQuietMs).toBe(Infinity);
-  });
-
-  test('rejects a negative or non-numeric value', () => {
-    for (const bad of ['-1', 'soon', '']) {
-      const errors = [];
-      buildSettings({ '--gate-quiet': bad }, errors, true, false);
-      expect(errors.join(' ')).toContain('--gate-quiet');
-    }
-  });
-
-  test('is listed in the usage text', () => {
-    expect(USAGE).toContain('--gate-quiet');
-  });
-
-  test('takes a value, so the next argv item is not read as a flag', () => {
-    const { settings } = parseCliArgs(['-a', ADDR, '--gate-quiet', '300', '--no-report']);
-    expect(settings.gateQuietMs).toBe(300000);
+  test('is not in the usage text', () => {
+    expect(USAGE).not.toContain('--gate-quiet');
   });
 });
 

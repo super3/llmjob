@@ -128,7 +128,7 @@ describe('kernels the driver compiles reach the hardware DPAS by the built-in\'s
     }
     // hwSg is the device's own answer, asked at run time in both builds.
     expect(HOST).toContain('#if defined(PEARL_SYCL_XMX_HW) || defined(PEARL_SYCL_XMX_JIT)\n// Which XMX DPAS the device\'s architecture has (16, 8), or 0 for none.');
-    expect(slice(HOST, 'bool pick_fold(Ctx *ctx, char *err, size_t err_len) {', '\n}\n')).toContain('ctx->hwSg = sg;');
+    expect(slice(HOST, 'bool pick_fold(Ctx *ctx, const char *asked, char *err, size_t err_len) {', '\n}\n')).toContain('ctx->hwSg = sg;');
     expect(HOST.match(/ctx->hwSg = /g)).toHaveLength(1);
   });
 

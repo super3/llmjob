@@ -90,6 +90,55 @@ function detectGpusVram() {
     .then((stdout) => (stdout === null ? [] : parseGpuStats(stdout)));
 }
 
+// The cards the local LLM is sized on: nvidia-smi's, or on a rig it lists none of, the AMD cards, each
+// marked `amd`: on Linux their sysfs readings, on Windows the driver's registry (detectWinAmdVram).
+// Without them an AMD card's free VRAM was unknown, and an unknown reading always gets the smallest
+// model: a 32 GB Radeon AI PRO R9700 served Gemma (9 Dec). `opts` is for tests.
+function detectLlmGpus(opts = {}) {
+  return detectGpusVram().then((cards) => {
+    if (cards.length) return cards;
+    const platform = opts.platform || process.platform;
+    if (platform === 'win32') return detectWinAmdVram();
+    if (platform !== 'linux') return cards;
+    return detectAmdGpus(opts.amd).filter((c) => Number(c.totalMb) > 0).map((c) => Object.assign({}, c, { amd: true }));
+  });
+}
+
+// An AMD card's VRAM on Windows. WMI's AdapterRAM is a 32-bit number and stops at 4 GB, but the display
+// driver's registry key has the full size as HardwareInformation.qwMemorySize (a 24 GB RTX 4090 reads
+// 25,757,220,864 there). The used figure comes from the GPU Adapter Memory counter, which names each
+// adapter by LUID and not by name, so it is used only when the rig has one AMD card: the largest
+// adapter's reading is that card's. With two or more, or when the counter can't be read (its name is
+// localised on a non-English Windows), used reads 0. The LLM is then sized on the whole card, and a
+// miner already on it is counted by its reserve as on every card (vram.beforeMiner).
+const WIN_AMD_VRAM_PS = [
+  "$k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*'",
+  "Get-ItemProperty $k -ErrorAction SilentlyContinue | ForEach-Object { 'card|' + $_.DriverDesc + '|' + $_.'HardwareInformation.qwMemorySize' }",
+  "try { (Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage' -ErrorAction Stop).CounterSamples | ForEach-Object { 'used|' + [math]::Round($_.CookedValue) } } catch {}",
+].join('; ');
+
+function parseWinAmdVram(stdout) {
+  const cards = [];
+  const used = [];
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const [kind, a, b] = line.trim().split('|');
+    if (kind === 'card' && a && isDiscreteAmd(a) && Number(b) > 0) {
+      cards.push({ index: cards.length, name: a.trim(), usedMb: 0, totalMb: Math.round(Number(b) / 2 ** 20), amd: true });
+    } else if (kind === 'used' && a && Number(a) >= 0) {
+      used.push(Number(a));
+    }
+  }
+  if (cards.length === 1 && used.length) cards[0].usedMb = Math.round(Math.max(...used) / 2 ** 20);
+  return cards;
+}
+
+function detectWinAmdVram() {
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WIN_AMD_VRAM_PS], { timeout: 15000 },
+      (err, stdout) => resolve(err ? [] : parseWinAmdVram(stdout)));
+  });
+}
+
 // Where Linux distributions put pci.ids (pciutils, hwdata).
 const PCI_IDS_FILES = ['/usr/share/misc/pci.ids', '/usr/share/hwdata/pci.ids', '/usr/share/pci.ids'];
 
@@ -404,6 +453,9 @@ function detectMacGpuInfo() {
 // count them, so shared/gpu.planAmdGpus counts these. There is no `amd` when
 // nvidia-smi answered, or on macOS.
 //
+// On Windows, `nvidia` too when the OS lists NVIDIA cards nvidia-smi did not:
+// those cards' driver is down.
+//
 // And `intel`, when that list of AMD cards is empty and the OS reports Intel
 // Arc cards: the same entries for them (shared/gpu.isDiscreteIntel on Windows,
 // detectIntelGpus on Linux). That is the rig the Intel core is tried on
@@ -441,8 +493,13 @@ function detectGpuInfo(opts) {
             const name = pickGpu(names);
             const amd = adapters.filter((a) => isDiscreteAmd(a.name));
             const intel = amd.length ? [] : adapters.filter((a) => isDiscreteIntel(a.name));
+            // NVIDIA cards Windows lists although nvidia-smi listed none: their
+            // driver is down (main/pearlCore's nvidiaDriverDown says so).
+            const nvidia = adapters.filter((a) => /\bNVIDIA\b/i.test(a.name));
             if (!name) return resolve(null);
-            resolve(intel.length ? { name, count: countGpus(names), amd, intel } : { name, count: countGpus(names), amd });
+            const info = intel.length ? { name, count: countGpus(names), amd, intel } : { name, count: countGpus(names), amd };
+            if (nvidia.length) info.nvidia = nvidia;
+            resolve(info);
           });
       });
   });
@@ -453,6 +510,8 @@ module.exports = {
   detectRegion,
   detectVram,
   detectGpusVram,
+  detectLlmGpus,
+  parseWinAmdVram,
   detectAmdGpus,
   detectBoardGpus,
   detectMinerGpus,

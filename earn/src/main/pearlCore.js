@@ -301,7 +301,7 @@ function coreFactory(opts = {}) {
     } else if (pick.variant !== CU13) say('info', CU12, pick.reason);
     else if (cu13Failed.length) say('warn', CU12, wouldNotLoad(cu13Failed));
     else say('info', CU12, FILES[CU13] + ' is not installed');
-    if (first && firstFailed.length) return cudaAfter(first.name, found.addon, wouldNotLoad(firstFailed));
+    if (first && firstFailed.length) return cudaAfter(first.name, found.addon, wouldNotLoad(firstFailed), opts);
     return wrap(found.addon);
   }
 
@@ -386,7 +386,7 @@ function otherFirst(variant, firstAddon, opts, say) {
           throw new Error(noDevice + (said ? '' : intelNoDevice(win)));
         }
         if (!noCard.test(errText(e))) throw e;
-        throw hipMissedCard(opts, e, e2) || e2;
+        throw nvidiaDriverDown(opts) || hipMissedCard(opts, e, e2) || e2;
       }
       say('warn', CU12, 'the ' + name + ' build could not start (' + errText(e) + ')');
       addon = cu12.addon;
@@ -442,13 +442,31 @@ function hipMissedCard(opts, amdErr, cudaErr) {
     + '. (The NVIDIA core found no card either: ' + errText(cudaErr) + ')');
 }
 
+// The error for a PC whose NVIDIA card the OS lists (`opts.nvidia`,
+// probe.detectGpuInfo's `nvidia`) while nvidia-smi lists none, or null when the
+// OS lists none either. The card is there and its driver is not answering,
+// which is what a driver crash leaves behind until the driver is reinstalled.
+// Without this the AMD core's reason was all such a PC saw: an RTX 4080 SUPER
+// owner was told to install AMD's driver (4 Dec). The CUDA words stay, for the
+// HiveOS smoke test.
+function nvidiaDriverDown(opts) {
+  const cards = Array.isArray(opts.nvidia) ? opts.nvidia.filter((c) => c && c.name) : [];
+  if (!cards.length) return null;
+  const names = [...new Set(cards.map((c) => c.name))].join(', ');
+  const windows = (opts.platform || process.platform) === 'win32';
+  return new Error('no CUDA device found: ' + (windows ? 'Windows' : 'this system') + ' lists ' + names
+    + ', but the NVIDIA driver is not answering (nvidia-smi lists no card). Reinstall the NVIDIA driver'
+    + ' and restart the PC. If the card is still missing, check it in Device Manager: a warning on it'
+    + ' means Windows stopped it, which a crash, a loose card or a power cable can cause');
+}
+
 // The 12.8 build standing in for an AMD core that would not load. nvidia-smi
 // listed no NVIDIA card, so it is there only in case nvidia-smi was wrong. When
 // it finds no card either, its "is an NVIDIA driver installed?" sends an AMD rig
 // the wrong way (a 9070 XT rig without ROCm restart-looped on it, 6 Nov), so the
 // error thrown is the AMD core's, which says what to install. Only the first
 // start can tell; once a core has started the CUDA build plainly works here.
-function cudaAfter(name, addon, why) {
+function cudaAfter(name, addon, why, opts) {
   let settled = false;
   return withOffsets((profile, coreOpts) => {
     const o = coreOpts || {};
@@ -461,7 +479,8 @@ function cudaAfter(name, addon, why) {
       if (!isRuntimeError(e)) throw e;
       // "no CUDA device found" stays: the HiveOS package's CI smoke test, on a
       // runner with no GPU, waits for those words as proof a core loaded.
-      throw new Error('no CUDA device found, and the ' + name + ' core would not load: ' + why);
+      throw nvidiaDriverDown(opts)
+        || new Error('no CUDA device found, and the ' + name + ' core would not load: ' + why);
     }
   }, () => addon);
 }
