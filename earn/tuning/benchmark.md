@@ -428,10 +428,12 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RTX 4090 (24 GB) | Salad (480 W) | 7976f6cf | 352.1 (v0.7.9) | 353.3 (2.22.5) | 353.3 (3.9.4) | 352.1 (1.8.7) | 99.6% |
 | RTX 5090 (32 GB) | Salad (600 W) | da137a40 | 449.4 (v0.7.9) | 466.9 (2.22.5) | 467.8 (3.9.4) | 465.2 (1.8.7) | 96.1% |
 | RTX 2080 Ti (11 GB) | Salad (200 W) | f3e04e16 | 85.1 (v0.7.9) | 83.9 (2.22.5) | 87.7 (3.9.4) | 86.6 (1.8.7) | 97.0% |
+| RX 9070 XT (16 GB) | Salad | ba718ae7 | 141.3 (v0.7.9) | — | 146.8 (3.9.4) | — | 96.2% |
 
 **The v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, 10 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 1cf76683. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t5- to t9-r*. NVIDIA: bench.py in release mode (BENCH_VPOOL=208), every miner on the stand-in pool and the release's cores each pass a 120 s hit check first. AMD: the release's own HIP core (BENCH_AMD_REL=1). 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
 
 - RX 9070 XT `56664781` (no power limit read, driver ?): ours 137.5, PeakMiner not run, SRBMiner 134.5, OneZeroMiner not run: 102.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RX 9070 XT `ba718ae7` (no power limit read, driver ?): ours 141.3, PeakMiner not run, SRBMiner 146.8, OneZeroMiner not run: 96.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 2080 Ti `f3e04e16` (200.00 W, driver 621.47): ours 85.1, PeakMiner 83.9, SRBMiner 87.7, OneZeroMiner 86.6: 97.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 3090 Ti `b4ac529f` (450.00 W, driver 621.40): ours 145.6, PeakMiner 151.6, SRBMiner 151.6, OneZeroMiner 151.1: 96.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
 - RTX 4090 `7976f6cf` (480.00 W, driver 621.40): ours 352.1, PeakMiner 353.3, SRBMiner 353.3, OneZeroMiner 352.1: 99.6% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
