@@ -768,6 +768,9 @@ describe('wantsCudaServer', () => {
     expect(wantsCudaServer('win32', null)).toBe(false);
     expect(wantsCudaServer('darwin', cards)).toBe(false);
   });
+  test('not for AMD cards read from sysfs', () => {
+    expect(wantsCudaServer('linux', [{ index: 0, name: 'AMD Radeon AI PRO R9700', amd: true }])).toBe(false);
+  });
 });
 
 describe('hasNvidiaDevice', () => {

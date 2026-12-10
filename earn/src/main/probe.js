@@ -90,6 +90,17 @@ function detectGpusVram() {
     .then((stdout) => (stdout === null ? [] : parseGpuStats(stdout)));
 }
 
+// The cards the local LLM is sized on: nvidia-smi's, or on a Linux rig it lists none of, the AMD cards'
+// sysfs readings, each marked `amd`. Without them an AMD card's free VRAM was unknown, and an unknown
+// reading always gets the smallest model: a 32 GB Radeon AI PRO R9700 served Gemma (9 Dec). Windows has
+// no such reading, so an AMD card there still gets the default. `opts` is for tests.
+function detectLlmGpus(opts = {}) {
+  return detectGpusVram().then((cards) => {
+    if (cards.length || (opts.platform || process.platform) !== 'linux') return cards;
+    return detectAmdGpus(opts.amd).filter((c) => Number(c.totalMb) > 0).map((c) => Object.assign({}, c, { amd: true }));
+  });
+}
+
 // Where Linux distributions put pci.ids (pciutils, hwdata).
 const PCI_IDS_FILES = ['/usr/share/misc/pci.ids', '/usr/share/hwdata/pci.ids', '/usr/share/pci.ids'];
 
@@ -461,6 +472,7 @@ module.exports = {
   detectRegion,
   detectVram,
   detectGpusVram,
+  detectLlmGpus,
   detectAmdGpus,
   detectBoardGpus,
   detectMinerGpus,

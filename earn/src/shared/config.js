@@ -371,7 +371,8 @@ const LLM = {
       url: 'https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf',
       // From the Hub's file listing (LFS oid), as for the tier below.
       bytes: 20516282464,
-      sha256: '513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c',
+      // Unsloth replaced part 1 on 7 Dec 2026 (same size); this is the new file's.
+      sha256: '9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832',
       // The rest of a split GGUF, downloaded beside `file`.
       parts: [
         {

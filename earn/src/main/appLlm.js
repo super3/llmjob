@@ -13,7 +13,7 @@ const fs = require('fs');
 
 const { ctx, share, late } = require('./appContext');
 const { getJson, streamChatCompletion, extractLlamaZip } = require('./io');
-const { detectGpusVram } = require('./probe');
+const { detectLlmGpus } = require('./probe');
 const probe = require('./probe');
 const { llmEngine, llmCudaEngine, makeLlmFleet, llmRunOptions, probeLlmHealth } = require('./llmLaunch');
 const { createLanShare } = require('./lanShare');
@@ -316,7 +316,7 @@ async function startLlm(reserveMb, epoch, fellBack) {
   // means VRAM was measured but nothing fits — refuse, as the single-card path
   // did; when VRAM can't be read the planner returns one unknown-placement
   // instance and lets llama.cpp decide.
-  const [cards, busIds] = await Promise.all([detectGpusVram(), probe.detectPciBusIds()]);
+  const [cards, busIds] = await Promise.all([detectLlmGpus(), probe.detectPciBusIds()]);
   // On an AMD rig the miner's cards come from the OS's count (planAmdGpus), as
   // in startMining. Asked only when nvidia-smi lists nothing and no card was chosen.
   const chosen = readGpuIndexEnv(process.env).indices;

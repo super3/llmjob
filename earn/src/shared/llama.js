@@ -65,7 +65,8 @@ function cudaServerRuntime(platform, model) {
 // Whether to try the CUDA build first: on Windows and Linux, when nvidia-smi
 // lists cards (`cards`). The Vulkan build is the fallback (hasNvidiaDevice).
 function wantsCudaServer(platform, cards) {
-  return (platform === 'linux' || platform === 'win32') && Array.isArray(cards) && cards.length > 0;
+  // An AMD card (probe.detectLlmGpus marks it) has no use for the CUDA build.
+  return (platform === 'linux' || platform === 'win32') && Array.isArray(cards) && cards.some((c) => c && !c.amd);
 }
 
 // Whether a llama-server's --list-devices (`devices`) has an NVIDIA card. A

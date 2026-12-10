@@ -29,6 +29,7 @@ jest.mock('../src/main/probe', () => ({
   detectRegion: jest.fn(),
   detectVram: jest.fn(),
   detectGpusVram: jest.fn(),
+  detectLlmGpus: jest.fn(),
   // The board's cards: nvidia-smi's here, as each test sets them.
   detectBoardGpus: jest.fn(),
   detectMinerGpus: jest.fn(),
@@ -273,6 +274,7 @@ function applyDefaults(m) {
   m.probe.detectVram.mockResolvedValue(null);
   m.probe.detectGpusVram.mockResolvedValue([]);
   m.probe.detectBoardGpus.mockImplementation((...a) => m.probe.detectGpusVram(...a));
+  m.probe.detectLlmGpus.mockImplementation((...a) => m.probe.detectGpusVram(...a));
   // No card list by default: one core that places itself, which is what a rig
   // with no nvidia-smi gets.
   m.probe.detectMinerGpus.mockResolvedValue([]);
@@ -1291,6 +1293,24 @@ describe('mining', () => {
     await settle();
     expect(allErr()).not.toContain('not enough free VRAM');
     expect(m.LlmManager.instances.length).toBeGreaterThan(0);
+    fire('SIGINT');
+    await expect(p).resolves.toBe(0);
+  });
+});
+
+// A 32 GB AMD card, read from sysfs (probe.detectLlmGpus), gets the 32 GB tier like an NVIDIA one.
+// It got Gemma, because only nvidia-smi's cards were read (a Radeon AI PRO R9700, 9 Dec).
+describe('LLM model on an AMD card', () => {
+  test('a 32 GB AMD card serves the 32 GB tier', async () => {
+    const { LLM } = require('../src/shared/config');
+    const m = load();
+    m.probe.detectLlmGpus.mockResolvedValue([
+      { index: 0, name: 'AMD Radeon AI PRO R9700', usedMb: 400, totalMb: 32624, amd: true },
+    ]);
+    m.pearlCore.coreFactory.mockReturnValue(null);
+    const p = m.run(['-a', ADDR, '--mode', 'auto', '--no-update', '--no-serve']);
+    await settle();
+    expect(allOut()).toContain('preparing local LLM (' + LLM.tiers[0].name + ') …');
     fire('SIGINT');
     await expect(p).resolves.toBe(0);
   });

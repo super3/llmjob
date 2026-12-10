@@ -592,6 +592,21 @@ describe('AMD cards from sysfs', () => {
     ]);
   });
 
+  // The LLM's cards: nvidia-smi's, else on Linux the AMD cards with a VRAM reading, marked amd.
+  it('sizes the LLM on the AMD cards when nvidia-smi lists none, on Linux only', async () => {
+    execCb(new Error('nvidia-smi not found'), '');
+    await expect(probe.detectLlmGpus({ platform: 'linux', amd: opts })).resolves.toEqual([
+      { index: 0, name: 'AMD Radeon RX 9070 XT', usedMb: 512, totalMb: 16384, amd: true },
+    ]);
+    await expect(probe.detectLlmGpus({ platform: 'win32', amd: opts })).resolves.toEqual([]);
+    execCb(null, '0, NVIDIA GeForce RTX 4090, 1000, 24564');
+    const nv = await probe.detectLlmGpus({ platform: 'linux', amd: opts });
+    expect(nv.map((c) => c.name)).toEqual(['NVIDIA GeForce RTX 4090']);
+    execCb(new Error('nvidia-smi not found'), '');
+    const here = await probe.detectLlmGpus();
+    expect(Array.isArray(here)).toBe(true);
+  });
+
   it('keeps sysfs order when realpath fails, and is empty with no drm folder', () => {
     const noReal = { fs: fakeFs(files, {}, ['card1', 'card0']), root: '/d', pciIds: ['/ids'] };
     expect(probe.detectAmdGpus(noReal).map((c) => c.name)).toEqual(['AMD Radeon RX 9060/9060 XT', 'AMD Radeon RX 9070 XT']);

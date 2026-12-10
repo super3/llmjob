@@ -30,7 +30,7 @@ const { withShapePick } = require('../shared/shapePick');
 const { writeFileAtomic } = require('../shared/settingsStore');
 const { extractLlamaZip } = require('../main/io');
 const {
-  detectRegion, detectGpusVram, detectMinerGpus, postMinerReport,
+  detectRegion, detectLlmGpus, detectMinerGpus, postMinerReport,
 } = require('../main/probe');
 const probe = require('../main/probe');
 const nodeStore = require('../main/nodeStore');
@@ -149,7 +149,7 @@ function gpuChoice(settings, env) {
 // the fleet read the cards through here, so a second instance on one box keeps
 // off the first one's card.
 async function detectLlmCards(settings) {
-  return llmCards(await detectGpusVram(), settings.llmGpuIndices);
+  return llmCards(await detectLlmGpus(), settings.llmGpuIndices);
 }
 
 // "2 GPUs [0, 2]"
@@ -621,7 +621,7 @@ async function planLlm(settings, reserveMb) {
   // for those and planned on those. Every card still goes to the placement
   // (launchLlm), which matches nvidia-smi's cards to llama-server's and pairs
   // cards of the same name in order, so it needs to see them all.
-  const allCards = await detectGpusVram();
+  const allCards = await detectLlmGpus();
   const cards = llmCards(allCards, settings.llmGpuIndices);
   // Which model this run serves, from the best card's free VRAM. The headless
   // shell has to make the same choice the GUI does, or a large card running
