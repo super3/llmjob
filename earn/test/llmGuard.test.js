@@ -5,7 +5,7 @@
 
 const path = require('path');
 const {
-  LIMITS, REASONS, CODES, preflight, freeDiskMb, createLlmWatch, createLlmGuard, llmState, desktopLlmState,
+  REASONS, CODES, preflight, freeDiskMb, createLlmWatch, createLlmGuard, llmState, desktopLlmState,
 } = require('../src/shared/llmGuard');
 
 describe('preflight', () => {
@@ -69,10 +69,9 @@ describe('freeDiskMb', () => {
 });
 
 describe('createLlmWatch', () => {
-  let t;
   let trips;
-  const make = (limits) => createLlmWatch({ limits, now: () => t, onTrip: (x) => trips.push(x) });
-  beforeEach(() => { t = 1000; trips = []; });
+  const make = (limits) => createLlmWatch({ limits, onTrip: (x) => trips.push(x) });
+  beforeEach(() => { trips = []; });
 
   test('trips once, and says so', () => {
     const w = make();
@@ -178,31 +177,6 @@ describe('createLlmWatch', () => {
     expect(trips[0]).toEqual({ reason: 'cpu-lag', message: 'the timers ran 4.0 s late 3 times in a row', retry: false });
   });
 
-  test('a start that has not answered in 15 minutes has failed; a ready one never times out', () => {
-    // The clock starts when the files are on disk, not while they download.
-    const downloading = make();
-    t += LIMITS.readyTimeoutMs * 3;
-    expect(downloading.tick()).toBe(false);
-    const w = make();
-    w.filesReady();
-    t += 1000;
-    w.filesReady(); // a second call doesn't restart the clock
-    t += LIMITS.readyTimeoutMs - 1001;
-    expect(w.tick()).toBe(false);
-    t += 1;
-    expect(w.tick()).toBe(true);
-    expect(trips[0]).toEqual({ reason: 'start-failed', message: 'it did not answer within 15 minutes', retry: true });
-    const ready = make();
-    ready.filesReady();
-    ready.ready();
-    t += LIMITS.readyTimeoutMs * 2;
-    expect(ready.tick()).toBe(false);
-  });
-
-  test('uses the real clock when given none', () => {
-    const w = createLlmWatch({ onTrip: () => {} });
-    expect(w.tick()).toBe(false);
-  });
 });
 
 describe('createLlmGuard', () => {
@@ -211,7 +185,7 @@ describe('createLlmGuard', () => {
   let retry;
   let timers;
   const make = (enabled = true, extra) => createLlmGuard(Object.assign({
-    enabled, now: () => 0, log: (l) => lines.push(l), stop, retry,
+    enabled, log: (l) => lines.push(l), stop, retry,
     schedule: (fn, ms) => timers.push({ fn, ms }),
   }, extra));
   beforeEach(() => { lines = []; stop = jest.fn(); retry = jest.fn(); timers = []; });

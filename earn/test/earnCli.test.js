@@ -4953,16 +4953,17 @@ describe('the LLM guard under HiveOS', () => {
     await end(m, p);
   });
 
-  test('a start that has not answered in 15 minutes has failed', async () => {
+  // No time limit on a start: a slow load or download is left to finish.
+  test('a start that takes hours is not turned off', async () => {
     const m = hiveLoad();
     const p = m.run(argv);
     await settle(8);
     hash(m, 100);
     timeouts.filter((t) => t.ms === 5000).pop().fn();
     await settle(8);
-    await ticks(15 * 12);
-    expect(allOut()).toContain('LLM: it did not answer within 15 minutes; trying once more in 60 s');
-    // Turned off while it was starting: the fleet that comes up late is stopped.
+    await ticks(3 * 60 * 12);
+    expect(allOut()).not.toContain('LLM off');
+    expect(allOut()).not.toContain('trying once more');
     await end(m, p);
   });
 

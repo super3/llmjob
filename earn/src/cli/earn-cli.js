@@ -735,13 +735,9 @@ async function launchLlm(settings, planned, background, onBusy) {
     }
     devices = await probe.detectLlmDevices(binaryPath, modelPath);
   }
-  // The files are here: the watch's ready clock starts now. A watch that
-  // tripped while they downloaded has stopped this start, and its retry may be
-  // under way, so this one spawns nothing.
-  if (watch) {
-    if (watch.isTripped()) return null;
-    watch.filesReady();
-  }
+  // A watch that tripped while the files downloaded has stopped this start,
+  // and its retry may be under way, so this one spawns nothing.
+  if (watch && watch.isTripped()) return null;
   // A --llm-binary built for another GPU vendor runs but sees no card: a rig
   // swapped from an RTX 5090 to an RX 9070 XT kept its CUDA build (6 Nov).
   if (settings.llmBinary && !devices.length) {
@@ -1795,7 +1791,7 @@ function startLlmWatch(r) {
     last = now;
     const w = llmGuard.watch();
     if (!w || w.isTripped()) return;
-    if (w.lag(late) || w.tick() || !r.llm || !w.isReady()) return;
+    if (w.lag(late) || !r.llm || !w.isReady()) return;
     if (now - lastHash >= L.hashEveryMs) {
       lastHash = now;
       const snap = snapshot(r.stats, now);

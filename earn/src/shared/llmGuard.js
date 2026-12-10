@@ -26,8 +26,6 @@ const LIMITS = {
   minFreeRamMb: 2048,
   // Free disk left over after a model download, so the HiveOS drive never fills.
   diskMarginMb: 2048,
-  // A start that has not answered /health in this long has failed.
-  readyTimeoutMs: 15 * 60 * 1000,
   // Crashes within one start before it counts as crashing again and again.
   crashLimit: 3,
   // Health probes in a row that fail or time out.
@@ -77,7 +75,7 @@ const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 // could not be read (null) passes its check: the watch still catches trouble.
 //   cpus             CPU threads this process may use
 //   miningCards      GPUs mining, one search thread each
-//   cpuMinerThreads  Monero threads, 0 when it is off
+//   cpuMinerThreads  Monero threads, 0 when it is off (not counted)
 //   freeRamMb        available RAM
 //   freeDiskMb       free space where the model is stored
 //   needDiskMb       what the download still needs, 0 when it is on disk
@@ -132,13 +130,12 @@ function freeDiskMb(fs, path, dir) {
 // is called at most once: `retry` is true when a second start might work (a
 // crash, a failed start, a hung server) and false when it would only hit the
 // same wall (too slow, mining slowed down, a busy CPU).
-function createLlmWatch({ limits, now, onTrip }) {
+function createLlmWatch({ limits, onTrip }) {
   const L = Object.assign({}, LIMITS, limits);
-  const clock = now || Date.now;
-  // The ready clock starts when the files are on disk (filesReady), so a long
-  // download is not counted as a start that never answered: a 32 GB Qwen4
-  // download outlasts the 15 minutes on most links.
-  let startedAt = null;
+  // A start has no time limit. How long a load takes depends on the link,
+  // the disk and the model, so any limit would be a guess. A load that fails
+  // ends with llama-server exiting (died, startFailed), and one that slows the
+  // rig while it loads trips the lag check.
   let ready = false;
   let tripped = false;
   let crashes = 0;
@@ -156,7 +153,6 @@ function createLlmWatch({ limits, now, onTrip }) {
   return {
     isTripped: () => tripped,
     isReady: () => ready,
-    filesReady() { if (startedAt == null) startedAt = clock(); },
     ready() { ready = true; misses = 0; },
     startFailed(why) { return trip('start-failed', 'it failed to start' + (why ? ' (' + why + ')' : ''), true); },
     // The whole fleet died on its own.
@@ -207,10 +203,6 @@ function createLlmWatch({ limits, now, onTrip }) {
       if (lags < L.lagChecks) return false;
       return trip('cpu-lag', 'the timers ran ' + (Number(ms) / 1000).toFixed(1) + ' s late ' + lags + ' times in a row', false);
     },
-    tick() {
-      if (ready || startedAt == null || clock() - startedAt < L.readyTimeoutMs) return false;
-      return trip('start-failed', 'it did not answer within ' + Math.round(L.readyTimeoutMs / 60000) + ' minutes', true);
-    },
   };
 }
 
@@ -221,7 +213,7 @@ function createLlmWatch({ limits, now, onTrip }) {
 //   stop()   stop the LLM now; must never throw into the miner
 //   retry()  start it once more
 //   schedule(fn, ms)  a timer for the retry
-function createLlmGuard({ enabled, limits, now, log, stop, retry, schedule }) {
+function createLlmGuard({ enabled, limits, log, stop, retry, schedule }) {
   const L = Object.assign({}, LIMITS, limits);
   let off = null;
   let retried = false;
@@ -252,7 +244,7 @@ function createLlmGuard({ enabled, limits, now, log, stop, retry, schedule }) {
     },
     // A start is under way: a new watch, or null when the checks don't apply.
     begin() {
-      watch = enabled && !off ? createLlmWatch({ limits: L, now, onTrip }) : null;
+      watch = enabled && !off ? createLlmWatch({ limits: L, onTrip }) : null;
       return watch;
     },
     watch: () => watch,
