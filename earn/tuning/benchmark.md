@@ -423,7 +423,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RX 9070 XT (16 GB) | Salad | 9b19e243 | 133.3 (9cf629c5) | — | 137.2 (3.9.0) | — | 97.1% |
 | RX 9060 XT (16 GB) | Salad | 8e244d04 | 76.5 (9cf629c5) | — | 78.8 (3.9.0) | — | 97.1% |
 | RX 9060 XT (16 GB) | Salad | 8f94d178 | 60.9 (9cf629c5) | — | 61.5 (3.9.0) | — | 99.1% |
-| RX 9070 XT (16 GB) | Salad | 56664781 | 137.5 (v0.7.9) | not run | 134.5 (3.9.4) | not run | 102.2% |
+| RX 9070 XT (16 GB) | Salad | 56664781 | 137.5 (v0.7.9) | — | 134.5 (3.9.4) | — | 102.2% |
 | RTX 3090 Ti (24 GB) | Salad (450 W) | b4ac529f | 145.6 (v0.7.9) | 151.6 (2.22.5) | 151.6 (3.9.4) | 151.1 (1.8.7) | 96.1% |
 
 **The v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, 10 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 1cf76683. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t5- to t9-r*. NVIDIA: bench.py in release mode (BENCH_VPOOL=208), every miner on the stand-in pool and the release's cores each pass a 120 s hit check first. AMD: the release's own HIP core (BENCH_AMD_REL=1). 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
