@@ -1,6 +1,6 @@
 {
   "name": "llmjob-earn",
-  "version": "0.7.8",
+  "version": "0.7.9",
   "description": "LLMJob Earn",
   "main": "src/main/main.js",
   "bin": {
