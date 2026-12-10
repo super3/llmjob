@@ -441,6 +441,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RTX 3090 (24 GB) | Salad (420 W) | 7c6d9c8e | 145.5 (v0.7.9) | 148.5 (2.22.5) | 148.6 (3.9.4) | 147.3 (1.8.7) | 97.9% |
 | RTX 4080 (16 GB) | Salad (320 W) | 9b7dde47 | 208.4 (v0.7.9) | 210.0 (2.22.5) | 208.1 (3.9.4) | no rate | 99.2% |
 | RX 9060 XT (16 GB) | Salad | b6acff47 | 78.6 (v0.7.9) | — | 76.3 (3.9.4) | — | 103.0% |
+| RTX 2080 (8 GB) | Salad (176 W) | a454f11c | 61.8 (v0.7.9) | 62.3 (2.22.5) | 63.5 (3.9.4) | 61.7 (1.8.7) | 97.4% |
 
 **The v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, 10 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 1cf76683. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t5- to t9-r*. NVIDIA: bench.py in release mode (BENCH_VPOOL=208), every miner on the stand-in pool and the release's cores each pass a 120 s hit check first. AMD: the release's own HIP core (BENCH_AMD_REL=1). 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
 
@@ -451,6 +452,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 - RTX 2080 Ti `f3e04e16` (200.00 W, driver 621.47): ours 85.1, PeakMiner 83.9, SRBMiner 87.7, OneZeroMiner 86.6: 97.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 2080 Ti `183b3f22` (221.00 W, driver 621.47): ours 87.0, PeakMiner 86.3, SRBMiner 91.0, OneZeroMiner 91.3: 95.3% of OneZeroMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 2080 `7dde7a7e` (225.00 W, driver 621.14): ours 68.3, PeakMiner 68.0, SRBMiner 64.3, OneZeroMiner 64.4: 100.4% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2080 `a454f11c` (176.30 W, driver 621.24): ours 61.8, PeakMiner 62.3, SRBMiner 63.5, OneZeroMiner 61.7: 97.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 3090 Ti `b4ac529f` (450.00 W, driver 621.40): ours 145.6, PeakMiner 151.6, SRBMiner 151.6, OneZeroMiner 151.1: 96.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
 - RTX 3090 Ti `4a50b288` (450.00 W, driver 621.47): ours 158.3, PeakMiner 160.6, SRBMiner 160.4, OneZeroMiner 160.2: 98.6% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
 - RTX 3090 `3d1d1c1b` (350.00 W, driver 610.88): ours 140.4, PeakMiner 144.1, SRBMiner 145.3, OneZeroMiner 144.7: 96.7% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
