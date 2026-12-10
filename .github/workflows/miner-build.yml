@@ -581,9 +581,9 @@ jobs:
             "$(node -p "require('./earn/package.json').version")"
 
   # llama-server built for CUDA on Linux (earn/scripts/build-llama-cuda.sh), attached to the
-  # release as LLM.cudaServer.asset. The CLI downloads it only when nvidia-smi lists cards and
-  # llama.cpp's Vulkan build lists none of them, as in Salad's WSL2 containers, which have no
-  # NVIDIA Vulkan driver; there the Vulkan build ran the model on the CPU.
+  # release as LLM.cudaServer.asset. On Linux, every rig whose LLM cards nvidia-smi lists
+  # downloads it first (shared/llama.wantsCudaServer); the Vulkan build is the fallback when the
+  # CUDA one lists no NVIDIA card. A missing asset fails that download on every first start.
   #
   # The build takes most of an hour, so it is cached by the script: the llama.cpp tag is in
   # it, and nothing else changes the output. Optional: without it, such a rig serves on the

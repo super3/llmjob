@@ -298,3 +298,18 @@ describe('the Qwen4 35B A3B tier', () => {
     expect(m.minVramMb).toBeGreaterThan(m.vramFullMb);
   });
 });
+
+describe('downloadMb', () => {
+  const { downloadMb } = require('../src/shared/models');
+  const { LLM } = require('../src/shared/config');
+  test('the model\'s files by their sizes, plus the llama-server builds', () => {
+    const qwen4 = LLM.tiers[0];
+    const bytes = qwen4.bytes + qwen4.parts.reduce((n, f) => n + f.bytes, 0);
+    expect(downloadMb(qwen4)).toBe(Math.ceil(bytes / 2 ** 20) + 1536);
+    expect(downloadMb({ bytes: 2 ** 20, parts: [null, { bytes: 2 ** 20 }] })).toBe(2 + 1536);
+  });
+  test('the VRAM figure when the sizes are unknown, and nothing at all', () => {
+    expect(downloadMb({ vramFullMb: 4096 })).toBe(4096 + 1536);
+    expect(downloadMb(null)).toBe(1536);
+  });
+});

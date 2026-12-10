@@ -85,13 +85,16 @@ function preflight(facts, limits) {
   const L = Object.assign({}, LIMITS, limits);
   const f = facts || {};
   const cards = Math.max(0, Number(f.miningCards) || 0);
-  const xmr = Math.max(0, Number(f.cpuMinerThreads) || 0);
   const cpus = Number(f.cpus);
-  if (Number.isFinite(cpus) && cpus > 0 && cpus < cards + xmr + L.llmThreads) {
+  // Monero's threads are not counted. Its default takes all but one or two of
+  // the CPUs, so counting them refused the LLM on almost every rig mining
+  // Monero, a 16-thread one included (review of #329, 9 Dec). A CPU too busy to
+  // run both shows up as timer lag once the LLM runs (the watch's cpu-lag).
+  if (Number.isFinite(cpus) && cpus > 0 && cpus < cards + L.llmThreads) {
     return {
       reason: 'weak-cpu',
       message: 'only ' + plural(cpus, 'CPU thread') + ' for ' + plural(cards, 'GPU')
-        + (xmr ? ' and ' + plural(xmr, 'Monero thread') : '') + '; the LLM needs ' + L.llmThreads + ' more',
+        + '; the LLM needs ' + L.llmThreads + ' more',
     };
   }
   const ram = f.freeRamMb == null ? NaN : Number(f.freeRamMb);
@@ -132,7 +135,10 @@ function freeDiskMb(fs, path, dir) {
 function createLlmWatch({ limits, now, onTrip }) {
   const L = Object.assign({}, LIMITS, limits);
   const clock = now || Date.now;
-  const startedAt = clock();
+  // The ready clock starts when the files are on disk (filesReady), so a long
+  // download is not counted as a start that never answered: a 32 GB Qwen4
+  // download outlasts the 15 minutes on most links.
+  let startedAt = null;
   let ready = false;
   let tripped = false;
   let crashes = 0;
@@ -150,6 +156,7 @@ function createLlmWatch({ limits, now, onTrip }) {
   return {
     isTripped: () => tripped,
     isReady: () => ready,
+    filesReady() { if (startedAt == null) startedAt = clock(); },
     ready() { ready = true; misses = 0; },
     startFailed(why) { return trip('start-failed', 'it failed to start' + (why ? ' (' + why + ')' : ''), true); },
     // The whole fleet died on its own.
@@ -201,7 +208,7 @@ function createLlmWatch({ limits, now, onTrip }) {
       return trip('cpu-lag', 'the timers ran ' + (Number(ms) / 1000).toFixed(1) + ' s late ' + lags + ' times in a row', false);
     },
     tick() {
-      if (ready || clock() - startedAt < L.readyTimeoutMs) return false;
+      if (ready || startedAt == null || clock() - startedAt < L.readyTimeoutMs) return false;
       return trip('start-failed', 'it did not answer within ' + Math.round(L.readyTimeoutMs / 60000) + ' minutes', true);
     },
   };
@@ -252,7 +259,10 @@ function createLlmGuard({ enabled, limits, now, log, stop, retry, schedule }) {
     // The LLM is off for a reason found outside the watch (no VRAM, a failed
     // download, a death on a run without checks). With checks on, a failure of
     // a start in progress goes to its watch, so it gets its retry.
-    note(reason, message) {
+    // `from` is the watch of the start that failed, when the caller knows it: a
+    // start already replaced by the retry must not trip the new one.
+    note(reason, message, from) {
+      if (from && from !== watch) return;
       if (watch && !watch.isTripped() && (reason === 'start-failed' || reason === 'crashed')) {
         if (reason === 'start-failed') watch.startFailed(message); else watch.died(message);
         return;

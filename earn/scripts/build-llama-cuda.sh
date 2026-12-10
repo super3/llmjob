@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build llama.cpp's llama-server for CUDA on Linux, as the archive the CLI
-# downloads when an NVIDIA card has no Vulkan driver (shared/llama.js,
-# needsCudaServer). llama.cpp publishes no Linux CUDA build, only Vulkan, and
+# downloads first on a Linux rig with NVIDIA cards, the Vulkan build being the
+# fallback (shared/llama.js, wantsCudaServer). llama.cpp publishes no Linux CUDA build, only Vulkan, and
 # Salad's NVIDIA PCs run Linux containers under WSL2, which has a CUDA driver
 # and no NVIDIA Vulkan one. There the Vulkan build ran Gemma on the CPU.
 #

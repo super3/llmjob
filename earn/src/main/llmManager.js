@@ -211,7 +211,8 @@ class LlmManager extends EventEmitter {
     // Exited before ever becoming ready, not a user stop, and attempts remain:
     // most likely a port-bind clash that clears once the previous server dies —
     // wait and re-spawn instead of declaring the LLM dead.
-    if (!wasReady && !this._stopping && this._oom && !this._everReady) {
+    // A taken port is the cause even when an out-of-memory line came first.
+    if (!wasReady && !this._stopping && this._oom && !this._everReady && !portTaken) {
       this.emit('log', { level: 'warn', line: 'local LLM ran out of memory while loading — not retrying at this size' });
     } else if (!wasReady && !this._stopping && this._attempt < this.startAttempts) {
       this.emit('log', { level: 'info', line: 'local LLM exited before it was ready — retrying (attempt ' + this._attempt + '/' + this.startAttempts + ')' });

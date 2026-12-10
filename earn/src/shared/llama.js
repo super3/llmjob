@@ -268,7 +268,13 @@ function isDeviceLost(line) {
 //
 // LlmManager reads it only before the server is ready, so a request echoed
 // into the log later cannot count.
+//
+// Not llama.cpp's pinned host memory warning, which it recovers from by using
+// ordinary memory:
+//
+//   ggml_cuda_host_malloc: failed to allocate 512.00 MiB of pinned memory: out of memory
 function isOutOfMemory(line) {
+  if (/pinned memory|host_malloc/i.test(String(line == null ? '' : line))) return false;
   return /out of (?:device |host )?memory|ErrorOutOf(?:Device|Host)Memory|(?:failed|unable) to allocate|memory allocation of size \d+ failed|bad_alloc/i
     .test(String(line == null ? '' : line));
 }

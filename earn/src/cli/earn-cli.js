@@ -52,7 +52,7 @@ const { statsFilePayload } = require('../shared/statsFile');
 const { shortenAddress, isValidAddress, isKryptexAccount, KRYPTEX_ACCOUNT_GONE } = require('../shared/address');
 const { requiredFreeMb, pickLlmGpu } = require('../shared/vram');
 const { planLlmInstances, vramShortfall } = require('../shared/llmPlan');
-const { allModels, pickModel, ctxLadder } = require('../shared/models');
+const { allModels, pickModel, ctxLadder, downloadMb } = require('../shared/models');
 const { createPromptPause, cardForPrompt } = require('../shared/promptPause');
 const {
   AMD: CORE_AMD, INTEL: CORE_INTEL, INTEL_DIR: CORE_INTEL_DIR, FILES: CORE_FILES, pickCoreVariant,
@@ -453,8 +453,8 @@ let serveLlmState = { ready: false, tps: 0, model: LLM.model };
 let llmGuard = createLlmGuard({ enabled: false, log });
 // Note why the LLM is off (or, with the checks on, hand a failed start or a
 // death to the start's watch, which retries once).
-function noteLlmOff(reason, message) {
-  llmGuard.note(reason, message);
+function noteLlmOff(reason, message, from) {
+  llmGuard.note(reason, message, from);
 }
 // No model is up: nothing ready, no rate. `model` stays, because it names what
 // this node serves, and the last telemetry ping should still say so.
@@ -711,7 +711,7 @@ async function launchLlm(settings, planned, background, onBusy) {
     ({ modelPath, mmprojPath } = await resolveLlmModel(settings, dir, model, background));
   } catch (e) {
     log('LLM setup failed: ' + e.message, process.stderr);
-    noteLlmOff('start-failed', e.message);
+    noteLlmOff('start-failed', e.message, watch);
     return null;
   }
 
@@ -730,10 +730,17 @@ async function launchLlm(settings, planned, background, onBusy) {
       binaryPath = await resolveLlmBinary(settings, dir, background, model);
     } catch (e) {
       log('LLM setup failed: ' + e.message, process.stderr);
-      noteLlmOff('start-failed', e.message);
+      noteLlmOff('start-failed', e.message, watch);
       return null;
     }
     devices = await probe.detectLlmDevices(binaryPath, modelPath);
+  }
+  // The files are here: the watch's ready clock starts now. A watch that
+  // tripped while they downloaded has stopped this start, and its retry may be
+  // under way, so this one spawns nothing.
+  if (watch) {
+    if (watch.isTripped()) return null;
+    watch.filesReady();
   }
   // A --llm-binary built for another GPU vendor runs but sees no card: a rig
   // swapped from an RTX 5090 to an RX 9070 XT kept its CUDA build (6 Nov).
@@ -789,13 +796,16 @@ async function launchLlm(settings, planned, background, onBusy) {
     servePinger.unref();
     log('serving cluster jobs for the LLMJob network');
   });
-  fleet.on('stats', ({ tokensPerSec, promptTokensPerSec }) => {
+  fleet.on('stats', ({ tokensPerSec, promptTokensPerSec, sample }) => {
     serveLlmState.tps = Number(tokensPerSec) || 0;
     serveLlmState.promptTps = Number(promptTokensPerSec) || 0;
     // Only the generation rate is logged. Prefill is an order of magnitude
     // higher, so printing both under one label read like the rig had sped up.
     log('🧠 ' + Number(serveLlmState.tps).toFixed(1) + ' tok/s');
-    if (watch) watch.tokens(tokensPerSec);
+    // Only a fresh rate from a reply long enough to measure (LlmFleet's
+    // `sample`): the fleet repeats its last rate on every prompt line, and a
+    // two-token reply's rate means nothing.
+    if (watch && sample != null) watch.tokens(sample);
   });
   fleet.on('error', (err) => log('LLM error: ' + err.message, process.stderr));
   if (onBusy) fleet.on('busy', onBusy);
@@ -1754,7 +1764,7 @@ async function llmPreflight(settings, rig, xmr) {
       cpuMinerThreads: xmr ? xmr.threads : 0,
       freeRamMb: ram.usedMb == null ? null : ram.totalMb - ram.usedMb,
       freeDiskMb: freeDiskMb(fs, path, engine.modelDirs[0]),
-      needDiskMb: onDisk ? 0 : model.vramFullMb,
+      needDiskMb: onDisk ? 0 : downloadMb(model),
     });
   } catch (e) {
     log('LLM off: the checks before it could not run (' + e.message + '). Mining carries on.');

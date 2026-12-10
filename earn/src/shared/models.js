@@ -67,4 +67,16 @@ function needsMmproj(model) {
   return !!(model && model.mmproj && model.mmproj.file && model.mmproj.url);
 }
 
-module.exports = { allModels, pickModel, ctxLadder, needsMmproj };
+// What a first start downloads, in MB: the model's files (their sizes when the
+// config has them, else its VRAM figure, which is larger) and the llama-server
+// builds, the CUDA one with its archive about 1.5 GB. The HiveOS disk check
+// (shared/llmGuard.preflight) leaves this plus a margin free.
+const SERVER_DOWNLOAD_MB = 1536;
+function downloadMb(model) {
+  const m = model || {};
+  const files = [m].concat(Array.isArray(m.parts) ? m.parts : []);
+  const bytes = files.reduce((n, f) => n + (Number(f && f.bytes) || 0), 0);
+  return (bytes > 0 ? Math.ceil(bytes / (1024 * 1024)) : Number(m.vramFullMb) || 0) + SERVER_DOWNLOAD_MB;
+}
+
+module.exports = { allModels, pickModel, ctxLadder, needsMmproj, downloadMb };

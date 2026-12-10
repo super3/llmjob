@@ -471,15 +471,20 @@ describe('LlmFleet', () => {
     fleet.on('stats', (e) => stats.push(e));
     const last = () => stats[stats.length - 1];
     mgrs[0].emit('stats', { tokensPerSec: 42.5 });
-    expect(stats).toEqual([{ tokensPerSec: 42.5, promptTokensPerSec: 0 }]);
+    expect(stats).toEqual([{ tokensPerSec: 42.5, promptTokensPerSec: 0, sample: null }]);
+    // A reply long enough to measure is a sample; a prompt line repeats the rate but isn't one.
+    mgrs[0].emit('stats', { tokensPerSec: 40, tokens: 300 });
+    expect(last()).toMatchObject({ tokensPerSec: 40, sample: 40 });
+    mgrs[0].emit('stats', { promptTokensPerSec: 900 });
+    expect(last()).toMatchObject({ tokensPerSec: 40, sample: null });
     mgrs[0].emit('stats', { tokensPerSec: 'oops' });
     expect(last().tokensPerSec).toBe(0);
     // Prefill is held separately and is sticky: a generation line must not wipe
     // the last prefill figure, and vice versa.
     mgrs[0].emit('stats', { tokensPerSec: null, promptTokensPerSec: 1840 });
-    expect(last()).toEqual({ tokensPerSec: 0, promptTokensPerSec: 1840 });
+    expect(last()).toMatchObject({ tokensPerSec: 0, promptTokensPerSec: 1840 });
     mgrs[0].emit('stats', { tokensPerSec: 55, promptTokensPerSec: null });
-    expect(last()).toEqual({ tokensPerSec: 55, promptTokensPerSec: 1840 });
+    expect(last()).toMatchObject({ tokensPerSec: 55, promptTokensPerSec: 1840 });
     mgrs[0].emit('stats', { promptTokensPerSec: 'junk' });
     expect(last().promptTokensPerSec).toBe(0);
     mgrs[0].emit('stats', undefined);

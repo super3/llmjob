@@ -365,7 +365,10 @@ class LlmFleet extends EventEmitter {
     if (gen != null) this._lastTps = Number(gen) || 0;
     if (gen != null && Number(s.tokens) >= MIN_RATE_TOKENS) inst.tps = Number(gen);
     if (pre != null) this._lastPromptTps = Number(pre) || 0;
-    this.emit('stats', { tokensPerSec: this._lastTps, promptTokensPerSec: this._lastPromptTps });
+    // `sample`: this line's own generation rate, from a reply long enough to
+    // measure, or null. The two totals above repeat on every line.
+    const sample = gen != null && Number(s.tokens) >= MIN_RATE_TOKENS ? Number(gen) : null;
+    this.emit('stats', { tokensPerSec: this._lastTps, promptTokensPerSec: this._lastPromptTps, sample });
   }
 
   _onStopped(inst, code) {

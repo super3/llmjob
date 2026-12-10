@@ -4710,13 +4710,14 @@ describe('the LLM guard under HiveOS', () => {
     await end(m, p);
   });
 
-  test('the Monero threads count as mining', async () => {
+  // Monero's threads don't count: its default takes all but one or two CPUs.
+  test('Monero\'s threads don\'t keep the LLM off', async () => {
     const m = hiveLoad();
     m.cpuFacts.readCpuFacts.mockReturnValue({ cpus: 6, quotaCpus: null, memoryBytes: 32 * 2 ** 30, l3Bytes: null });
     const p = m.run(argv.concat(['--xmr-address',
       '87wTMj88rEGV3BFiYXJc2UHeTGmHikMRWAvAskmPgaF3PZxuxonkKaJZsprNmuhM1Aca7P6UbyatGFHkQfUTYgoNN1JxND9', '--cpu-threads', '4']));
     await settle(8);
-    expect(allOut()).toContain('LLM off: only 6 CPU threads for 1 GPU and 4 Monero threads; the LLM needs 2 more');
+    expect(allOut()).not.toContain('LLM off: only');
     await end(m, p);
   });
 
@@ -4817,7 +4818,11 @@ describe('the LLM guard under HiveOS', () => {
   test('too slow: under 2 tokens/s three times turns it off with no retry', async () => {
     const m = hiveLoad();
     const { p, llm } = await started(m);
-    for (let i = 0; i < 3; i++) llm.emit('stats', { tokensPerSec: 1.2 });
+    // Rates repeated on prompt lines, or from replies too short to measure, don't count.
+    for (let i = 0; i < 5; i++) llm.emit('stats', { tokensPerSec: 1.2, tokens: 3 });
+    llm.emit('stats', { promptTokensPerSec: 50 });
+    expect(llm.stop).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) llm.emit('stats', { tokensPerSec: 1.2, tokens: 300 });
     expect(llm.stop).toHaveBeenCalled();
     expect(allOut()).toContain('LLM off: only 1.2 tokens/s; the floor is 2. Mining carries on.');
     expect(timeouts.filter((t) => t.ms === 60000)).toHaveLength(0);
@@ -4860,6 +4865,26 @@ describe('the LLM guard under HiveOS', () => {
     timeouts.filter((t) => t.ms === 5000).pop().fn();
     await settle(8);
     expect(allOut()).toContain('LLM: it failed to start (lspci gone); trying once more in 60 s');
+    await end(m, p);
+  });
+
+  // The watch can trip while the files download (here the CPU lags). That start
+  // has been stopped, so it spawns nothing when the files arrive.
+  test('a watch that trips while the files download spawns no llama-server', async () => {
+    const m = hiveLoad();
+    let release;
+    m.probe.detectLlmDevices.mockImplementation(() => new Promise((r) => { release = r; }));
+    const p = m.run(argv);
+    await settle(8);
+    hash(m, 100);
+    timeouts.filter((t) => t.ms === 5000).pop().fn();
+    await settle(8);
+    const t = intervalFor(GUARD_MS);
+    for (let i = 0; i < 3; i++) { now += GUARD_MS + 2500; t.fn(); }
+    expect(allOut()).toContain('LLM off: the timers ran 2.5 s late 3 times in a row. Mining carries on.');
+    release([]);
+    await settle(8);
+    expect(m.LlmManager.instances).toHaveLength(0);
     await end(m, p);
   });
 

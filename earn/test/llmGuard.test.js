@@ -15,16 +15,16 @@ describe('preflight', () => {
     expect(preflight(ok)).toBeNull();
   });
 
-  test('a thread per mining card, the Monero threads and 2 for the LLM', () => {
+  test('a thread per mining card and 2 for the LLM; Monero\'s threads don\'t count', () => {
     expect(preflight({ ...ok, cpus: 8 })).toBeNull();
     expect(preflight({ ...ok, cpus: 2 })).toEqual({
       reason: 'weak-cpu', message: 'only 2 CPU threads for 6 GPUs; the LLM needs 2 more',
     });
     expect(preflight({ ...ok, cpus: 1, miningCards: 1 }).message).toBe('only 1 CPU thread for 1 GPU; the LLM needs 2 more');
-    expect(preflight({ ...ok, cpus: 16, cpuMinerThreads: 9 })).toEqual({
-      reason: 'weak-cpu', message: 'only 16 CPU threads for 6 GPUs and 9 Monero threads; the LLM needs 2 more',
-    });
-    expect(preflight({ ...ok, cpus: 8, miningCards: 6, cpuMinerThreads: 1 }).message).toContain('and 1 Monero thread;');
+    // Monero's default leaves one or two CPUs; counting its threads refused the
+    // LLM on a 16-thread rig mining Monero.
+    expect(preflight({ ...ok, cpus: 16, miningCards: 1, cpuMinerThreads: 15 })).toBeNull();
+    expect(preflight({ ...ok, cpus: 8, miningCards: 6, cpuMinerThreads: 7 })).toBeNull();
   });
 
   test('free RAM under 2 GB', () => {
@@ -179,13 +179,21 @@ describe('createLlmWatch', () => {
   });
 
   test('a start that has not answered in 15 minutes has failed; a ready one never times out', () => {
+    // The clock starts when the files are on disk, not while they download.
+    const downloading = make();
+    t += LIMITS.readyTimeoutMs * 3;
+    expect(downloading.tick()).toBe(false);
     const w = make();
-    t += LIMITS.readyTimeoutMs - 1;
+    w.filesReady();
+    t += 1000;
+    w.filesReady(); // a second call doesn't restart the clock
+    t += LIMITS.readyTimeoutMs - 1001;
     expect(w.tick()).toBe(false);
     t += 1;
     expect(w.tick()).toBe(true);
     expect(trips[0]).toEqual({ reason: 'start-failed', message: 'it did not answer within 15 minutes', retry: true });
     const ready = make();
+    ready.filesReady();
     ready.ready();
     t += LIMITS.readyTimeoutMs * 2;
     expect(ready.tick()).toBe(false);
@@ -279,6 +287,16 @@ describe('createLlmGuard', () => {
     g.begin();
     g.note('crashed', 9);
     expect(g.off()).toEqual({ reason: 'crashed', message: 'llama-server exited (code 9)' });
+    // A failure from a start the retry replaced is dropped: it must not trip the new one.
+    const r = make();
+    const first = r.begin();
+    first.startFailed('timeout');
+    const second = r.begin();
+    r.note('start-failed', 'old download', first);
+    expect(second.isTripped()).toBe(false);
+    expect(r.off()).toBeNull();
+    r.note('start-failed', 'its own', second);
+    expect(second.isTripped()).toBe(true);
     // A VRAM refusal never goes to the watch.
     const h = make();
     h.begin();

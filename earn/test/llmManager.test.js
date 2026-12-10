@@ -875,6 +875,20 @@ describe('LlmManager port taken', () => {
     return { m, spawn, children, waits, events, logs, portArg, wake: () => wake() };
   }
 
+  // An out-of-memory line before a bind failure doesn't make it an OOM: the port moves, the context stays.
+  test('a bind failure after an out-of-memory line still moves the port', async () => {
+    const findFreePort = jest.fn(async () => 8081);
+    const t = portManager({ findFreePort });
+    t.m.start({});
+    t.children[0].stderr.emit('data', 'graph_reserve: failed to allocate compute buffers' + String.fromCharCode(10));
+    t.children[0].stderr.emit('data', BIND);
+    t.children[0].emit('exit', 1);
+    await flush();
+    expect(t.portArg(1)).toBe('8081');
+    expect(t.events).toEqual([['port', { from: 8080, to: 8081 }]]);
+    expect(t.logs).not.toContain('local LLM ran out of memory while loading — not retrying at this size');
+  });
+
   test('a retry after a bind failure moves to a free port above the taken one', async () => {
     const findFreePort = jest.fn(async () => 8081);
     const t = portManager({ findFreePort });

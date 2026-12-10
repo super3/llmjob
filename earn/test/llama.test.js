@@ -665,6 +665,8 @@ describe('isOutOfMemory', () => {
   test('ignores ordinary load lines and nothing at all', () => {
     expect(isOutOfMemory('llama_model_loader: loaded meta data with 40 key-value pairs')).toBe(false);
     expect(isOutOfMemory('load_tensors: offloaded 65/65 layers to GPU')).toBe(false);
+    // llama.cpp recovers from this one by using ordinary memory.
+    expect(isOutOfMemory('ggml_cuda_host_malloc: failed to allocate 512.00 MiB of pinned memory: out of memory')).toBe(false);
     expect(isOutOfMemory(null)).toBe(false);
   });
 });
