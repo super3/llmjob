@@ -48,6 +48,7 @@ const { resolveEconomics } = require('../shared/economics');
 const gpuLoss = require('../shared/gpuLoss');
 const { makeLogFile } = require('./logFile');
 const { createPromptPause } = require('../shared/promptPause');
+const { createCpuHold } = require('../shared/cpuHold');
 const { DEFAULT_MODE } = require('../shared/llmMode');
 const { desktopLlmState } = require('../shared/llmGuard');
 const { minerSupported, autoUpdateSupported } = require('../shared/platform');
@@ -306,6 +307,15 @@ const cpu = createCpuMining({
   xmrEngine: (opts) => minerParts().xmrEngine(opts),
   onGaveUp: () => endIfNothingRuns((miner && miner.isRunning()) || sideRuns() || llmRunsOrComing()),
   inSession: () => !!ctx.session,
+});
+// CPU mining stops while the local LLM answers a prompt, in any mode, and
+// starts again a little after (shared/cpuHold). appLlm feeds it.
+const cpuHold = createCpuHold({
+  hold: () => cpu.hold(true),
+  release: () => cpu.hold(false),
+  log: (line) => send('miner:log', { level: 'info', line }),
+  resumeAfterMs: LLM.promptPause.resumeAfterMs,
+  maxHoldMs: LLM.promptPause.maxPauseMs,
 });
 
 // Live network economics for earnings estimates. Starts as the static ECON
@@ -880,6 +890,7 @@ share({
   miningEpoch: { get: () => miningEpoch, set: (v) => { miningEpoch = v; } },
   promptPause: { get: () => promptPause },
   cpu: { get: () => cpu },
+  cpuHold: { get: () => cpuHold },
   appLog: { get: () => appLog },
   logListening: { get: () => logListening, set: (v) => { logListening = v; } },
 }, { send, loadSettings, persistSettings, refreshLoginItem, openExternalSafe, getPrefs, savePrefs, applyLoginItem,

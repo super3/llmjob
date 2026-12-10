@@ -561,6 +561,7 @@ function buildFleet() {
     const warmUp = Date.now() < warmUpUntil;
     if (warmUp && !e.busy) warmUpUntil = 0;
     const card = cardForPrompt(e, llmBusIds, llmMiningCards);
+    ctx.cpuHold.setBusy(e.index, e.busy);
     if (card !== undefined) ctx.promptPause.setBusy(card, e.busy, warmUp ? 0 : undefined, e.low);
   });
   // An instance gave up on its card (see rememberGpuLoss), and its 'stopped'
@@ -640,6 +641,7 @@ function stopLlm() {
   // Nothing is left to answer a prompt, so every card mines now rather than
   // after the usual wait.
   ctx.promptPause.reset();
+  ctx.cpuHold.reset();
   if (fleet) { fleet.stop(); fleet = null; }
   serveLogged = false;
   resetLlmStatus();

@@ -812,6 +812,72 @@ describe('the pool', () => {
   });
 });
 
+// The local LLM answering a prompt holds the CPU (shared/cpuHold).
+describe('hold', () => {
+  const cmds = (c, from) => c.stdin.lines.slice(from).map((l) => l.cmd + (l.id ? ' ' + l.id : ''));
+
+  test('pauses the worker, and on release sends the job again before resuming', () => {
+    const h = mining();
+    const c = h.child();
+    const n = c.stdin.lines.length;
+    expect(h.engine.hold(true)).toBe(true);
+    expect(h.engine.hold(true)).toBe(false);
+    expect(cmds(c, n)).toEqual(['pause']);
+    // A new job while held is sent, and the worker stays paused.
+    h.sock().recv({ method: 'job', params: job('j2') });
+    expect(cmds(c, n + 1)).toEqual(['job j2']);
+    expect(h.engine.hold(false)).toBe(true);
+    expect(cmds(c, n + 2)).toEqual(['job j2', 'resume']);
+  });
+
+  test('a release with no job yet resumes nothing: the first job starts it', () => {
+    const h = setup();
+    h.engine.start(SETTINGS);
+    const c = h.child();
+    h.engine.hold(true);
+    h.engine.hold(false);
+    expect(cmds(c, 0)).toEqual(['pause']);
+  });
+
+  test('held or not before start, without a worker it only remembers', () => {
+    const h = setup();
+    expect(h.engine.hold(true)).toBe(true);
+    // A worker that starts during a prompt starts held.
+    h.engine.start(SETTINGS);
+    expect(cmds(h.child(), 0)).toEqual(['pause']);
+  });
+
+  test('a restarted worker keeps the hold', () => {
+    const h = mining();
+    h.engine.hold(true);
+    h.child().emit('exit', 1, null);
+    h.advance(RESTART_MS);
+    expect(cmds(h.child(), 0)).toEqual(['job j1', 'pause']);
+  });
+
+  test("works beside the pool's own pause: hashing only when neither holds it", () => {
+    const h = mining();
+    const c = h.child();
+    const n = c.stdin.lines.length;
+    h.sock().recv({ method: 'job', params: job('j2', { algo: 'rx/2' }) });
+    expect(cmds(c, n)).toEqual(['pause']);
+    // Already paused for the pool: holding sends nothing more.
+    h.engine.hold(true);
+    expect(cmds(c, n)).toEqual(['pause']);
+    // A good job while held: the pool's pause ends, the hold's doesn't.
+    h.sock().recv({ method: 'job', params: job('j3') });
+    expect(cmds(c, n)).toEqual(['pause', 'job j3']);
+    // A bad job while held: no second pause.
+    h.sock().recv({ method: 'job', params: job('j4', { algo: 'rx/2' }) });
+    expect(cmds(c, n)).toEqual(['pause', 'job j3']);
+    // Released while the pool still pauses: stays paused.
+    h.engine.hold(false);
+    expect(cmds(c, n)).toEqual(['pause', 'job j3']);
+    h.sock().recv({ method: 'job', params: job('j5') });
+    expect(cmds(c, n)).toEqual(['pause', 'job j3', 'job j5', 'resume']);
+  });
+});
+
 describe('stop', () => {
   test('asks the worker to quit, closes the pool, and kills a worker that lingers', () => {
     const h = mining();

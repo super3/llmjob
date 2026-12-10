@@ -69,6 +69,8 @@ const { requiredFreeMb, pickLlmGpu } = require('../shared/vram');
 const { planLlmInstances, vramShortfall } = require('../shared/llmPlan');
 const { allModels, pickModel, ctxLadder, downloadMb } = require('../shared/models');
 const { createPromptPause, cardForPrompt } = require('../shared/promptPause');
+const { createCpuHold } = require('../shared/cpuHold');
+const { isAmdDevice, mesaAdvice } = require('../shared/mesa');
 const {
   AMD: CORE_AMD, INTEL: CORE_INTEL, INTEL_DIR: CORE_INTEL_DIR, FILES: CORE_FILES, pickCoreVariant,
 } = require('../shared/coreVariant');
@@ -124,6 +126,18 @@ function log(line, stream) {
 // 'error' and 'warn' go to stderr, anything else to stdout. The call sites used
 // to decide this one by one, and a warning went to stdout from some and stderr
 // from others.
+// The CPU (Monero) miner while one runs, and its hold: hashing stops while the
+// local LLM answers a prompt, in any mode (shared/cpuHold). Set by
+// startCpuMiner; launchLlm feeds the hold.
+let cpuEngine = null;
+const cpuHold = createCpuHold({
+  hold: () => !!cpuEngine && cpuEngine.hold(true) && cpuEngine.isRunning(),
+  release: () => !!cpuEngine && cpuEngine.hold(false) && cpuEngine.isRunning(),
+  log: (line) => log(line),
+  resumeAfterMs: LLM.promptPause.resumeAfterMs,
+  maxHoldMs: LLM.promptPause.maxPauseMs,
+});
+
 function logAt(level, line) {
   log(line, level === 'error' || level === 'warn' ? process.stderr : process.stdout);
 }
@@ -764,6 +778,12 @@ async function launchLlm(settings, planned, background, onBusy) {
   for (const w of placed.warnings) log(w);
   const plan = settings.llmGpuIndices ? await restrictLlm(binaryPath, placed.plan, devices) : placed.plan;
   log(describeLlmDevice(plan, devices));
+  // An AMD card runs the Vulkan build on the system's Mesa, and an old Mesa
+  // costs a lot of prefill speed (shared/mesa).
+  if (process.platform === 'linux' && devices.some(isAmdDevice)) {
+    const advice = mesaAdvice(await probe.readMesaVersion());
+    if (advice) log(advice, process.stderr);
+  }
 
   // Serve cluster jobs once a model is up — by DEFAULT, account or not. A rig
   // that can run the model is useful to the network whether or not anyone has
@@ -820,6 +840,7 @@ async function launchLlm(settings, planned, background, onBusy) {
   });
   fleet.on('error', (err) => log('LLM error: ' + err.message, process.stderr));
   if (onBusy) fleet.on('busy', onBusy);
+  fleet.on('busy', (e) => cpuHold.setBusy(e.index, e.busy));
 
   fleet.syncWorkers(canServe); // arm serving before instances come up
   // The same run options the GUI passes (llmLaunch.llmRunOptions).
@@ -1930,7 +1951,7 @@ function startLlmAndGates(r, settings, plan, rig, llmRun) {
     });
     if (!fleet) return;
     // A run that ended, or a watch that turned it off, while it was starting.
-    if (r.settled || r.stopping || (watch && watch.isTripped())) { fleet.stop(); stopServe(); return; }
+    if (r.settled || r.stopping || (watch && watch.isTripped())) { fleet.stop(); cpuHold.reset(); stopServe(); return; }
     r.llm = fleet;
     watchLlm(fleet);
   };
@@ -2065,6 +2086,9 @@ function startHiveTimers(r, settings, hive, trial) {
 // is all there is and it gave up.
 function startCpuMiner(r, settings, xmr) {
   const cpu = xmr.engine;
+  cpuEngine = cpu;
+  // A miner that starts during a prompt starts held.
+  cpu.hold(cpuHold.held());
   cpu.on('log', (l) => logAt(l.level, l.line));
   // Already in the log; this listener keeps it from being thrown.
   cpu.on('error', () => {});
@@ -2123,6 +2147,7 @@ function makeLlmGuard(r, settings, hive) {
       const fleet = r.llm;
       r.llm = null;
       if (fleet) fleet.stop();
+      cpuHold.reset();
       resetServeLlmState();
       r.promptPause.reset();
       stopServe();
