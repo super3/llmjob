@@ -5028,6 +5028,9 @@ describe('the board\'s LLM fields off HiveOS', () => {
     expect(rows[rows.length - 1]).toMatchObject({ mode: 'auto', llm: 'vram' });
     m.PearlEngine.instances[0].emit('stopped', 0);
     await expect(p).resolves.toBe(0);
+  });
+});
+
 // ── Rented containers (issue #318) ──────────────────────────────────────────
 describe('rented containers', () => {
   const argvCoRun = ['-a', ADDR, '--mode', 'both', '--no-update', '--no-report', '--llm-binary', '/lb'];
