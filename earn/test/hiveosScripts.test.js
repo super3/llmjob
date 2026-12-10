@@ -136,7 +136,7 @@ suite('h-config.sh: wallet template', () => {
   test('a qz… wallet mines Quantus, with no Pearl address', () => {
     let r = config({ CUSTOM_TEMPLATE: QTC, WORKER_NAME: 'rig7' });
     expect(r.status).toBe(0);
-    expect(r.line).toBe('--quantus-address ' + QTC + ' --coin quantus --worker=rig7 --mode mining --stats-file ' + STATS_PATH);
+    expect(r.line).toBe('--quantus-address ' + QTC + ' --coin quantus --worker=rig7 --stats-file ' + STATS_PATH);
     expect(r.parsed.errors).toEqual([]);
     expect(r.parsed.settings).toMatchObject({ coin: 'quantus', quantusAddress: QTC, address: '', worker: 'rig7', statsFile: STATS_PATH });
     // %WAL%.%WORKER_NAME%, stray spaces, and a stray +… are handled as for Pearl.
@@ -742,7 +742,7 @@ suite('h-config.sh: Pool URL', () => {
   // used at all, so Kryptex's Quantus pool there still mined on HeroMiners.
   test('a qz… wallet: Pool URL is the Quantus pool, and --quantus-pool in Extra config beats it', () => {
     let r = config({ CUSTOM_TEMPLATE: QTC, CUSTOM_URL: 'stratum+tcp://qtc-us.kryptex.network:7049' });
-    expect(r.line).toBe('--quantus-address ' + QTC + ' --coin quantus --mode mining'
+    expect(r.line).toBe('--quantus-address ' + QTC + ' --coin quantus'
       + ' --hive-pool-url=stratum+tcp://qtc-us.kryptex.network:7049 --stats-file ' + STATS_PATH);
     expect(r.parsed.errors).toEqual([]);
     expect(r.parsed.settings).toMatchObject({
