@@ -334,20 +334,4 @@ describe('makeJobWorker', () => {
     ]);
   });
 
-  // Demand mode: no server exists when the worker is built, so the URL is read
-  // per job, and the job wakes the model and holds the card for its whole run.
-  it('with a gate, wakes the model and brackets the whole job', async () => {
-    let url = null;
-    const gate = { begin: jest.fn(), end: jest.fn(), ensureServing: jest.fn(async () => { url = 'http://127.0.0.1:8090'; }) };
-    const w = client().makeJobWorker(node(), { baseUrl: () => url, gate });
-    io.streamChatCompletion.mockReturnValue({ done: Promise.resolve() });
-    await w.runJob({ messages: [] }, { onDelta: () => {} });
-    expect(gate.begin).toHaveBeenCalled();
-    expect(io.streamChatCompletion.mock.calls[0][0]).toBe('http://127.0.0.1:8090');
-    expect(gate.end).toHaveBeenCalledTimes(1);
-
-    io.streamChatCompletion.mockReturnValue({ done: Promise.reject(new Error('model died')) });
-    await expect(w.runJob({ messages: [] }, { onDelta: () => {} })).rejects.toThrow('model died');
-    expect(gate.end).toHaveBeenCalledTimes(2);   // or the card never mines again
-  });
 });

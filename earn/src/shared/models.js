@@ -48,10 +48,11 @@ function pickModel(freeMb, reserveMb = 0, models = null) {
 // so the caller never has to branch.
 //
 // The ladder exists because the VRAM cost of a very large context is the part we
-// cannot predict from the weights: most of Qwen3.8's layers use linear attention
-// whose state does not grow with context, so the true cost of 262144 is neither
-// the linear extrapolation nor something we can read off the file size. Walking
-// down beats guessing, and beats a node that restarts forever.
+// cannot predict from the weights: most of Qwen3.8's layers (a tier since
+// removed) used linear attention whose state does not grow with context, so the
+// true cost of 262144 was neither the linear extrapolation nor something we
+// could read off the file size. Walking down beats guessing, and beats a node
+// that restarts forever.
 function ctxLadder(model) {
   const m = model || {};
   const ladder = Array.isArray(m.ctxLadder) ? m.ctxLadder.filter((n) => Number(n) > 0) : [];
@@ -66,32 +67,16 @@ function needsMmproj(model) {
   return !!(model && model.mmproj && model.mmproj.file && model.mmproj.url);
 }
 
-// Which shape auto mode should take on this card.
-//
-// Auto has always meant "co-run the LLM and the miner", and pickModel is given the
-// mining reserve so it only ever picks a model that fits ALONGSIDE mining. On a
-// card big enough for a large tier but not for that tier PLUS the miner, that
-// silently downgrades: a 5090 with 32 GB free serves the small default forever,
-// because Qwen3.8 needs 30,720 MiB and the reserve leaves 30,085.
-//
-// So compare the two choices. If the card could serve a bigger model with the GPU
-// to itself than it can while mining, auto becomes demand-driven -- mine until
-// something asks for tokens, then switch. If they are the same model, nothing
-// changes and the node co-runs exactly as before, which is what keeps small cards
-// undisturbed.
-function planAutoMode(freeMb, reserveMb = 0, models = null) {
-  const shared = pickModel(freeMb, reserveMb, models);
-  const exclusive = pickModel(freeMb, 0, models);
-  const bigger = !!(exclusive && shared && exclusive.key !== shared.key);
-  // Only `model` is returned. Both candidates are computed to make the choice
-  // above, but a node runs ONE model: in 'corun' it is loaded alongside the
-  // miner, in 'demand' the miner is stopped first and nothing is co-resident.
-  // An earlier version also returned the losing candidate as `coRunModel`,
-  // which nothing ever loaded and which read as though two models ran at once.
-  return bigger
-    ? { strategy: 'demand', model: exclusive }
-    : { strategy: 'corun', model: shared };
+// What a first start downloads, in MB: the model's files (their sizes when the
+// config has them, else its VRAM figure, which is larger) and the llama-server
+// builds, the CUDA one with its archive about 1.5 GB. The HiveOS disk check
+// (shared/llmGuard.preflight) leaves this plus a margin free.
+const SERVER_DOWNLOAD_MB = 1536;
+function downloadMb(model) {
+  const m = model || {};
+  const files = [m].concat(Array.isArray(m.parts) ? m.parts : []);
+  const bytes = files.reduce((n, f) => n + (Number(f && f.bytes) || 0), 0);
+  return (bytes > 0 ? Math.ceil(bytes / (1024 * 1024)) : Number(m.vramFullMb) || 0) + SERVER_DOWNLOAD_MB;
 }
 
-module.exports = {
-  planAutoMode, allModels, pickModel, ctxLadder, needsMmproj };
+module.exports = { allModels, pickModel, ctxLadder, needsMmproj, downloadMb };

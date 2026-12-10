@@ -185,9 +185,12 @@ log says so. It hides cards from CUDA but not from `nvidia-smi`, so the two
 disagreed about which card was which, and once kept a rig's second card idle.
 
 The local LLM works the same way — an instance on every card with room for the
-model, mining cards included. Its `llama-server` is a Vulkan build, which numbers
-cards its own way (on Windows the card driving the desktop comes first), so the
-CUDA ordering above does not apply to it. Before each start the app runs
+model, mining cards included. On NVIDIA cards its `llama-server` is a CUDA
+build, with llama.cpp's Vulkan build as the fallback when the CUDA one can't be
+downloaded or lists no NVIDIA card (a driver too old for CUDA 13 on Windows, say).
+AMD and Intel cards use the Vulkan build. Either build numbers cards its own way
+(under Vulkan on Windows the card driving the desktop comes first), so the CUDA
+ordering above does not apply to it. Before each start the app runs
 `llama-server --list-devices`, matches its cards to nvidia-smi's, and starts
 each instance with `--device VulkanN`. On a rig with more than one card it
 also reads each card's PCI bus id, with a short `llama-server` run that loads
@@ -856,7 +859,7 @@ defaults. The ones that make sense on a rig:
 - `--mine-core-offset auto` tries a core clock offset on each RTX card and
   keeps it only if the card still computes right and mines faster. Off unless
   you ask; read [what it risks](#try-a-core-clock-offset-while-mining---mine-core-offset-auto) first.
-- `--mode auto` also serves a local LLM (below).
+- `--mode mining` mines only, with no local LLM (below).
 - `--no-report` keeps the rig off the public network board.
 - `--xmr-address 4…` also mines Monero on the CPU (see
   [Monero on the CPU](#monero-on-the-cpu-opt-in)).
@@ -910,12 +913,19 @@ isn't a Pearl address, a flag the CLI doesn't know, a core that won't load (an
 image too old for it, say), and RTX 50 or other Blackwell cards on a driver
 older than 570. The same message goes out at most once an hour.
 
-**The rig mines only.** The package adds `--mode mining` unless Extra config
-has a `--mode`. The CLI's own default, `auto`, also serves a local LLM. It
-downloads a 5 GB model to the HiveOS drive, or about 18 GB on a card with 30 GB
-or more free. On such a card it also stops mining while it serves, which
-HiveOS's watchdog can take for a hung miner. To serve the LLM anyway, put
-`--mode auto` in Extra config (`--mode llm` for the LLM only).
+**The rig runs auto: it mines, and serves a local LLM beside mining when it
+has room.** Before the LLM starts, the CLI checks that the rig has CPU threads
+to spare (one per mining card, plus the Monero miner's, plus 2), 2 GB of free
+RAM, room on the drive for the model and 2 GB more, and enough free VRAM. Under
+HiveOS the model always shares the card with the miner, so mining never stops
+for it. Once it runs, the LLM is turned off until the miner restarts if it
+fails to start or answer, keeps crashing, makes under 2 tokens/s, or mining
+suffers beside it: the shared cards under 75% of their hashrate for 5 minutes,
+more rejected shares, or a CPU so busy the miner's timers run late. A crash or
+failed start gets one retry. The log says why in one line ("LLM off: only 2 CPU
+threads for 6 GPUs"), and so does the rig's page in HiveOS. Mining carries on
+either way. `--mode mining` in Extra config mines only, and `--mode llm`
+serves only; neither runs these checks.
 
 **A card turned off in HiveOS doesn't mine.** HiveOS turns a card off with a
 power limit of 1 in its NVIDIA overclock, or with `GPU_DISABLE`, and tells the
@@ -981,8 +991,15 @@ to opt out and keep the card purely on shares.
 When the LLM runs it spawns llama.cpp's `llama-server` and exposes an
 OpenAI-compatible endpoint at `http://127.0.0.1:8080/v1`. The small default model
 (`Gemma-4-E4B-it-Q4_K_M`, ~5 GB — ~4.5B *effective* params, so a low VRAM
-footprint) is a plain download cached under `~/.local/share/llmjob-earn/llm/`;
-point `--llm-model /path/to/model.gguf` at your own to skip it.
+footprint) is a plain download cached under `~/.local/share/llmjob-earn/llm/`
+(the home is your user's own, even when a run sets `HOME` elsewhere;
+`--model-dir` or `LLMJOB_MODEL_DIR` picks another folder). Before downloading,
+Earn looks for the same file where the desktop app and other CLI runs keep
+theirs, and hard-links a copy it finds into its own folder, so the machine keeps
+one copy. A download that stops resumes where it left off, and two instances
+never download the same model at once: the second waits and uses the first's
+copy.
+Point `--llm-model /path/to/model.gguf` at your own to skip it.
 
 **VRAM preflight** — before starting (and before downloading the model), the app
 checks free GPU VRAM via `nvidia-smi` and **won't start the LLM unless at least
@@ -1002,9 +1019,7 @@ several cards it pauses the card the model really loaded on, by the PCI bus id
 of the card it was matched to (see the GPU section), and pauses nothing if it
 can't tell, as with two same-name cards whose bus ids could not be read. If
 something else takes the card's memory during a pause, the card stays paused
-and tries again every 30 s. Demand-driven
-`auto` is unchanged: there the miner already stops for as long as the model
-serves.
+and tries again every 30 s.
 
 **The LLM restarts when the GPU drops out** — if the driver resets or loses
 the card, `llama-server` logs `ErrorDeviceLost` and keeps running, but fails
@@ -1012,11 +1027,12 @@ every request after that. When the app sees that line during a request, it
 stops `llama-server` and starts a fresh one 10 s later, which gets the card
 back. The request that hit the error fails, even one already streaming its
 answer, so a cluster job is reported as failed, not done. If that happens 3 times within an hour, it stops the LLM and says so in
-the log. This covers the Vulkan build the app uses on Windows and Linux.
+the log. This covers the Vulkan build; the CUDA build reports a lost card
+differently and is not covered yet.
 
 The app also remembers that card and model, in `gpu-lost.json` in its data
 folder. Later starts, and launches at login, don't load that model on that
-card again: Qwen3.8-27B falls back to Gemma, and a card that also lost its GPU
+card again: Qwen4-35B-A3B falls back to Gemma, and a card that also lost its GPU
 under Gemma gets no LLM. START LLM on the Chat or API tab clears the record,
 and so does an app update. The CLI still tries again on every start.
 
@@ -1026,7 +1042,10 @@ up, the app stops after 5 restarts.
 
 `llama-server` comes from a llama.cpp release, a `.tar.gz` on Linux. The CLI
 extracts it with `tar` into the same `llm/` dir, so the binary sits next to its
-shared libraries. To skip the download, or pin your own build, pass
+shared libraries. On NVIDIA cards the CLI first fetches the CUDA build, which
+llama.cpp doesn't publish for Linux, so each LLMJob release carries one
+(`scripts/build-llama-cuda.sh`), unpacked into `llm/cuda-<tag>/`. On Windows
+the app uses llama.cpp's own CUDA 13.3 build and its CUDA runtime zip. To skip the download, or pin your own build, pass
 `--llm-binary /path/to/llama-server`.
 
 ```bash
@@ -1213,11 +1232,14 @@ Usage: llmjob-earn-cli --address <prl1p…> [options]
       --stats-file <path>  Write live stats JSON here every 10 s (HiveOS's h-stats.sh reads it)
       --llm-binary <path>  Use this llama-server instead of downloading one
       --llm-model <path>   Use this GGUF model instead of downloading the default
+      --model-dir <path>   Folder for downloaded models (default: $LLMJOB_MODEL_DIR, else
+                           ~/.local/share/llmjob-earn/llm in your user's own home, even
+                           when HOME points elsewhere)
       --llm-max-instances <n>  Cap how many llama-servers run (default: one per GPU that fits)
+      --llm-port <port>    Pin the llama-server port (default: the first free port from 8080)
       --gate-port <port>   Port the LLM gate serves on (default: 8000), in llm mode
                            and in auto mode
       --gate-host <addr>   Address the gate binds (default: 0.0.0.0)
-      --gate-quiet <secs>  Seconds with no requests before the GPU goes back to mining (default: 60)
       --no-report          Do not publish live status to the public network board
       --no-serve           Do not serve inference jobs for the LLMJob network
       --no-update          Do not auto-update the CLI to a newer release on start
@@ -1335,9 +1357,8 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-mem-clock auto  # other 
 - **`--mine-mem-clock <MHz>` locks at once, with no trial,** on every mining
   card, a 5090 included, whatever is remembered for it. Use it on a card you
   have measured, or on a rig whose mining runs are all shorter than the five
-  minutes a trial takes (demand-driven `auto` that serves often): a run that
-  ends before its trial does leaves no answer, so such a rig would start a
-  trial every time and never finish one.
+  minutes a trial takes: a run that ends before its trial does leaves no
+  answer, so such a rig would start a trial every time and never finish one.
 - **`--mine-mem-clock auto` runs the same trial on more cards.** It covers RTX
   40 cards (tried at 5001 MHz) and every RTX 50 card (tried at 7001 MHz). On an
   RTX 4090, 5001 MHz measured +0.8% at a 450 W limit and +1.3 to +1.7% at 300
@@ -1364,8 +1385,7 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-mem-clock auto  # other 
   the log says so.
 - **Skipped while an LLM co-runs.** `llama-server` is memory-bandwidth-bound, so
   a card that serves a model alongside mining keeps the driver's clock: no lock
-  and no trial. Demand mode releases the lock, and ends a trial, before the
-  model starts, so it keeps the default.
+  and no trial.
 - **Needs root.** Setting clocks does, so either run the CLI as root or give its
   user a sudoers rule for `nvidia-smi`. The CLI calls it through `sudo -n`, which
   never waits for a password. The desktop app needs the same: root or that rule
@@ -1379,7 +1399,7 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-mem-clock auto  # other 
   ```
 
 - **Released whenever the miner stops**, before anything else happens: on
-  shutdown, and in demand-driven `auto` before the LLM starts. The desktop app
+  shutdown. The desktop app
   also releases it the moment START LLM joins a running miner, before the model
   loads. LLM decode is memory-bandwidth-bound, so a model is never served from a
   locked card. When `auto` co-runs the LLM with the miner, neither the default
@@ -1454,9 +1474,8 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-core-offset auto --mine-
   offset trial starts when it has its answer, so the two never overlap. A lock
   the first one kept stays in place.
 - **Never while an LLM shares the card.** When `auto` co-runs the LLM with the
-  miner the request is dropped, and the log says so. Demand mode puts the card
-  back at offset 0 before the model starts, and the desktop app does the same
-  the moment START LLM joins a running miner. Nothing checks what a model
+  miner the request is dropped, and the log says so. The desktop app puts the
+  card back at offset 0 the moment START LLM joins a running miner. Nothing checks what a model
   computes, so a model is never served from a card with an offset.
 - **Needs root, or administrator rights on Windows.** The call goes to NVML
   from the miner itself, not through `nvidia-smi`, so a sudoers rule for

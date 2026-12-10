@@ -369,10 +369,16 @@ bool is_bmg(const sycl::device &) { return false; }
 // with no share rejected; launch_fold runs xmx8r when the work-group is not 8 windows).
 int auto_fold(int sg, bool bmg) { return sg == 16 ? (bmg ? kXmx16F : kXmx16) : sg == 8 ? kXmx8W : kDot; }
 
-// The fold for this context: PEARL_SYCL_FOLD, or by default the hardware DPAS
-// where this binary has it for the device's architecture, else the plain fold.
-bool pick_fold(Ctx *ctx, char *err, size_t err_len) {
-  const std::string want = env_str("PEARL_SYCL_FOLD", "auto");
+// What the create running on this thread was asked for by pearl_host_create_fold: a fold name ("" for none) and
+// xmx8w's set stream (-1 for none). Empty for every other create.
+thread_local std::string t_fold;
+thread_local int t_seqp = -1;
+
+// The fold for this context: the opener's (`asked`: the miner's next fold after a wrong hit, see
+// pearl_host_create_fold), else PEARL_SYCL_FOLD, or by default the hardware DPAS where this binary has it for the
+// device's architecture, else the plain fold.
+bool pick_fold(Ctx *ctx, const char *asked, char *err, size_t err_len) {
+  const std::string want = asked && *asked ? std::string(asked) : env_str("PEARL_SYCL_FOLD", "auto");
   const int sg = xmx_sg(ctx->dev);
   if (want == "auto") {
     // auto_fold. PEARL_SYCL_FOLD=xmx16 or xmx8r is the way back.
@@ -1055,7 +1061,7 @@ extern "C" void *pearl_host_create_checked(const PearlProfile *profile, bool che
     pearl_host_destroy(ctx);
     return nullptr;
   }
-  if (!pick_fold(ctx, err, err_len)) {
+  if (!pick_fold(ctx, t_fold.c_str(), err, err_len)) {
     pearl_host_destroy(ctx);
     return nullptr;
   }
@@ -1092,7 +1098,9 @@ extern "C" void *pearl_host_create_checked(const PearlProfile *profile, bool che
   // picks it (seqp_default).
   {
     const std::string s = env_str("PEARL_SYCL_SEQP", "");
-    if (s == "0" || s == "1" || s == "2") {
+    if (t_seqp >= 0 && t_seqp <= 2) {
+      ctx->seqp = t_seqp;
+    } else if (s == "0" || s == "1" || s == "2") {
       ctx->seqp = s[0] - '0';
     } else {
       std::string drv;
@@ -1257,12 +1265,29 @@ extern "C" void *pearl_host_create_checked(const PearlProfile *profile, bool che
                   + (!namedXmx ? "" : ctx->xmxHw ? ", hardware DPAS" : ", DPAS reference code")
                   + ", col_batch " + std::to_string(ctx->colBatch) + ", band " + std::to_string(ctx->band)
                   + " row windows, k " + std::to_string(k) + (ctx->isGpu ? "" : ", SYCL CPU device")
-                  + (ctx->dutyPct < 100 ? ", duty " + std::to_string(ctx->dutyPct) + "%" : "");
+                  + (ctx->dutyPct < 100 ? ", duty " + std::to_string(ctx->dutyPct) + "%" : "")
+                  // The miner reads this to know the set stream is on, and turns it off first after a wrong hit.
+                  + (ctx->fold == kXmx8W && ctx->xmxHw && ctx->seqp && ctx->dutyPct >= 100 ? ", set stream " + std::to_string(ctx->seqp) : "");
   if (getenv("PEARL_SYCL_VERBOSE"))
     fprintf(stderr, "[pearl-sycl] %s: fold %s%s, col_batch %u, band %u row windows\n",
             ctx->deviceName.c_str(), fold_label(ctx->fold), ctx->xmxHw ? " (hardware)" : "",
             ctx->colBatch, ctx->band);
   if (untested) *untested = ctx->untested;
+  return ctx;
+}
+
+// pearl_host_create_checked with the opener's choice of fold and of xmx8w's set stream, which win over
+// PEARL_SYCL_FOLD and PEARL_SYCL_SEQP: `fold` is one of PEARL_SYCL_FOLD's names (null or "" for none), `seqp` 0, 1
+// or 2 (anything else for none). The miner uses it to open a card again on a safer fold after a hit came out wrong
+// (main/pearlMiner.js, _intelFallback). It is per card, where the variables would change every card's. The ask
+// is held for this thread's one create (t_fold, t_seqp) and cleared after it.
+extern "C" void *pearl_host_create_fold(const PearlProfile *profile, bool check_hits, bool *untested,
+                                        const char *fold, int seqp, char *err, size_t err_len) {
+  t_fold = fold ? fold : "";
+  t_seqp = seqp;
+  void *ctx = pearl_host_create_checked(profile, check_hits, untested, err, err_len);
+  t_fold.clear();
+  t_seqp = -1;
   return ctx;
 }
 
@@ -1434,6 +1459,8 @@ extern "C" void pearl_host_shape_name(void *, int, char *buf, size_t len) {
   if (buf && len) snprintf(buf, len, "none");
 }
 extern "C" bool pearl_host_set_shape(void *, int) { return false; }
+// RTX 40's two rotation-fold loops are the CUDA host's: nothing to pick here.
+extern "C" int pearl_host_rule_forms(void *) { return 0; }
 
 // ---------------------------------------------------------------------------
 // For the check and bench tool (pearl_sycl_check.cpp), not for the addon.

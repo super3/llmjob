@@ -27,7 +27,7 @@
 // The answer is remembered for a week a card (remember, recall), as the RTX 30
 // launch shape is (shared/shapePick): a trial on every start cost a card where
 // the lock pays half of its first five minutes each time, and a rig whose
-// mining runs are short (demand mode, a service that restarts) never got to
+// mining runs are short (a service that restarts) never got to
 // keep the lock at all. Only a real comparison is remembered. A trial that
 // could not run or finish has no answer, and the next start tries again.
 

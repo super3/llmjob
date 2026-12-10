@@ -59,6 +59,11 @@
 // shows as two hosts, one under each address, each in its own unit. The
 // machine's Monero hashrate rides on the Pearl rows only, so the board counts
 // it once.
+//
+// `host` also carries the machine's compute mode and its local LLM's state:
+// { mode, llm } from shared/llmGuard's llmState: the owner's mode (auto, llm,
+// mine) and one short code for what the LLM is doing (on, off, vram, cpu,
+// error). The detailed reason stays in the log and the HiveOS stats.
 function buildMinerReports(settings, snap, gpuVram, version, serving, host) {
   const s = settings || {};
   const n = snap || {};
@@ -78,6 +83,8 @@ function buildMinerReports(settings, snap, gpuVram, version, serving, host) {
     ramUsedMb: numOrNull(h.ramUsedMb),
     ramTotalMb: numOrNull(h.ramTotalMb),
     xmrHashrate: numOrNull(h.xmrHashrate),
+    mode: strOrNull(h.mode),
+    llm: strOrNull(h.llm),
   };
   if (quantus) base.coin = 'quantus';
 
@@ -176,6 +183,11 @@ function numOrNull(v) {
   return Number.isFinite(x) ? x : null;
 }
 
+// A non-empty string, or null.
+function strOrNull(v) {
+  return typeof v === 'string' && v ? v : null;
+}
+
 const { DEFAULTS } = require('./config');
 
 const MB = 1024 * 1024;
@@ -232,13 +244,15 @@ function hostStats(os, cpu, proc) {
 //   serving(cards)  the `serving` tag, given every card nvidia-smi lists
 //   host()      hostStats, read at each report: the CPU miner starts and stops
 //               on its own
+//   llm()       optional: the mode and LLM state (shared/llmGuard llmState),
+//               read at each report, which ride with host()
 //   post(row)   probe.postMinerReport
 // Resolves when every row is posted.
-async function reportToBoard({ settings, version, snapshot, boardGpus, indices, serving, host, post }) {
+async function reportToBoard({ settings, version, snapshot, boardGpus, indices, serving, host, llm, post }) {
   const snap = snapshot();
   const all = await boardGpus();
   const gpuVram = indices ? all.filter((v) => indices.includes(Number(v.index))) : all;
-  return Promise.all(buildMinerReports(settings, snap, gpuVram, version, serving(all), host()).map(post));
+  return Promise.all(buildMinerReports(settings, snap, gpuVram, version, serving(all), Object.assign({}, host(), llm ? llm() : null)).map(post));
 }
 
 module.exports = { buildMinerReports, hostStats, readRamMb, reportToBoard };

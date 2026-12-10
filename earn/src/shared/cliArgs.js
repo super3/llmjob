@@ -48,12 +48,14 @@ const ALIASES = {
   '-v': '--version',
 };
 
-// Options that consume a following value.
+// Options that consume a following value. --gate-quiet set how long the old
+// demand mode waited before mining again. That mode is gone, so the flag is
+// read and ignored, which keeps a flight sheet that still passes it starting.
 const VALUE_FLAGS = new Set([
   '--address', '--mdl', '--region', '--pool', '--hive-pool-url', '--worker',
   '--gpu', '--gpu-index', '--core', '--gpu-wait',
   '--stats-file',
-  '--mode', '--llm-binary', '--llm-model', '--llm-max-instances', '--gate-port', '--gate-host',
+  '--mode', '--llm-binary', '--llm-model', '--model-dir', '--llm-max-instances', '--llm-port', '--gate-port', '--gate-host',
   '--gate-quiet', '--mine-mem-clock', '--mine-core-offset',
   '--xmr-address', '--xmr-pool', '--cpu-threads', '--cpu-priority',
   '--coin', '--quantus-address', '--quantus-pool', '--card-coin',
@@ -89,17 +91,22 @@ const USAGE = [
   '                           — use this to skip that or point at your own build.',
   '      --llm-model <path>   Path to a GGUF model file (default: download the',
   '                           bundled small model on first run)',
+  '      --model-dir <path>   Folder for downloaded models (default:',
+  '                           $LLMJOB_MODEL_DIR, else .local/share/llmjob-earn/llm',
+  '                           in your user\'s home, even when HOME points',
+  '                           elsewhere)',
   '      --gate-port <port>   Port the LLM gate serves on (default: 8000). The gate',
   '                           runs whenever a local LLM does: in llm mode and',
   '                           in auto mode.',
-  '      --gate-quiet <secs>  Seconds of no requests before the GPU goes back to',
-  '                           mining (default: 60). Raise it for agent workloads:',
-  '                           a release drops the prompt cache, so the next turn',
-  '                           re-prefills the whole context.',
   '      --gate-host <addr>   Address the gate binds (default: 0.0.0.0, every',
   '                           interface). Set 127.0.0.1 to keep it to this box.',
   '      --llm-max-instances <n>  Cap how many llama-servers run (default: one per',
   '                           eligible GPU, itself capped by free system RAM)',
+  '      --llm-port <port>    Port the local llama-server listens on, kept even',
+  '                           when taken (default: the first free port from',
+  '                           8080, moving on if it turns out taken). More',
+  '                           llama-servers take the ports after it. Set a',
+  '                           different one for each CLI run on the same box.',
   '      --mine-mem-clock <MHz>  Lock each mining GPU\'s memory clock to <MHz>',
   '                           while it mines, with no trial. Default: an RTX',
   '                           5090 tries 7001 for five minutes and keeps it',
@@ -254,14 +261,14 @@ function oneOf(flag, raw, choices, errors, { lower = false, shown = raw }) {
   return null;
 }
 
-// A number: whole unless `integer` is false, from `min` up to `max`. Empty is
+// A whole number from `min` up to `max`. Empty is
 // refused, not read as 0: Number('') is 0, and a cleared setting must not
-// quietly mean 0 (for --gate-port, a random port no client knows; for
-// --gate-quiet, "never release the card"). `rule` is the error's reason.
-function num(flag, raw, errors, { integer = true, min, max = Infinity, rule }) {
+// quietly mean 0 (for --gate-port, a random port no client knows). `rule` is
+// the error's reason.
+function num(flag, raw, errors, { min, max = Infinity, rule }) {
   const text = String(raw).trim();
   const n = text === '' ? NaN : Number(text);
-  if ((integer ? Number.isInteger(n) : Number.isFinite(n)) && n >= min && n <= max) return n;
+  if (Number.isInteger(n) && n >= min && n <= max) return n;
   errors.push('invalid ' + flag + ': ' + raw + ' (' + rule + ')');
   return null;
 }
@@ -503,19 +510,11 @@ function buildSettings(opts, errors, report, update, serve) {
   const statsFile = opts['--stats-file'] != null ? String(opts['--stats-file']) : null;
   const llmBinary = opts['--llm-binary'] != null ? String(opts['--llm-binary']) : null;
   const llmModel = opts['--llm-model'] != null ? String(opts['--llm-model']) : null;
+  const modelDir = opts['--model-dir'] != null ? String(opts['--model-dir']) : null;
 
   // 0 asks the OS to pick a port (the tests use it).
   const gatePort = opts['--gate-port'] != null
     ? num('--gate-port', opts['--gate-port'], errors, { min: 0, max: 65535, rule: 'must be 0-65535' }) : null;
-  // Seconds in, milliseconds out: the flag is in the unit an operator thinks in,
-  // the gate is in the unit it compares against. 0 is allowed and means "never
-  // release", which is what a rig dedicated to inference wants.
-  let gateQuietMs = null;
-  if (opts['--gate-quiet'] != null) {
-    const secs = num('--gate-quiet', opts['--gate-quiet'], errors,
-      { integer: false, min: 0, rule: 'must be 0 or more seconds' });
-    if (secs !== null) gateQuietMs = secs === 0 ? Infinity : Math.round(secs * 1000);
-  }
   // Empty string is rejected rather than silently meaning "all interfaces":
   // `--gate-host ""` reading as 0.0.0.0 would be the opposite of what someone
   // clearing the setting expects.
@@ -558,6 +557,12 @@ function buildSettings(opts, errors, report, update, serve) {
     ? num('--llm-max-instances', opts['--llm-max-instances'], errors, { min: 1, rule: 'must be a positive integer' })
     : null;
 
+  // The llama-server port, pinned: the fleet uses it as is and never moves off
+  // it (llmFleet's pinPort). 0 is refused, unlike --gate-port: an OS-picked
+  // port cannot be pinned, since nothing would know where the server went.
+  const llmPort = opts['--llm-port'] != null
+    ? num('--llm-port', opts['--llm-port'], errors, { min: 1, max: 65535, rule: 'must be 1-65535' }) : null;
+
   // Which knobs the user set explicitly. The CLI auto-detects the ones left
   // unset (fastest region; a per-host worker name), so
   // it needs to tell an explicit `--region us2` / `--worker rig01` from the
@@ -571,7 +576,7 @@ function buildSettings(opts, errors, report, update, serve) {
     address, mdlAddress, region, legacyRegion, endpoint: pool, endpointFrom, poolUrl, worker, gpu, gpuIndices, core, gpuWait, statsFile, xmrAddress, xmrEndpoint, cpuThreads, cpuPriority,
     coin, quantusAddress, quantusEndpoint, quantusEndpointFrom, cardCoins,
     nebAddress, nebEndpoint, nebDataset, nebCards, nebSwap,
-    mode, llmBinary, llmModel, llmMaxInstances, gatePort, gateHost, gateQuietMs, mineMemClockMhz, mineCoreOffset,
+    mode, llmBinary, llmModel, modelDir, llmMaxInstances, llmPort, gatePort, gateHost, mineMemClockMhz, mineCoreOffset,
     rotationFold,
     report, update, serve: serve !== false, regionProvided, gpuProvided, workerProvided, modeProvided,
     warnings,

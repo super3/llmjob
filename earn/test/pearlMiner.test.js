@@ -1675,6 +1675,26 @@ describe('PearlMiner — a core that fails mid-run', () => {
     expect(b.m.createCore).toHaveBeenCalledTimes(1);
   });
 
+  // AMD's reopen error isn't the fault itself: ROCm refuses every later HIP call in the process and the core
+  // says so (Jesster's RX 9070 XT after a driver reset, 9 Dec). That also asks the shell for a new process.
+  test('an AMD card whose process lost HIP asks the shell for a new process', () => {
+    const b = rig();
+    b.m.relaunch = jest.fn(() => true);
+    b.m.start({ ...settings, gpus: GPUS });
+    b.sock.emit('connect');
+    b.m.createCore = jest.fn(() => {
+      throw new Error('HIP stopped working in this process (unspecified launch failure): after a GPU error ROCm '
+        + 'refuses every later call; restart the miner');
+    });
+    b.made[0].emit('error', new Error('GPU 0: unspecified launch failure'));
+    jest.advanceTimersByTime(RESTART_MS);
+    expect(b.m.relaunch).toHaveBeenCalledWith({
+      device: { index: 0, name: 'NVIDIA GeForce RTX 5090' }, fault: 'unspecified launch failure',
+    });
+    expect(b.events.stopped).toEqual([{ failed: true }]);
+    expect(b.m.isRunning()).toBe(false);
+  });
+
   // A shell that says no (too many new processes this hour, or a CLI nothing would start again) leaves the
   // card to its restarts; a restart that fails some other way never asks.
   test('without a new process, or with another error, the card keeps its restarts', () => {
@@ -3098,14 +3118,18 @@ describe('PearlMiner — checking the hits of an untested card', () => {
 
   // Cards as [{ index, untested, fold }]; an `untested` left out is a core that does not say (an older one).
   // With `gpus: false` the rig has no card list and its one core names no card. A card's `mem` is the memory
-  // its core reports, { memTotalMb, memUsedMb }; left out, the core reports none.
+  // its core reports, { memTotalMb, memUsedMb }; left out, the core reports none. A card's `foldFor(o)` gives
+  // its fold's description from the options it was opened with, as the Intel core's follows `fold`; its `fail`,
+  // when set, is thrown by the next open.
   function rig(cards, { gpus = true } = {}) {
     const sock = makeSocket();
     const made = [];
     const createCore = jest.fn((profile, o) => {
       const card = gpus ? cards.find((c) => c.index === o.deviceIndex) : cards[0];
+      if (card.fail) throw card.fail;
       const c = makeCore();
-      if (gpus) c.device = { index: card.index, name: 'Radeon ' + card.index, fold: card.fold, ...card.mem };
+      const fold = card.foldFor ? card.foldFor(o) : card.fold;
+      if (gpus) c.device = { index: card.index, name: 'Radeon ' + card.index, fold, ...card.mem };
       if (card.untested !== undefined) c.untested = card.untested;
       made.push({ core: c, card });
       return c;
@@ -3240,12 +3264,129 @@ describe('PearlMiner — checking the hits of an untested card', () => {
   // memory, as its core reports it").
   test('a card stopped for a wrong hit reads 0 used, when its core reports its memory', () => {
     const mem = { memTotalMb: 8128, memUsedMb: 1536 };
-    const r = rig([{ index: 0, untested: true, fold: 'xmx8', mem }, { index: 1, untested: true, fold: 'xmx8', mem }]);
+    const r = rig([{ index: 0, untested: true, fold: 'dot', mem }, { index: 1, untested: true, fold: 'dot', mem }]);
     const ticks = [];
     r.m.on('hashrate', (th, d) => ticks.push([th, d]));
     r.core(0).emit('hit', WRONG);
     expect(ticks).toEqual([[0, { index: 0, name: 'Radeon 0', memTotalMb: 8128, memUsedMb: 0 }]]);
     r.m.stop();
+  });
+
+  // An Intel card whose hit comes out wrong falls back to the next fold down, with each hit still checked, and
+  // goes off only when dot, the last, is wrong too. NEC's six A750s on HiveOS all went off within a minute on
+  // xmx8w, which had been right on that rig in November.
+  describe('an Intel card falls back to a safer fold after a wrong hit', () => {
+    const DESC = {
+      xmx8w: 'xmx8w (split DPAS 8x8x32, sub-group 8, 32 by 32 a sub-group), hardware DPAS, col_batch 1024, band 32 '
+        + 'row windows, k 2048',
+      xmx8r: 'xmx8r (ring), hardware DPAS',
+      xmx8f: 'xmx8f (fragments), hardware DPAS',
+      xmx8: 'xmx8 (DPAS 8x8x32, sub-group 8), hardware DPAS',
+      xmx16f: 'xmx16f (DPAS 8x16x32, sub-group 16), hardware DPAS',
+      xmx16: 'xmx16 (DPAS 8x16x32, sub-group 16), hardware DPAS',
+      dot: 'dot (int8 dot products, local memory)',
+    };
+    // The Intel host: `auto` (no fold asked) is `first`; xmx8w has the set stream on unless seqp 0 was asked.
+    const intel = (first, stream = 1) => (o) => {
+      const f = o.fold || first;
+      return DESC[f] + (f === 'xmx8w' && o.seqp !== 0 && stream ? ', set stream ' + stream : '');
+    };
+    const card = (where) => 'GPU 0 (Radeon 0) · Intel ' + where + ' fold';
+    const fellBack = (where, to) => card(where) + ': a hit came out wrong (jackpot hash mismatch (fold/transcript)). '
+      + 'No share was sent. Opening this card again on ' + to + ', which is slower but simpler; each of its hits is '
+      + 'still checked';
+    const asked = (r) => r.createCore.mock.calls.filter((c) => c[1].deviceIndex === 0)
+      .map((c) => [c[1].fold, c[1].seqp]);
+
+    test('on Alchemist: the set stream off, then xmx8r, xmx8f, xmx8 and dot, and off after dot', () => {
+      const r = rig([{ index: 0, untested: true, foldFor: intel('xmx8w') }, { index: 1, untested: false }]);
+      const first = r.core(0);
+      first.emit('hit', WRONG);
+      expect(first.stop).toHaveBeenCalledTimes(1);
+      expect(r.lines('warn')).toEqual([fellBack('xmx8w', 'the split fold (xmx8w) with its set stream off')]);
+      // A hit still on its way from the old core is dropped, right or wrong; the new core has the job.
+      first.emit('hit', GOOD);
+      first.emit('hit', WRONG);
+      expect(r.submits()).toEqual([]);
+      expect(r.lines('warn')).toHaveLength(1);
+      expect(r.core(0).setJob).toHaveBeenCalledTimes(1);
+      // Its first right hit is said again, naming the fold it is on now, and sent.
+      r.core(0).emit('hit', GOOD);
+      expect(r.submits()).toHaveLength(1);
+      expect(r.lines()).toContain(said(card('xmx8w')));
+      for (const [from, to] of [['xmx8w', 'the ring fold (xmx8r)'], ['xmx8r', 'the fragment fold (xmx8f)'],
+        ['xmx8f', 'the first XMX fold (xmx8)'], ['xmx8', 'the plain fold (dot), which does not use the matrix engines']]) {
+        r.core(0).emit('hit', WRONG);
+        expect(r.lines('warn').pop()).toBe(fellBack(from, to));
+      }
+      expect(asked(r)).toEqual([[undefined, undefined], ['xmx8w', 0], ['xmx8r', undefined], ['xmx8f', undefined],
+        ['xmx8', undefined], ['dot', undefined]]);
+      expect(r.lines('error')).toEqual([]);
+      r.core(0).emit('hit', WRONG);
+      expect(r.lines('error')).toEqual([card('dot') + ': a hit came out wrong (jackpot hash mismatch '
+        + '(fold/transcript)). No share was sent, and this card is off for the rest of this run. This kind of card '
+        + 'has not mined in a release yet: please report this line (earn/native/sycl/README.md, "Untested cards").']);
+      expect(r.m.cores.map((c) => c.device.index)).toEqual([1]);
+      jest.advanceTimersByTime(60 * 1000);
+      expect(asked(r)).toHaveLength(6);
+      r.m.stop();
+    });
+
+    test('xmx8w with its set stream already off goes straight to xmx8r; so does 24.x\'s form (stream 2) first', () => {
+      const off = rig([{ index: 0, untested: true, foldFor: intel('xmx8w', 0) }]);
+      off.core(0).emit('hit', WRONG);
+      expect(off.lines('warn')).toEqual([fellBack('xmx8w', 'the ring fold (xmx8r)')]);
+      off.m.stop();
+      const s2 = rig([{ index: 0, untested: true, foldFor: intel('xmx8w', 2) }]);
+      s2.core(0).emit('hit', WRONG);
+      expect(s2.lines('warn')).toEqual([fellBack('xmx8w', 'the split fold (xmx8w) with its set stream off')]);
+      s2.m.stop();
+    });
+
+    test('on Battlemage: xmx16f, then xmx16, then dot', () => {
+      const r = rig([{ index: 0, untested: true, foldFor: intel('xmx16f') }]);
+      r.core(0).emit('hit', WRONG);
+      r.core(0).emit('hit', WRONG);
+      expect(r.lines('warn')).toEqual([fellBack('xmx16f', 'the first XMX fold (xmx16)'),
+        fellBack('xmx16', 'the plain fold (dot), which does not use the matrix engines')]);
+      expect(asked(r)).toEqual([[undefined, undefined], ['xmx16', undefined], ['dot', undefined]]);
+      expect(r.m.isRunning()).toBe(true);
+      r.m.stop();
+    });
+
+    // An Intel core from before `fold` could be asked for opens on its own fold every time. The chain follows
+    // what was asked, so it still ends.
+    test('a core that ignores the fold it is asked for still walks the chain to the end', () => {
+      const r = rig([{ index: 0, untested: true, fold: DESC.xmx8r }]);
+      for (let i = 0; i < 3; i++) r.core(0).emit('hit', WRONG);
+      expect(r.lines('warn')).toEqual([fellBack('xmx8r', 'the fragment fold (xmx8f)'),
+        fellBack('xmx8r', 'the first XMX fold (xmx8)'),
+        fellBack('xmx8r', 'the plain fold (dot), which does not use the matrix engines')]);
+      r.core(0).emit('hit', WRONG);
+      expect(r.ev.stopped).toEqual([{ failed: true }]);
+    });
+
+    test('a paused card falls back when it resumes, and one that will not open waits for its restart', () => {
+      const cards = [{ index: 0, untested: true, foldFor: intel('xmx8w', 0) }, { index: 1, untested: false }];
+      const r = rig(cards);
+      const old = r.core(0);
+      r.m.pauseCards([0]);
+      old.emit('hit', WRONG);
+      expect(r.lines('warn')).toEqual([fellBack('xmx8w', 'the ring fold (xmx8r)')]);
+      expect(asked(r)).toHaveLength(1);
+      r.m.resumeCards([0]);
+      expect(asked(r).pop()).toEqual(['xmx8r', undefined]);
+      cards[0].fail = new Error('out of device memory');
+      r.core(0).emit('hit', WRONG);
+      expect(r.lines('error')).toEqual(['could not open GPU 0 (Radeon 0) again on the fragment fold (xmx8f): '
+        + 'out of device memory']);
+      expect(r.m.cores.map((c) => c.device.index)).toEqual([1]);
+      cards[0].fail = null;
+      jest.advanceTimersByTime(10);
+      expect(asked(r).pop()).toEqual(['xmx8f', undefined]);
+      expect(r.m.cores.map((c) => c.device.index)).toEqual([1, 0]);
+      r.m.stop();
+    });
   });
 
   test('a wrong hit from a paused card\'s stopped core keeps the card from coming back', () => {

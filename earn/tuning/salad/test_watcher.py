@@ -3190,6 +3190,7 @@ class TestRound(Base):
                                                                "lastShare": int(T0) + 400, "hashes": str(2 ** 22)}]}))
         g["created"] = T0 - 3600
         self.clock[0] = T0 + 500
+        w.save(w.CFG, dict(w.load(w.CFG, {}), log_every_s=0))   # read every round, so the second reads the same lines
         self.x.round()
         self.x.round()  # the same log lines again are not counted twice
         self.assertAlmostEqual(g["prl"], 398 / 60 * USD_TH_HR / PRICE)
@@ -3250,6 +3251,7 @@ class TestRound(Base):
                               "time": w.iso(tm), "resource": {"labels": {"container_group_name": "biz-rtx4080",
                                                                          "machine_id": "m1"}}}
         lines = [line(T0 - 30, 1)]
+        self.x.cfg["log_every_s"] = 0
         self.http.on("POST", "/log-entries", lambda b: (200, {"items": [
             x for x in lines if w.parse_iso(b["start_time"]) <= w.parse_iso(x["time"]) <= w.parse_iso(b["end_time"])]}))
         self.assertEqual(len(self.x.logs([g])), 1)
@@ -3257,6 +3259,47 @@ class TestRound(Base):
         lines.append(line(T0 - 240, 2))                    # stamped 4 min before the last read, arriving only now
         got = self.x.logs([g])
         self.assertEqual([x[0] for x in got], [T0 - 240])  # read now, and the line read before isn't counted again
+
+    def test_logs_are_read_every_two_minutes_at_most(self):
+        # Salad's daily log query limit (2 December): 3,000 an org. A read a minute with 20 boxes went past it.
+        g = self.group()
+        self.x.logs([g])
+        n = len(self.http.made("POST", "/log-entries"))
+        self.clock[0] += 60
+        self.assertEqual(self.x.logs([g]), [])
+        self.assertEqual(len(self.http.made("POST", "/log-entries")), n)   # too soon: no query
+        self.clock[0] += 60
+        self.x.logs([g])
+        self.assertEqual(len(self.http.made("POST", "/log-entries")), 2 * n)
+
+    def test_a_failed_read_waits_its_turn_too(self):
+        g = self.group()
+        self.http.on("POST", "/log-entries", (429, {}))
+        self.x.logs([g])
+        n = len(self.http.made("POST", "/log-entries"))
+        self.clock[0] += 60
+        self.x.logs([g])
+        self.assertEqual(len(self.http.made("POST", "/log-entries")), n)   # no retry a minute later past the limit
+
+    def test_a_busy_window_is_cut_up_front_so_no_full_answer_is_thrown_away(self):
+        g = self.group()
+        g["created"] = T0 - 3600
+        lab = {"labels": {"container_group_name": "biz-rtx4080", "machine_id": "m1"}}
+        lines = [{"text_log": f"[mining g0] {i} 199.0 TH/s · {i} accepted · 0 rejected · up 1h", "time": w.iso(T0 - 1800 + 3 * i),
+                  "resource": lab} for i in range(1200)]   # 20 boxes' worth: a line every 3 s
+        def page(b):
+            start, end = w.parse_iso(b["start_time"]), w.parse_iso(b["end_time"])
+            return 200, {"items": [x for x in lines if start <= w.parse_iso(x["time"]) <= end][-b["page_size"]:]}
+        self.http.on("POST", "/log-entries", page)
+        self.x.logs([g])                                     # the first read learns the rate
+        self.clock[0] += 120
+        lines += [dict(lines[-1], text_log=f"new {i}", time=w.iso(T0 + 3 * i)) for i in range(1, 41)]
+        made = len(self.http.made("POST", "/log-entries"))
+        got = self.x.logs([g])
+        self.assertEqual(len([x for x in got if x[3].startswith("new")]), 40)
+        calls = self.http.made("POST", "/log-entries")[made:]
+        # 7 min at a line every 3 s is 140 lines in each org: 2 pieces under 100, read once each, in both orgs.
+        self.assertLessEqual(len(calls), 4)
 
     def test_a_failed_read_is_tried_again_next_round(self):
         g = self.group()
@@ -5416,6 +5459,42 @@ class TestGemma(Base):
             again = "119.0 TH/s · 23 accepted · 0 rejected · up 0h 33m"
             self.assertEqual(line("mining resumed on GPU 0\n⛏  " + again + "\n"), "[mining g0] 02:30:00 " + again)
 
+    @needs_sh
+    def test_the_box_echoes_where_the_llm_runs_once_each_time_it_changes(self):
+        # 22 November: the CLI (v0.8.0 on) prints "LLM device: ..." after the 12 [minerlog] lines box.sh echoes, so
+        # the box echoes the newest one each minute as [llm gN], but only when it differs from the last it echoed.
+        out = self.sed(w.cmd_for("biz-rtx4080", "prl1abc", "v0.8.0", llm=True), self.BOX)
+        import subprocess, tempfile
+        loop = out.split("\n", 1)[1].replace("$(now)", "02:30:00")
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "g0.log")
+            def llm(text):
+                with open(log, "a", encoding="utf-8", newline="") as f:
+                    f.write(text)
+                out = subprocess.run(["bash", "-c", loop], env={"D": d, "g": "0", "PATH": os.environ["PATH"]},
+                                     capture_output=True, encoding="utf-8").stdout
+                return [l for l in out.splitlines() if l.startswith("[llm")]
+            self.assertEqual(llm("⛏  121.0 TH/s · 22 accepted · 0 rejected · up 0h 31m\n"), [])   # none yet
+            cuda = "LLM device: CUDA0 (NVIDIA GeForce RTX 3060) for GPU 0"
+            self.assertEqual(llm(cuda + "\r\n"), ["[llm g0] " + cuda])
+            self.assertEqual(llm("⛏  121.0 TH/s · 23 accepted · 0 rejected · up 0h 32m\n"), [])  # the same: not again
+            cpu = "LLM device: CPU (llama-server lists no GPU) " + "x" * 200
+            self.assertEqual(llm(cpu + "\n"), ["[llm g0] " + cpu[:160]])                          # changed, cut to 160
+        self.assertNotIn("[llm g$g]", w.cmd_for("biz-rtx4080", "prl1abc", "v0.8.0"))
+
+    def test_a_round_logs_the_boxs_llm_device_line(self):
+        self.x.cfg["search"] = False
+        self.group()
+        self.http.on("GET", "/containers/biz-rtx4080", (200, {"current_state": {"status": "running"}}))
+        self.http.on("GET", "/instances", (200, {"instances": [{"id": "i1", "machine_id": "m1", "state": "running"}]}))
+        self.http.on("POST", "/log-entries", (200, {"items": [
+            {"text_log": "[llm g0] LLM device: CUDA0 (NVIDIA GeForce RTX 3060) for GPU 0", "time": "2027-01-15T08:07:00Z",
+             "resource": {"labels": {"container_group_name": "biz-rtx4080", "machine_id": "m1"}}}]}))
+        self.clock[0] = T0 + 500
+        self.x.round()
+        self.assertIn("LOG biz-rtx4080 PC m1: [llm g0] LLM device: CUDA0 (NVIDIA GeForce RTX 3060) for GPU 0",
+                      self.events())
+
     def test_without_it_the_command_is_unchanged(self):
         for args in (("v0.6.0",), ("v0.6.0", XMR), ("v0.6.1", XMR, 0, "prl-us.kryptex.network:7048")):
             self.assertEqual(w.cmd_for("biz-rtx4080", "prl1abc", *args), w.cmd_for("biz-rtx4080", "prl1abc", *args, llm=False)
@@ -5567,6 +5646,7 @@ class TestGemma(Base):
                  {"text_log": "[mining g0] 08:07:00 paused for a prompt", "time": "2027-01-15T08:07:00Z", "resource": lab}]
         self.http.on("POST", "/log-entries", (200, {"items": items}))
         self.clock[0] = T0 + 500
+        w.save(w.CFG, dict(w.load(w.CFG, {}), log_every_s=0))   # round() re-reads config.json
         self.x.round()
         self.assertEqual((g["pause_since"], g["paused_t"]), (T0 + 360, T0 + 420))
         self.assertEqual(self.events().count("PAUSED biz-rtx4080: mining stopped on PC m1 while Gemma answers a prompt"), 1)

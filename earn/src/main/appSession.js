@@ -11,7 +11,6 @@ const { app, powerMonitor } = require('electron');
 const { ctx, share, late } = require('./appContext');
 const { initStats, snapshot } = require('../shared/miningStats');
 const { LLM } = require('../shared/config');
-const { requiredFreeMb } = require('../shared/vram');
 const { resolvePlan, DEFAULT_MODE } = require('../shared/llmMode');
 const { minerSupported, minerUnsupportedNote } = require('../shared/platform');
 const { isValidAddress, kryptexAccountNote } = require('../shared/address');
@@ -30,8 +29,6 @@ const haltMiner = late('haltMiner');
 const stopMining = late('stopMining');
 const startLlm = late('startLlm');
 const stopLlm = late('stopLlm');
-const llmReplan = late('llmReplan');
-const stopLlmForReplan = late('stopLlmForReplan');
 const syncNodeName = late('syncNodeName');
 const installWhenHidden = late('installWhenHidden');
 
@@ -122,17 +119,6 @@ async function runPlan() {
   if (kryptex) {
     send('miner:log', { level: 'warn', line: kryptex + ' Pearl mining is off until then'
       + (plan.llm ? '; the local LLM runs alone.' : '.') });
-  }
-  // A model planned without the miner, that the miner must not join (see
-  // llmReplan). It goes before the miner starts, so the two never share the
-  // card, and startLlm below plans again beside the miner. Paused or not: an
-  // idle-only pause sizes the model for the miner too.
-  const replan = plan.llm && plan.miner ? llmReplan() : null;
-  if (replan) {
-    send('miner:log', { level: 'info', line: 'restarting the local LLM: ' + ctx.servingModel.name
-      + ' was sized for the card alone, and the miner is joining it' });
-    await stopLlmForReplan(requiredFreeMb(replan, LLM.miningReserveMb), epoch);
-    if (epoch !== ctx.miningEpoch) return;
   }
   // Idle-only, while someone uses the computer: the miner waits, the LLM runs.
   // The model is still sized with the mining reserve, so mining can start

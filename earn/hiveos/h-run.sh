@@ -14,6 +14,16 @@ mkdir -p "$(dirname "$CUSTOM_LOG_BASENAME")"
 log=$CUSTOM_LOG_BASENAME.log
 
 ARGS=$(< "$CUSTOM_CONFIG_FILENAME")
+# A word of Extra config in the form PEARL_NAME=value is a setting for the
+# miner's cores, not a CLI flag: it is set in the CLI's environment and left
+# off its arguments. PEARL_SYCL_FOLD=xmx8r picks an Intel card's fold, for
+# example (earn/native/sycl/README.md, "Switches"). HiveOS has no field for
+# environment variables, so this is the way to set them from a flight sheet.
+envs=()
+args=()
+for word in $ARGS; do
+  if [[ $word =~ ^PEARL_[A-Z0-9_]+= ]]; then envs+=("$word"); else args+=("$word"); fi
+done
 # LLMJOB_HIVEOS=1 tells the CLI it runs here: it updates this whole folder
 # itself and exits, so the loop starts the new version, and it posts problems
 # to the HiveOS dashboard.
@@ -27,7 +37,7 @@ ARGS=$(< "$CUSTOM_CONFIG_FILENAME")
 # UV_THREADPOOL_SIZE: a Quantus scan holds one of libuv's pool threads a card,
 # and the default 4 left the rest of a big rig waiting. The CLI sets it too,
 # but set here it is in place before the process starts (src/shared/threadPool.js).
-LLMJOB_HIVEOS=1 UV_THREADPOOL_SIZE=${UV_THREADPOOL_SIZE:-32} ./llmjob-earn-cli-linux $ARGS 2>&1 | tee -i -a "$log"
+env LLMJOB_HIVEOS=1 UV_THREADPOOL_SIZE=${UV_THREADPOOL_SIZE:-32} "${envs[@]}" ./llmjob-earn-cli-linux "${args[@]}" 2>&1 | tee -i -a "$log"
 code=${PIPESTATUS[0]}
 
 # A version an update swapped in is on trial (.update-trial) until it hashes,
@@ -46,6 +56,10 @@ if [[ $code -ne 0 && -f .update-trial && -d $dir.prev ]]; then
     # an unknown option, so it gets the line without it.
     grep -qs -- '--hive-pool-url' "$dir.prev/h-config.sh" ||
       sed -i 's/ --hive-pool-url=[^ ]*//' "$dir.prev/$(basename "$CUSTOM_CONFIG_FILENAME")"
+    # One from before PEARL_ words were set in the environment would stop on
+    # them as unknown options, so it gets the line without them.
+    grep -qs -- 'PEARL_\[A-Z0-9_\]' "$dir.prev/h-run.sh" ||
+      sed -i 's/ PEARL_[A-Z0-9_]*=[^ ]*//g' "$dir.prev/$(basename "$CUSTOM_CONFIG_FILENAME")"
   fi
   rm -rf "$dir.failed"
   if mv "$dir" "$dir.failed"; then

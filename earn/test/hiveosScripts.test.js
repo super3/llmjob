@@ -92,10 +92,10 @@ suite('h-config.sh: wallet template', () => {
   test('the address alone: with WORKER_NAME as the worker, and updates on', () => {
     const r = config({ CUSTOM_TEMPLATE: ADDR, WORKER_NAME: 'rig7' });
     expect(r.status).toBe(0);
-    expect(r.line).toBe('--address ' + ADDR + ' --worker=rig7 --mode mining --stats-file ' + STATS_PATH);
+    expect(r.line).toBe('--address ' + ADDR + ' --worker=rig7 --stats-file ' + STATS_PATH);
     expect(r.parsed.errors).toEqual([]);
     expect(r.parsed.settings).toMatchObject({
-      address: ADDR, mdlAddress: null, worker: 'rig7', mode: 'mining', update: true, statsFile: STATS_PATH,
+      address: ADDR, mdlAddress: null, worker: 'rig7', mode: 'auto', update: true, statsFile: STATS_PATH,
     });
   });
 
@@ -198,15 +198,19 @@ suite('h-config.sh: wallet template', () => {
 });
 
 suite('h-config.sh: mode and Extra config', () => {
-  test('mines only by default', () => {
-    expect(config({ CUSTOM_TEMPLATE: ADDR }).parsed.settings.mode).toBe('mining');
+  // HiveOS runs auto by default: the CLI checks the rig before the LLM starts
+  // and turns it off when it can't run safely (shared/llmGuard).
+  test('runs auto by default, passing no mode', () => {
+    const r = config({ CUSTOM_TEMPLATE: ADDR });
+    expect(r.line).not.toContain('--mode');
+    expect(r.parsed.settings).toMatchObject({ mode: 'auto', modeProvided: false });
   });
 
   test('a --mode in Extra config replaces the default', () => {
-    for (const [extra, mode] of [['--mode auto', 'auto'], ['--region de --mode=llm', 'llm'],
+    for (const [extra, mode] of [['--mode mining', 'mining'], ['--region de --mode=llm', 'llm'],
       ['--mode\tauto', 'auto']]) {
       const r = config({ CUSTOM_TEMPLATE: ADDR, CUSTOM_USER_CONFIG: extra });
-      expect(r.line).not.toContain('--mode mining');
+      expect(r.line.match(/--mode/g)).toHaveLength(1);
       expect(r.parsed.errors).toEqual([]);
       expect(r.parsed.settings.mode).toBe(mode);
     }
@@ -216,7 +220,7 @@ suite('h-config.sh: mode and Extra config', () => {
     const r = config({ CUSTOM_TEMPLATE: ADDR, CUSTOM_USER_CONFIG: '--region de --llm-model /m.gguf' });
     expect(r.line.endsWith('--region de --llm-model /m.gguf')).toBe(true);
     expect(r.parsed.errors).toEqual([]);
-    expect(r.parsed.settings).toMatchObject({ mode: 'mining', region: 'de' });
+    expect(r.parsed.settings).toMatchObject({ mode: 'auto', region: 'de' });
   });
 
   test('the Pass field is ignored', () => {
@@ -260,7 +264,7 @@ suite('h-config.sh: cards turned off in HiveOS', () => {
 
   test('the cards still on become --gpu-index', () => {
     expect(gpuIndex({ CUDA_VISIBLE_DEVICES: '0' })).toEqual({
-      line: '--address ' + ADDR + ' --mode mining --gpu-index=0 --stats-file ' + STATS_PATH,
+      line: '--address ' + ADDR + ' --gpu-index=0 --stats-file ' + STATS_PATH,
       gpuIndices: [0],
     });
     expect(gpuIndex({ CUDA_VISIBLE_DEVICES: '0,2' }).gpuIndices).toEqual([0, 2]);
@@ -672,7 +676,7 @@ suite('h-run.sh', () => {
 // HiveOS sets CUSTOM_URL to the flight sheet's Pool URL. h-config.sh passes it
 // on as one word, and the CLI decides what it means.
 suite('h-config.sh: Pool URL', () => {
-  const BASE = '--address ' + ADDR + ' --mode mining';
+  const BASE = '--address ' + ADDR;
 
   test('no Pool URL: the argument line is what it was', () => {
     for (const url of [undefined, '', '   ', '\n']) {
@@ -723,7 +727,7 @@ suite('h-config.sh: Pool URL', () => {
       const r = config({ CUSTOM_TEMPLATE: ADDR, CUSTOM_URL: url });
       expect(r.line).not.toMatch(/[*?[\]]/);
       expect(r.parsed.errors).toEqual([]);
-      expect(r.parsed.settings).toMatchObject({ endpoint: null, mode: 'mining' });
+      expect(r.parsed.settings).toMatchObject({ endpoint: null, mode: 'auto' });
     }
     expect(config({ CUSTOM_TEMPLATE: ADDR, CUSTOM_URL: 'h-*.sh:1' }).parsed.settings.poolUrl.kind).toBe('bad');
   });
@@ -877,6 +881,51 @@ suite('h-run.sh: updates', () => {
     expect(rolledBack()).toBe(true);
     expect(fs.readFileSync(inside, 'utf8')).toBe(line(''));
     expect(parseCliArgs(line('').trim().split(/\s+/)).errors).toEqual([]);
+  });
+
+  // HiveOS has no field for environment variables. A PEARL_NAME=value word in
+  // Extra config is set in the CLI's environment instead of passed as a flag,
+  // so a flight sheet can pick an Intel card's fold (PEARL_SYCL_FOLD).
+  test('PEARL_ words of Extra config reach the CLI as environment, not arguments', () => {
+    fs.writeFileSync(path.join(pkg, 'llmjob-earn-cli-linux'), '#!/usr/bin/env bash\n'
+      + 'echo "fold=$PEARL_SYCL_FOLD seqp=$PEARL_SYCL_SEQP args=$*"\nexit 0\n', { mode: 0o755 });
+    const r = config({
+      CUSTOM_TEMPLATE: ADDR, CUSTOM_USER_CONFIG: '--mode mining PEARL_SYCL_FOLD=xmx8r PEARL_SYCL_SEQP=0 --region de',
+    });
+    expect(r.status).toBe(0);
+    expect(runOnce().status).toBe(0);
+    expect(logText()).toBe('fold=xmx8r seqp=0 args=--address ' + ADDR + ' --stats-file ' + STATS_PATH
+      + ' --mode mining --region de\n');
+  });
+
+  // An old version's h-run.sh would pass them to its CLI, which stops on an
+  // unknown option, and HiveOS's loop would restart it for ever.
+  test('a rollback to a version that does not set PEARL_ words takes them off the argument line', () => {
+    const inside = path.join(pkg, 'llmjob-earn.conf');
+    const manifest = fs.readFileSync(path.join(pkg, 'h-manifest.conf'), 'utf8')
+      .replace(/^CUSTOM_CONFIG_FILENAME=.*$/m, 'CUSTOM_CONFIG_FILENAME=' + inside);
+    fs.writeFileSync(path.join(pkg, 'h-manifest.conf'), manifest);
+    const line = (env) => '--address ' + ADDR + env + ' --region de\n';
+    const envs = ' PEARL_SYCL_FOLD=xmx8r PEARL_SYCL_SEQP=0';
+    // The old version knows them: the line goes back as it is.
+    exitingCli(1);
+    previous();
+    fs.writeFileSync(inside, line(envs));
+    onTrial();
+    expect(runOnce().status).toBe(1);
+    expect(rolledBack()).toBe(true);
+    expect(fs.readFileSync(inside, 'utf8')).toBe(line(envs));
+    // It does not.
+    fs.rmSync(path.join(pkg, 'old-version'));
+    fs.rmSync(path.join(pkg, '.update-skip'));
+    exitingCli(1);
+    previous();
+    fs.writeFileSync(path.join(pkg + '.prev', 'h-run.sh'), '#!/usr/bin/env bash\n# an older version\n');
+    fs.writeFileSync(inside, line(envs));
+    onTrial();
+    expect(runOnce().status).toBe(1);
+    expect(rolledBack()).toBe(true);
+    expect(fs.readFileSync(inside, 'utf8')).toBe(line(''));
   });
 
   test('a clean exit on trial is not rolled back', () => {

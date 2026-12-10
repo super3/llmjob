@@ -450,6 +450,20 @@ describe('detectGpuInfo', () => {
     });
   });
 
+  // An NVIDIA card Windows lists while nvidia-smi lists none: its driver is down,
+  // and the core's error says so (main/pearlCore's nvidiaDriverDown).
+  it('lists the NVIDIA cards WMI has when nvidia-smi has none', async () => {
+    await withPlatform('win32', async () => {
+      execFile.mockImplementation((bin, _args, _opts, cb) => (bin === 'nvidia-smi'
+        ? cb(new Error('no devices'))
+        : cb(null, 'NVIDIA GeForce RTX 4080 SUPER|32.0.15.8180\r\nMicrosoft Basic Display Adapter|10.0\r\n')));
+      expect(await probe.detectGpuInfo()).toEqual({
+        name: 'NVIDIA GeForce RTX 4080 SUPER', count: 1, amd: [],
+        nvidia: [{ name: 'NVIDIA GeForce RTX 4080 SUPER', driverVersion: '32.0.15.8180' }],
+      });
+    });
+  });
+
   it('returns null when the Windows fallback also fails', async () => {
     await withPlatform('win32', async () => {
       execFile.mockImplementation((_bin, _args, _opts, cb) => cb(new Error('nope')));
@@ -576,6 +590,48 @@ describe('AMD cards from sysfs', () => {
       { index: 0, name: 'AMD Radeon RX 9070 XT', usedMb: 512, totalMb: 16384 },
       { index: 1, name: 'AMD Radeon RX 9060/9060 XT', usedMb: 0, totalMb: 0 },
     ]);
+  });
+
+  // The LLM's cards: nvidia-smi's, else on Linux the AMD cards with a VRAM reading, marked amd.
+  it('sizes the LLM on the AMD cards when nvidia-smi lists none, on Linux only', async () => {
+    execCb(new Error('nvidia-smi not found'), '');
+    await expect(probe.detectLlmGpus({ platform: 'linux', amd: opts })).resolves.toEqual([
+      { index: 0, name: 'AMD Radeon RX 9070 XT', usedMb: 512, totalMb: 16384, amd: true },
+    ]);
+    await expect(probe.detectLlmGpus({ platform: 'darwin', amd: opts })).resolves.toEqual([]);
+    execCb(null, '0, NVIDIA GeForce RTX 4090, 1000, 24564');
+    const nv = await probe.detectLlmGpus({ platform: 'linux', amd: opts });
+    expect(nv.map((c) => c.name)).toEqual(['NVIDIA GeForce RTX 4090']);
+    execCb(new Error('nvidia-smi not found'), '');
+    const here = await probe.detectLlmGpus();
+    expect(Array.isArray(here)).toBe(true);
+  });
+
+  // Windows: the registry's 64-bit size, and the adapter counter's used figure on a one-card rig.
+  it('reads an AMD card\'s VRAM from the Windows registry when nvidia-smi lists none', async () => {
+    const GB = 2 ** 30;
+    const out = ['card|Microsoft Basic Display Adapter|', 'card|AMD Radeon AI PRO R9700|' + 32 * GB,
+      'card|Intel(R) UHD Graphics 770|' + GB, 'used|' + 512 * 2 ** 20, 'used|' + 3 * GB, 'used|', ''].join('\r\n');
+    execFile.mockImplementation((bin, _args, _opts, cb) => (bin === 'powershell.exe' ? cb(null, out) : cb(new Error('no nvidia-smi'), '')));
+    await expect(probe.detectLlmGpus({ platform: 'win32' })).resolves.toEqual([
+      { index: 0, name: 'AMD Radeon AI PRO R9700', usedMb: 3072, totalMb: 32768, amd: true },
+    ]);
+    const ps = execFile.mock.calls.find((c) => c[0] === 'powershell.exe')[1].join(' ');
+    expect(ps).toContain('HardwareInformation.qwMemorySize');
+    expect(ps).toContain('{4d36e968-e325-11ce-bfc1-08002be10318}');
+  });
+
+  it('leaves used at 0 with two AMD cards, and is empty when PowerShell fails', async () => {
+    const GB = 2 ** 30;
+    expect(probe.parseWinAmdVram(['card|AMD Radeon RX 9070 XT|' + 16 * GB, 'card|AMD Radeon RX 9070 XT|' + 16 * GB,
+      'used|' + GB, 'card|AMD Radeon RX 6600|0'].join('\n'))).toEqual([
+      { index: 0, name: 'AMD Radeon RX 9070 XT', usedMb: 0, totalMb: 16384, amd: true },
+      { index: 1, name: 'AMD Radeon RX 9070 XT', usedMb: 0, totalMb: 16384, amd: true },
+    ]);
+    expect(probe.parseWinAmdVram(['card|AMD Radeon RX 9070 XT|' + 16 * GB].join('\n'))[0].usedMb).toBe(0);
+    expect(probe.parseWinAmdVram(null)).toEqual([]);
+    execCb(new Error('powershell failed'), '');
+    await expect(probe.detectLlmGpus({ platform: 'win32' })).resolves.toEqual([]);
   });
 
   it('keeps sysfs order when realpath fails, and is empty with no drm folder', () => {
