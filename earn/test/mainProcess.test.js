@@ -271,6 +271,8 @@ jest.mock('../src/main/xmrEngine', () => {
       });
       this.stop = jest.fn(() => { this.running = false; });
       this.isRunning = jest.fn(() => this.running);
+      this.held = false;
+      this.hold = jest.fn((on) => { const changed = this.held !== !!on; this.held = !!on; return changed; });
       this.snapshot = jest.fn(() => ({
         state: this.running ? 'mining' : 'stopped', hashrate: 1845.2, accepted: 3, rejected: 1, threads: 7,
         poolError: this.poolError,
@@ -1405,7 +1407,8 @@ describe('macOS', () => {
       const ctx = await boot({ platform: 'darwin', arch });
       ctx.emit('miner:start', { mode: 'llm' });
       await flush();
-      expect(ctx.LlmEngineManager.instances[0].opts.serverUrl).toBe(ctx.config.LLM.serverUrl[key]);
+      expect(ctx.LlmEngineManager.instances[0].opts.serverUrl)
+        .toBe(ctx.config.LLM.servers[ctx.config.LLM.model.server].serverUrl[key]);
     }
   });
 
@@ -2901,12 +2904,12 @@ describe('local LLM', () => {
         [[{ device: 'CUDA0', name: 'NVIDIA GeForce RTX 5090' }]]);
       const cuda = ctx.LlmEngineManager.instances.find((e) => isCuda(e.opts));
       // Qwen4 on the 5090 brings its own build (LLM.servers), in its own folders.
-      const own = ctx.config.LLM.servers.b12969;
+      const own = ctx.config.LLM.servers.b13146;
       expect(cuda.opts).toMatchObject({
-        dir: expect.stringContaining('cuda-b12969'), serverUrl: own.cudaServer.win32.url, runtime: own.cudaServer.win32.runtime,
+        dir: expect.stringContaining('cuda-b13146'), serverUrl: own.cudaServer.win32.url, runtime: own.cudaServer.win32.runtime,
       });
       expect(ctx.LlmEngineManager.instances.find((e) => !isCuda(e.opts)).opts.serverDir)
-        .toEqual(expect.stringContaining('vulkan-b12969'));
+        .toEqual(expect.stringContaining('vulkan-b13146'));
       expect(vulkan).not.toHaveBeenCalled();
       expect(ctx.LlmManager.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({
         binaryPath: CUDA_BIN, device: 'CUDA0',
@@ -5949,6 +5952,37 @@ describe('CPU mining (Monero)', () => {
     ctx.emit('miner:start', Object.assign({ address: VALID_ADDR, mode: 'mining', worker: 'w1' }, extra));
     await flush();
   };
+
+  // llama-server needs host threads even with every layer on the card, so a
+  // prompt holds the CPU miner too (shared/cpuHold).
+  it('holds while the local LLM answers a prompt, and lets go when the LLM stops', async () => {
+    const ctx = await boot();
+    wireHealth(ctx, (cb, req) => req.emit('error', new Error('down')));
+    ctx.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 4090', usedMb: 1000, totalMb: 24000 }]);
+    await start(ctx, { mode: 'auto', cpuMining: true, xmrAddress: XMR_ADDR });
+    ctx.PearlEngine.instances[0].emit('event', { type: 'status', hashrate: '2.5' });
+    await flush(30);
+    const cpu = ctx.XmrEngine.instances[0];
+    expect(cpu.hold).toHaveBeenLastCalledWith(false);
+    ctx.LlmManager.instances[0].emit('busy', true);
+    expect(cpu.hold).toHaveBeenLastCalledWith(true);
+    expect(logs(ctx)).toContain('cpu: paused while the local LLM answers a prompt');
+    // Mining-only stops the LLM: the CPU mines again now.
+    await start(ctx, { mode: 'mining', cpuMining: true, xmrAddress: XMR_ADDR });
+    await flush(30);
+    expect(logs(ctx)).toContain('cpu: mining again');
+  });
+
+  it('a prompt with no CPU miner holds nothing', async () => {
+    const ctx = await boot();
+    wireHealth(ctx, (cb, req) => req.emit('error', new Error('down')));
+    ctx.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'RTX 4090', usedMb: 1000, totalMb: 24000 }]);
+    await start(ctx, { mode: 'auto' });
+    ctx.PearlEngine.instances[0].emit('event', { type: 'status', hashrate: '2.5' });
+    await flush(30);
+    ctx.LlmManager.instances[0].emit('busy', true);
+    expect(logs(ctx)).not.toContain('cpu: paused while the local LLM answers a prompt');
+  });
 
   it('is off by default, and saved settings say so', async () => {
     const ctx = await boot();

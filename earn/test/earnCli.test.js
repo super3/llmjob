@@ -36,6 +36,7 @@ jest.mock('../src/main/probe', () => ({
   detectCudaCards: jest.fn(),
   detectPciBusIds: jest.fn(),
   detectLlmDevices: jest.fn(),
+  readMesaVersion: jest.fn(),
   postMinerReport: jest.fn(),
   findFreePort: jest.fn(),
   // Shared with the GUI now — one detection path for both shells.
@@ -128,6 +129,8 @@ jest.mock('../src/main/xmrEngine', () => {
       this.start = jest.fn((settings) => { this.settings = settings; this.running = true; return true; });
       this.stop = jest.fn(() => { this.running = false; });
       this.isRunning = jest.fn(() => this.running);
+      this.held = false;
+      this.hold = jest.fn((on) => { const changed = this.held !== !!on; this.held = !!on; return changed; });
       this.snapshot = jest.fn(() => ({ state: 'mining', hashrate: 1845.2, accepted: 3, rejected: 0, threads: 15 }));
       XmrEngine.instances.push(this);
     }
@@ -321,6 +324,7 @@ function applyDefaults(m) {
   m.probe.detectCudaCards.mockResolvedValue([]);
   m.probe.detectPciBusIds.mockResolvedValue({});
   m.probe.detectLlmDevices.mockResolvedValue([]);
+  m.probe.readMesaVersion.mockResolvedValue(null);
   m.probe.postMinerReport.mockResolvedValue(undefined);
   m.probe.findFreePort.mockResolvedValue(8080);
   m.probe.detectGpuInfo.mockResolvedValue(null); // no identifiable GPU by default
@@ -2311,6 +2315,8 @@ describe('--gpu-index', () => {
 });
 
 describe('local LLM', () => {
+  // Every shipped model names its llama.cpp build (LLM.servers), Gemma included.
+  const OWN = LLM.servers[LLM.model.server];
   test('refuses to start the LLM without enough free VRAM (nothing to run → 1)', async () => {
     const m = load();
     // One card with 1000 MB free (8000 − 7000) — below the model's floor. The
@@ -2361,8 +2367,8 @@ describe('local LLM', () => {
       const m = load();
       m.LlmEngineManager.serverError = new Error('stop here');
       await expect(m.run(['--mode', 'llm', '--no-update'])).resolves.toBe(1);
-      expect(m.LlmEngineManager.instances[0].opts.serverUrl).toBe(LLM.serverUrl[key]);
-      expect(allOut()).toContain('downloading llama-server from ' + LLM.serverUrl[key]);
+      expect(m.LlmEngineManager.instances[0].opts.serverUrl).toBe(OWN.serverUrl[key]);
+      expect(allOut()).toContain('downloading llama-server from ' + OWN.serverUrl[key]);
       out = [];
     }
   });
@@ -2515,6 +2521,54 @@ describe('local LLM', () => {
 
     miner.emit('stopped', 0);
     await expect(p).resolves.toBe(0);
+  });
+
+  // The CPU goes to the LLM too: llama-server needs host threads even with
+  // every layer on the card (shared/cpuHold).
+  const XMR_ADDR = '87wTMj88rEGV3BFiYXJc2UHeTGmHikMRWAvAskmPgaF3PZxuxonkKaJZsprNmuhM1Aca7P6UbyatGFHkQfUTYgoNN1JxND9';
+  test('a prompt holds CPU mining, in any mode, and lets it go a little after', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'setInterval', 'clearInterval'] });
+    try {
+      const m = load();
+      fiveNinety(m);
+      const p = m.run([...argvCoRun, '--xmr-address', XMR_ADDR]);
+      await settle();
+      const cpu = m.XmrEngine.instances[0];
+      const llm = m.LlmManager.instances[0];
+      llm.emit('busy', true);
+      expect(cpu.hold).toHaveBeenLastCalledWith(true);
+      expect(allOut()).toContain('cpu: paused while the local LLM answers a prompt');
+      llm.emit('busy', false);
+      jest.advanceTimersByTime(LLM.promptPause.resumeAfterMs);
+      expect(cpu.hold).toHaveBeenLastCalledWith(false);
+      expect(allOut()).toContain('cpu: mining again');
+      m.PearlEngine.instances[0].emit('stopped', 0);
+      await expect(p).resolves.toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a CPU miner that starts during a prompt starts held; with none, a prompt holds nothing', async () => {
+    const m = load();
+    fiveNinety(m);
+    const p = m.run(argvCoRun);
+    await settle();
+    m.LlmManager.instances[0].emit('busy', true);
+    expect(m.XmrEngine.instances).toHaveLength(0);
+    expect(allOut()).not.toContain('cpu: paused while the local LLM answers a prompt');
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+
+    // Module state is per load: a second run, already held when its miner starts.
+    const m2 = load();
+    fiveNinety(m2);
+    const p2 = m2.run([...argvCoRun, '--xmr-address', XMR_ADDR]);
+    await settle();
+    m2.LlmManager.instances[0].emit('busy', true);
+    m2.LlmManager.instances[0].emit('stopped', 1);
+    m2.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p2).resolves.toBe(0);
   });
 
   test('a card busy for 10 minutes without a break mines again, and the warning goes to stderr', async () => {
@@ -2805,7 +2859,7 @@ describe('local LLM', () => {
     // its own: the extractor names the tool that failed (tar on Linux), and the
     // resolver adds the --llm-binary way out. A hint here said "install unzip",
     // the wrong tool, and named --llm-binary twice.
-    const le = m.LlmEngineManager.instances.find((e) => e.opts.extract && !e.opts.dir.includes(LLM.cudaServer.dir));
+    const le = m.LlmEngineManager.instances.find((e) => e.opts.extract && !e.opts.dir.includes(OWN.cudaServer.dir));
     await le.opts.extract('/z.zip', '/dest');
     expect(m.io.extractLlamaZip).toHaveBeenCalledWith('/z.zip', '/dest');
 
@@ -3129,6 +3183,31 @@ describe('local LLM', () => {
     await expect(p).resolves.toBe(0);
   });
 
+  // On Linux an AMD card runs the Vulkan build on the system's Mesa, and an old
+  // Mesa costs prefill speed (shared/mesa).
+  test('on Linux, an AMD card on an old Mesa gets the advice to update it', async () => {
+    const m = load();
+    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'NVIDIA GeForce RTX 4070', usedMb: 500, totalMb: 12282 }]);
+    m.probe.detectLlmDevices.mockResolvedValue([{ device: 'Vulkan0', name: 'AMD Radeon AI PRO R9700 (RADV GFX1201)' }]);
+    m.probe.readMesaVersion.mockResolvedValue('25.0.7');
+    const p = m.run(['--mode', 'llm', '--no-update', '--llm-binary', '/lb']);
+    await settle();
+    expect(allErr()).toContain('Mesa (25.0.7) is old for AMD cards');
+    fire('SIGINT');
+    await expect(p).resolves.toBe(0);
+
+    // A new one: nothing to say.
+    const m2 = load();
+    m2.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'NVIDIA GeForce RTX 4070', usedMb: 500, totalMb: 12282 }]);
+    m2.probe.detectLlmDevices.mockResolvedValue([{ device: 'Vulkan0', name: 'AMD Radeon AI PRO R9700 (RADV GFX1201)' }]);
+    m2.probe.readMesaVersion.mockResolvedValue('26.1.6');
+    const p2 = m2.run(['--mode', 'llm', '--no-update', '--llm-binary', '/lb']);
+    await settle();
+    expect(m2.probe.readMesaVersion).toHaveBeenCalled();
+    fire('SIGINT');
+    await expect(p2).resolves.toBe(0);
+  });
+
   // On an NVIDIA card the CUDA build comes first (LLM.cudaServer): faster, and
   // it runs in Salad's WSL2 containers, which have no NVIDIA Vulkan driver.
   test('runs the CUDA build first on an NVIDIA card, and never fetches the Vulkan one', async () => {
@@ -3137,9 +3216,9 @@ describe('local LLM', () => {
     m.probe.detectLlmDevices.mockResolvedValue([{ device: 'CUDA0', name: 'NVIDIA GeForce RTX 3060' }]);
     const p = m.run(['--mode', 'llm', '--no-update']);
     await settle();
-    const cuda = m.LlmEngineManager.instances.find((e) => e.opts.dir.includes(LLM.cudaServer.dir));
+    const cuda = m.LlmEngineManager.instances.find((e) => e.opts.dir.includes(OWN.cudaServer.dir));
     expect(cuda.opts.serverUrl).toBe('https://github.com/super3/llmjob/releases/download/v' + pkg.version + '/'
-      + LLM.cudaServer.asset);
+      + OWN.cudaServer.asset);
     expect(allOut()).toContain('downloading llama-server (CUDA) from ' + cuda.opts.serverUrl);
     expect(allOut()).not.toContain('downloading llama-server from');
     expect(allOut()).toContain('LLM device: CUDA0 (NVIDIA GeForce RTX 3060) for GPU 0');
@@ -3154,16 +3233,16 @@ describe('local LLM', () => {
     m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'NVIDIA GeForce RTX 3060', usedMb: 3000, totalMb: 12288 }]);
     m.LlmEngineManager.serverError = new Error('stop here');
     await m.run(['--mode', 'llm', '--no-update']);
-    const cuda = m.LlmEngineManager.instances.find((e) => e.opts.dir.includes(LLM.cudaServer.dir));
-    expect(cuda.opts.serverUrl).toBe(LLM.cudaServer.win32.url);
-    expect(cuda.opts.runtime).toEqual(LLM.cudaServer.win32.runtime);
+    const cuda = m.LlmEngineManager.instances.find((e) => e.opts.dir.includes(OWN.cudaServer.dir));
+    expect(cuda.opts.serverUrl).toBe(OWN.cudaServer.win32.url);
+    expect(cuda.opts.runtime).toEqual(OWN.cudaServer.win32.runtime);
   });
 
   test('a run with no NVIDIA card never fetches the CUDA build', async () => {
     const m = load();
     const p = m.run(['--mode', 'llm', '--no-update']);
     await settle();
-    expect(m.LlmEngineManager.instances.some((e) => e.opts.dir.includes(LLM.cudaServer.dir))).toBe(false);
+    expect(m.LlmEngineManager.instances.some((e) => e.opts.dir.includes(OWN.cudaServer.dir))).toBe(false);
     fire('SIGINT');
     await expect(p).resolves.toBe(0);
   });
@@ -3185,7 +3264,7 @@ describe('local LLM', () => {
     await expect(p).resolves.toBe(0);
   });
 
-  const isCuda = (opts) => opts.dir.includes(LLM.cudaServer.dir);
+  const isCuda = (opts) => opts.dir.includes(OWN.cudaServer.dir);
 
   test('uses the Vulkan build when the CUDA build can\'t be fetched', async () => {
     const m = load();
@@ -3195,7 +3274,7 @@ describe('local LLM', () => {
     const p = m.run(['--mode', 'llm', '--no-update']);
     await settle();
     expect(allErr()).toContain('LLM: could not get the CUDA build of llama-server (404 Not Found); using the Vulkan build');
-    expect(allOut()).toContain('downloading llama-server from ' + LLM.serverUrl.linux);
+    expect(allOut()).toContain('downloading llama-server from ' + OWN.serverUrl.linux);
     expect(m.probe.detectLlmDevices).toHaveBeenCalledTimes(1);
     expect(m.LlmManager.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ device: 'Vulkan0' }));
     fire('SIGINT');
@@ -3211,7 +3290,7 @@ describe('local LLM', () => {
     const p = m.run(['--mode', 'llm', '--no-update']);
     await settle();
     expect(allErr()).toContain('LLM: the CUDA build of llama-server lists no NVIDIA card; using the Vulkan build');
-    expect(allOut()).toContain('downloading llama-server from ' + LLM.serverUrl.linux);
+    expect(allOut()).toContain('downloading llama-server from ' + OWN.serverUrl.linux);
     expect(m.LlmManager.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ device: 'Vulkan0' }));
     fire('SIGINT');
     await expect(p).resolves.toBe(0);
