@@ -90,14 +90,52 @@ function detectGpusVram() {
     .then((stdout) => (stdout === null ? [] : parseGpuStats(stdout)));
 }
 
-// The cards the local LLM is sized on: nvidia-smi's, or on a Linux rig it lists none of, the AMD cards'
-// sysfs readings, each marked `amd`. Without them an AMD card's free VRAM was unknown, and an unknown
-// reading always gets the smallest model: a 32 GB Radeon AI PRO R9700 served Gemma (9 Dec). Windows has
-// no such reading, so an AMD card there still gets the default. `opts` is for tests.
+// The cards the local LLM is sized on: nvidia-smi's, or on a rig it lists none of, the AMD cards, each
+// marked `amd`: on Linux their sysfs readings, on Windows the driver's registry (detectWinAmdVram).
+// Without them an AMD card's free VRAM was unknown, and an unknown reading always gets the smallest
+// model: a 32 GB Radeon AI PRO R9700 served Gemma (9 Dec). `opts` is for tests.
 function detectLlmGpus(opts = {}) {
   return detectGpusVram().then((cards) => {
-    if (cards.length || (opts.platform || process.platform) !== 'linux') return cards;
+    if (cards.length) return cards;
+    const platform = opts.platform || process.platform;
+    if (platform === 'win32') return detectWinAmdVram();
+    if (platform !== 'linux') return cards;
     return detectAmdGpus(opts.amd).filter((c) => Number(c.totalMb) > 0).map((c) => Object.assign({}, c, { amd: true }));
+  });
+}
+
+// An AMD card's VRAM on Windows. WMI's AdapterRAM is a 32-bit number and stops at 4 GB, but the display
+// driver's registry key has the full size as HardwareInformation.qwMemorySize (a 24 GB RTX 4090 reads
+// 25,757,220,864 there). The used figure comes from the GPU Adapter Memory counter, which names each
+// adapter by LUID and not by name, so it is used only when the rig has one AMD card: the largest
+// adapter's reading is that card's. With two or more, or when the counter can't be read (its name is
+// localised on a non-English Windows), used reads 0. The LLM is then sized on the whole card, and a
+// miner already on it is counted by its reserve as on every card (vram.beforeMiner).
+const WIN_AMD_VRAM_PS = [
+  "$k = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*'",
+  "Get-ItemProperty $k -ErrorAction SilentlyContinue | ForEach-Object { 'card|' + $_.DriverDesc + '|' + $_.'HardwareInformation.qwMemorySize' }",
+  "try { (Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage' -ErrorAction Stop).CounterSamples | ForEach-Object { 'used|' + [math]::Round($_.CookedValue) } } catch {}",
+].join('; ');
+
+function parseWinAmdVram(stdout) {
+  const cards = [];
+  const used = [];
+  for (const line of String(stdout || '').split(/\r?\n/)) {
+    const [kind, a, b] = line.trim().split('|');
+    if (kind === 'card' && a && isDiscreteAmd(a) && Number(b) > 0) {
+      cards.push({ index: cards.length, name: a.trim(), usedMb: 0, totalMb: Math.round(Number(b) / 2 ** 20), amd: true });
+    } else if (kind === 'used' && a && Number(a) >= 0) {
+      used.push(Number(a));
+    }
+  }
+  if (cards.length === 1 && used.length) cards[0].usedMb = Math.round(Math.max(...used) / 2 ** 20);
+  return cards;
+}
+
+function detectWinAmdVram() {
+  return new Promise((resolve) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WIN_AMD_VRAM_PS], { timeout: 15000 },
+      (err, stdout) => resolve(err ? [] : parseWinAmdVram(stdout)));
   });
 }
 
@@ -473,6 +511,7 @@ module.exports = {
   detectVram,
   detectGpusVram,
   detectLlmGpus,
+  parseWinAmdVram,
   detectAmdGpus,
   detectBoardGpus,
   detectMinerGpus,
