@@ -61,8 +61,10 @@ import patch75  # noqa: E402
 hx = gen.hx
 
 OPT = patch75.OPT
+STATS = {}
+RBITS = None      # {instruction index: reuse mask}, set by ub75.py's probes in place of reuse=1's flags
 OPT.update(sqmul=0, imx=0, plimit=4, sbatch=3, anch=0, ldcs=1, slow=0, bra=5, land=9, lend=1, ulat=1, dmx=0, sq2=0,
-           sum2=0, kf=0, sm=0, smc=2, ylast=0, kt=0, dl=0, ep=0, reuse=0, bank=0, rpair=0, nmul=0, nsq=0, xpa=0, wf=0, hx=0, fr=0, sq3=0)
+           sum2=0, kf=0, sm=0, smc=2, ylast=0, kt=0, dl=0, ep=0, reuse=0, rgap=2, bank=0, rpair=0, nmul=0, nsq=0, xpa=0, wf=0, hx=0, fr=0, sq3=0)
 P = ref.P
 RC_SEQ = [ref._arr('QC_RC_SEQ')[12 * i:12 * i + 12] for i in range(9)]
 RC_P22 = ref._arr('QC_RC_P22')
@@ -1319,6 +1321,56 @@ def reuse_bits(code, idx):
     return bits
 
 
+def reuse_bits2(code, idx, gap):
+    """reuse=2: flags kept over up to gap instructions. Measured on an RTX 4090 with ub75.py's probes (11 Dec 2026):
+    a slot's cached register survives instructions between that read the other bank in that slot (or nothing there),
+    on the ALU and the multiplier alike, and is dropped by a read of the same slot from the same bank. So slot k of
+    instruction i is flagged when a later instruction j (no label, branch or load between, no predicate) reads the
+    same register in slot k, nothing between writes it, and nothing between reads slot k from that bank. A WIDE's
+    third slot is a pair: it pairs only with a WIDE's, and any read of that slot between drops it."""
+    import sass
+    starts = {v[0] for v in idx.values() if v}
+    ops = []
+    for x in code:
+        t = x[0]
+        if 'BRA' in t or t.startswith(('LDC', 'ULDC', 'UMOV', 'UIADD3', 'ISETP')):
+            ops.append(None)
+            continue
+        try:
+            ops.append(sass.Op(t))
+        except Exception:
+            ops.append(None)
+    n = len(code)
+    bits = [0] * n
+    for i in range(n):
+        a = ops[i]
+        if a is None or a.pred:
+            continue
+        for k in range(min(3, len(a.srcs))):
+            x = a.srcs[k]
+            if x.kind != 'r' or x.n == 255:
+                continue
+            wa = k == 2 and 'WIDE' in a.op
+            regs = {x.n, x.n + 1} if wa else {x.n}
+            if regs & set(a.dregs):
+                continue
+            for j in range(i + 1, min(n, i + gap + 2)):
+                c = ops[j]
+                if j in starts or c is None or c.pred:
+                    break
+                if k < len(c.srcs) and c.srcs[k].kind == 'r' and c.srcs[k].n != 255:
+                    y = c.srcs[k]
+                    wc = k == 2 and 'WIDE' in c.op
+                    if y.n == x.n and wa == wc:
+                        bits[i] |= 1 << k
+                        break
+                    if wa or wc or (y.n & 1) == (x.n & 1):
+                        break
+                if regs & set(c.dregs):
+                    break
+    return bits
+
+
 def finish(cubin, out, info, code, cpatch=None):
     """Times, encodes and writes code ([text, unit, block] in ORDER) over the function, and reads it back."""
     idx = {b: [i for i, x in enumerate(code) if x[2] == b] for b in ORDER}
@@ -1347,7 +1399,11 @@ def finish(cubin, out, info, code, cpatch=None):
             struct.pack_into('<Q', b, coff + o, v)
     off, _size = P89.text_section(b)
     base = rows[0]['addr']
-    rbits = reuse_bits(code, idx) if OPT['reuse'] else [0] * len(code)
+    rbits = (reuse_bits2(code, idx, OPT['rgap']) if OPT['reuse'] >= 2 else reuse_bits(code, idx)) if OPT['reuse'] \
+        else [0] * len(code)
+    STATS['reuse_flags'] = sum(bin(b).count('1') for b in rbits)
+    if RBITS is not None:      # ub75.py's reuse probes: the flags each instruction asks for, as written
+        rbits = [RBITS.get(i, 0) for i in range(len(code))]
     want = {}
     for i in range(room):
         a = entry + 16 * i

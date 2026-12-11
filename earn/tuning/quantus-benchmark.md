@@ -441,6 +441,75 @@ Files: `scratchpad/qwf1/` (race/split.py and split.json; rtx40/ub/res.txt and
 verify.log; rtx2050/hist_sm_*.json; asm/reuse.py and sm89.lst; mulpipe/;
 partial/wide.py; amd/dyn.py).
 
+## Reuse-cache probe on the 4090, 11 Dec (Workflow 2)
+
+Answer to Workflow 1's open question: yes, an operand reuse-cache entry survives instructions that read the other
+bank, so the reuse pass has room. Even with no operand swaps, flags alone make the sm_89 body 5.8-6.1% faster per
+clock on rig01's 4090. $0, rig01 only. Mining stopped 23:20 UTC, back 23:57 UTC.
+
+How: `sm75/ub75.py` probes (new `PROBES`, "<name>n" is the same kernel with every reuse flag off) and full kernels
+timed with `tools/qcdrv.cu` time mode, every rate divided by its sampled clock. Probe figures are SMSP-cycles a
+warp-instruction with the empty loop taken off. Probes ran at 2,685-2,700 MHz, 310-420 W, 65-79 C (not capped).
+
+### What the cache keeps (ALU and multiplier alike)
+
+| Probe | Flags on | Flags off | Reading |
+|---|---|---|---|
+| 3 bank-0 reads an add (p_b3) | | 3.04 | one read a bank a cycle; 2 banks |
+| X cached every add (p_rall) | 2.04 | 3.04 | reuse works at 6 warps a scheduler |
+| X cached for the next add (p_r1) | 2.54 | 3.04 | |
+| 1 add between, slot a reads bank 1 (p_g1o) | 2.36 | 2.71 | kept |
+| 1 add between, slot a reads RZ (p_g1z) | 2.38 | 2.71 | kept |
+| 1 add between, slot a reads bank 0 (p_g1s) | 2.71 | 2.71 | dropped |
+| 2 adds between, bank 1 (p_g2o) | 2.28 | 2.53 | kept |
+| 2 adds between, bank 0 (p_g2s) | 2.53 | 2.53 | dropped |
+| X in slot b, 1 add between reading bank 1 there (p_g1ob) | 2.37 | 2.71 | kept |
+| WIDE X.reuse, add (bank 1), WIDE (pw_1o) | 3.04 | 3.54 | kept across pipes |
+| the same, add reads bank 0 (pw_1s) | 3.54 | 3.54 | dropped |
+| WIDE, 2 adds (bank 1), WIDE (pw_2o) | 2.71 | 3.03 | kept |
+
+So the model in `qwf1/asm/reuse.py` holds: one entry per operand slot and bank, replaced only by a read of that slot
+from that bank. Probes where the add between reads two or three bank-1 registers (p_g1b, p_g1c, p_g1t, p_g1w) showed
+no difference, but their flags-off kernels were already at about 2.37, so they can't show one. The addend pair
+(slot c) kept over two adds (pw_2v) gained nothing.
+
+The addend in the real 1:2 mix, same session, per clock: w_2a3 2.03, wa_2a3 2.37, wai_2a3 2.36 a warp-instruction.
+So a register addend costs +1.02 cycles a WIDE whether b is a register or an immediate (2w_2a3 2.14 against 2wa_2a3
+2.65 gives +1.02 again). pw_1o and pw_2o take one bank-0 read off the same mix through the cache and win back the
+same 1.0 cycle. The cost is register reads, not the addend path, so the cache can remove it.
+
+### Full sm_89 kernel, flags only (full75.py reuse=2 rgap=N)
+
+New option `reuse=2`: flag slot k of an instruction when a later one within rgap+1 places reads the same register
+in slot k, with no write to it, no label, branch or load, and no read of slot k from the same bank between. Same
+instructions, same order, same registers. Off by default; the shipped sm_89 build is byte-identical
+(e84ef079...). Every variant passed verify-core in full on the 4090 (QUANTUS_CUDA_CUBIN_FILE).
+
+4 rounds × 20 s each, rotating order. All legs at the 449 W cap, 75-78 C.
+
+| Build | Flags hit a nonce | MH/s | MHz | Per clock vs shipped |
+|---|---|---|---|---|
+| shipped | 0 | 1,298.3-1,299.4 | 2,573 | 0 |
+| A/A twin (same file) | 0 | 1,297.2-1,297.6 | 2,570-2,571 | -0.07%, +0.06% |
+| reuse=1 (next instruction) | 979 | 1,303.1 | 2,567 | +0.54% |
+| reuse=2 rgap=1 | 1,844 | 1,318.4 | 2,559 | +2.05% |
+| reuse=2 rgap=2 | 2,446 | 1,317.9 | 2,557 | +2.07% |
+| reuse=2 rgap=3 | 2,551 | 1,356.6 | 2,537 | +5.99% |
+| reuse=2 rgap=4 | 2,598 | 1,357.2-1,357.5 | 2,537 | +5.95%, +6.05% |
+| reuse=2 rgap=5 | 2,763 | 1,356.0 | 2,539 | +5.85% |
+| reuse=2 rgap=6 (= 8, 12) | 2,793 | 1,355.6 | 2,538 | +5.86% |
+| reuse=2 rgap=32 | 2,837 | 1,355.9 | 2,540 | +5.79% |
+| dl=1 Psm=0 | 0 | 1,289.2 | 2,580 | -1.04% |
+| dl=0 Psm=0 (dl's control) | 0 | 1,279.3 | 2,585 | -1.98% |
+
+- Displayed rate (qcdrv) +4.5% at the cap (1,357 vs 1,298), the clock 1.4% lower. The A/A spread is 0.07% per clock.
+- The step from rgap 2 to 3 (+105 hits, mostly in the S-boxes) is worth +3.9%, far more than 105 saved reads
+  (under 0.5% of a warp's cycles). Some hit there breaks a stall that costs much more than one read. Not yet
+  explained; worth finding before the swap pass, as it may show which conflicts matter.
+- dl=1 gains 1% over its own control but needs Psm=0, which costs 2%: net -1%. Not worth taking.
+- Not yet tried: commutative slot swaps (Workflow 1's sim: 3,985 hits with swaps against 979), sm_86, sm_75,
+  sm_120, other RTX 40 cards, the miner's displayed rate.
+
 ## Ceilings: how much room each card has
 
 Before tuning, each agent counts the integer instructions per nonce (theirs, and quantus-miner's open
