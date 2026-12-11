@@ -157,6 +157,24 @@ describe('parseMessage', () => {
     expect(bad({ slot: 0.5 }).reason).toBe('slot is not a dataset index');
   });
 
+  test('a job over every slot (the combined ticket, from block 30420)', () => {
+    const H0 = 'aa'.repeat(32);
+    const H1 = 'BB'.repeat(32);
+    const COMB = Object.assign({}, JOB, { slot: undefined, weights_hash: undefined, slots: [0, 1], weights_hashes: [H0, H1] });
+    const m = s.parseJob(COMB);
+    expect(m).toMatchObject({ kind: 'job', slots: [0, 1], weightsHashes: [H0, 'bb'.repeat(32)], slot: 0, weightsHash: H0 });
+    const old = s.parseJob(JOB);
+    expect(old).toMatchObject({ slots: [0], weightsHashes: [JOB.weights_hash] });
+    const bad = (change) => s.parseJob(Object.assign({}, COMB, change));
+    expect(bad({ slots: [0] }).reason).toBe('slots is not a list of 2 to 16 dataset indices');
+    expect(bad({ slots: new Array(17).fill(0) }).reason).toBe('slots is not a list of 2 to 16 dataset indices');
+    expect(bad({ slots: [0, 256] }).reason).toBe('slots is not a list of 2 to 16 dataset indices');
+    expect(bad({ slots: [1, 1] }).reason).toBe('slots names a dataset twice');
+    expect(bad({ weights_hashes: undefined }).reason).toBe('weights_hashes is not one 32-byte hash a slot');
+    expect(bad({ weights_hashes: [H0] }).reason).toBe('weights_hashes is not one 32-byte hash a slot');
+    expect(bad({ weights_hashes: [H0, 'ab'] }).reason).toBe('weights_hashes is not one 32-byte hash a slot');
+  });
+
   test('submit answers', () => {
     expect(s.parseMessage(line({ id: 10, result: true, error: null }))).toEqual({ kind: 'submit-accepted', id: 10 });
     expect(s.parseMessage(line({ id: 11, result: null, error: [23, 'ticket above the pool target'] })))

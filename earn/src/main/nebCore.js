@@ -68,7 +68,10 @@ function readWork(work) {
   if (!Number.isInteger(w.start) || w.start < 0 || w.start > 0xffffffff) throw new Error('start must be a 32-bit nonce');
   if (!Number.isInteger(w.count) || w.count < 1 || w.start + w.count > 2 ** 32) throw new Error('start + count passes 2^32');
   const maxHits = Number.isInteger(w.maxHits) && w.maxHits >= 0 ? w.maxHits : 0;
-  return { slot: w.slot, header: w.header, target: w.target, start: w.start, count: w.count, maxHits };
+  // slot2: the job's second slot, for the combined ticket over both (NEB 1.1.0); absent for a job of one slot.
+  const slot2 = w.slot2 == null ? null : w.slot2;
+  if (slot2 !== null && slot2 === w.slot) throw new Error('slot2 must be another dataset slot');
+  return { slot: w.slot, slot2, header: w.header, target: w.target, start: w.start, count: w.count, maxHits };
 }
 
 // A sparse sample's place in rowOf.
@@ -115,8 +118,8 @@ function sparseSamples(m, ds, max) {
 // Whether a core with this coverage evaluates the attempt of `key`: at most
 // maxLive live samples, or exactly 3 that are all among the rows the triple
 // table covers or that have a sparse one among them.
-function evaluates(cover, key) {
-  const rows = nh.shareIndices(key, cover.rowOf.length).map((i) => cover.rowOf[i]).filter((r) => r > 0);
+function evaluates(cover, key, slot = 0) {
+  const rows = nh.shareIndices(key, cover.rowOf.length, slot).map((i) => cover.rowOf[i]).filter((r) => r > 0);
   if (rows.length <= cover.maxLive) return true;
   return rows.length === 3 && (rows.includes(SPARSE_ROW) || rows.every((r) => r <= cover.tripleRows));
 }
@@ -141,12 +144,15 @@ function coveredShare(cover) {
 
 // The reference scan: of the nonces in [from, to), the ones a core would
 // evaluate, and of those the hits.
-function scanRange(w, model, from, to, out) {
+function scanRange(w, model, from, to, out, model2) {
   for (let nonce = from; nonce < to; nonce++) {
     const key = hdr.attemptKey(w.header, nonce);
     if (!evaluates(model.cover, key)) continue;
+    if (model2 && !evaluates(model2.cover, key, 1)) continue;
     out.evaluated++;
-    if (nh.meetsTarget(nh.shareEval(model.m, model.ds, key).ticket, w.target)) out.hits.push(nonce);
+    const ticket = model2 ? nh.combinedEval([model.m, model2.m], [model.ds, model2.ds], key).ticket
+      : nh.shareEval(model.m, model.ds, key).ticket;
+    if (nh.meetsTarget(ticket, w.target)) out.hits.push(nonce);
   }
 }
 
@@ -199,6 +205,8 @@ class CpuCore {
   // No table to build: the CPU core evaluates in full. It covers the rows asked for.
   async buildTriples(slot, rows) {
     const s = this._slot(slot, true);
+    // As on a card, which has one buffer for the table: building one drops the table another slot had.
+    for (const o of this.slots) if (o && o !== s && o.cover) o.cover.tripleRows = 0;
     s.cover.tripleRows = Math.min(rows, s.cover.rows);
     return { rows: s.cover.tripleRows, entries: 0, tableBytes: 0, ms: 0 };
   }
@@ -206,10 +214,11 @@ class CpuCore {
   async scan(work) {
     const w = readWork(work);
     const s = this._slot(w.slot, true);
+    const s2 = w.slot2 === null ? null : this._slot(w.slot2, true);
     const out = { hits: [], evaluated: 0 };
     const end = w.start + w.count;
     for (let t = w.start; t < end; t += CPU_CHUNK) {
-      scanRange(w, s, t, Math.min(t + CPU_CHUNK, end), out);
+      scanRange(w, s, t, Math.min(t + CPU_CHUNK, end), out, s2);
       await new Promise((resolve) => setImmediate(resolve));
       if (this.closed) throw new Error('the core is closed');
     }
@@ -470,6 +479,29 @@ async function verifyCore(core, opts) {
   await exact('exact', 2 ** 24 - (exactCount >> 1));
   await exact('top', 2 ** 32 - exactCount);
 
+  // The combined ticket (NEB 1.1.0): slot 1 holds the second model (opts.weights2, or the same one again; its samples
+  // come from ChaCha8 block 1, so they differ either way) on opts.ds2 or the same dataset. The hits and the count
+  // evaluated must be exactly the reference's.
+  const ds2 = opts.ds2 || ds;
+  const m2 = { arch: ds2.arch, w: int8(opts.weights2 || opts.weights) };
+  core.setDataset(slot + 1, ds2.arch, ds2.values, ds2.labels);
+  const info2 = await core.setModel(slot + 1, Buffer.from(m2.w.buffer, m2.w.byteOffset, m2.w.length));
+  const model2 = { m: m2, ds: ds2, cover: coverage(nh.liveSamples(m2, ds2), info2.maxLive, 0, info2.sparseMax > 0 ? sparseSamples(m2, ds2, info2.sparseMax) : null) };
+  const combined = async (name, start, count, second) => {
+    const parts = [];
+    for (const target of [ALL_ONES, half]) {
+      const want = { hits: [], evaluated: 0 };
+      scanRange({ header, target }, model, start, start + count, want, second);
+      const res = await core.scan({ slot, slot2: slot + 1, header, target, start, count, maxHits: count });
+      const mine = hitList(res);
+      const same = mine.length === want.hits.length && mine.every((n, i) => n === want.hits[i]) && res.evaluated === want.evaluated;
+      parts.push({ same, text: mine.length + ' hits, the reference has ' + want.hits.length + ' (' + res.evaluated + ' evaluated)' });
+    }
+    record(name, parts.every((p) => p.same), parts.map((p) => p.text).join(' · '));
+  };
+  const combCount = opts.combinedCount || exactCount * 16;
+  await combined('combined', 2 ** 27 - (combCount >> 1), combCount, model2);
+
   // overflow: enough nonces for more than 4 attempts to be evaluated.
   const overCount = Math.min(2 ** 20, Math.max(64, Math.ceil(64 / coveredShare(model.cover))));
   const over = await core.scan({ slot, header, target: ALL_ONES, start: 0, count: overCount, maxHits: 4 });
@@ -494,6 +526,8 @@ async function verifyCore(core, opts) {
     const again = await core.buildTriples(slot, tripleRows, opts.tripleBytes);
     model.cover.tripleRows = again.rows;
     await exact('rebuilt', 2 ** 26 - (exactCount >> 1));
+    // Slot 1 now holds the first model again (the rebuild above), with no table: slot 0's table answers its rows.
+    await combined('combined3', 2 ** 28 - (combCount >> 1), combCount, { m, ds, cover: coverage(nh.liveSamples(m, ds), info.maxLive, 0, kept) });
   }
 
   return Object.assign({ ok: checks.every((c) => c.ok), checks }, out);

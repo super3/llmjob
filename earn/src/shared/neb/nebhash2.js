@@ -355,9 +355,11 @@ function sampleGrad(A, m, W, x, xOff, label, g) {
 
 // ── one attempt ────────────────────────────────────────────────────────────
 
-// The 16 sample indices of a key (spec/shares.md section 5.1).
-function shareIndices(key, n) {
-  const u = chacha8.blockWords(chacha8.keyWords(key), 0);
+// The 16 sample indices of a key (spec/shares.md section 5.1); with `slot`,
+// those of that slot of a combined ticket, from ChaCha8 block `slot`
+// (spec/combined-ticket.md section 3). Slot 0 is the same as no slot.
+function shareIndices(key, n, slot = 0) {
+  const u = chacha8.blockWords(chacha8.keyWords(key), slot);
   const idx = new Array(NB);
   // The product can pass 2^53.
   for (let j = 0; j < NB; j++) idx[j] = Number((BigInt(u[j]) * BigInt(n)) >> 32n);
@@ -401,6 +403,34 @@ function shareEval(m, ds, key) {
   return { g, digest, ticket: ticketOf(digest, key), idx, live };
 }
 
+// One slot of a combined attempt: shareEval on that slot's samples, without
+// the ticket.
+function slotEval(m, ds, key, slot) {
+  const A = archOf(m.arch);
+  const W = makeWork(A);
+  const idx = shareIndices(key, ds.n, slot);
+  const g = new Int32Array(A.nweights);
+  let live = 0;
+  for (let b = 0; b < NB; b++) {
+    if (sampleGrad(A, m, W, ds.values, idx[b] * A.nin, ds.labels[idx[b]], g)) live++;
+  }
+  return { g, digest: digestOf(A, g), idx, live };
+}
+
+// The combined ticket (spec/combined-ticket.md, the main network from block
+// 30420): BLAKE3(digest_0 || ... || digest_(K-1) || key).
+function combinedTicket(digests, key) {
+  return blake3.hash(Buffer.concat([...digests, key]));
+}
+
+// An attempt over every slot: models[s] on datasets[s], s = 0 .. K-1. The
+// digests, the ticket, and each slot's evaluation.
+function combinedEval(models, datasets, key) {
+  const slots = models.map((m, s) => slotEval(m, datasets[s], key, s));
+  const digests = slots.map((r) => r.digest);
+  return { digests, ticket: combinedTicket(digests, key), slots };
+}
+
 // Which samples of the dataset are live on this model, one byte each.
 function liveSamples(m, ds) {
   const A = archOf(m.arch);
@@ -413,9 +443,9 @@ function liveSamples(m, ds) {
 
 // How many of an attempt's 16 samples are live, for a key and a liveSamples
 // list. The GPU cores only evaluate attempts where this is small.
-function liveCount(key, live) {
+function liveCount(key, live, slot = 0) {
   let c = 0;
-  for (const i of shareIndices(key, live.length)) c += live[i];
+  for (const i of shareIndices(key, live.length, slot)) c += live[i];
   return c;
 }
 
@@ -498,5 +528,5 @@ function syn2Dataset(arch) {
 module.exports = {
   NB, CLIP, KEP1, RET2, CONV1D, CONV2D, LINEAR, SYN2_N,
   archOf, rshift, unpackWeights, packWeights, weightsHash, residualHash, modelFromPacked, modelInit, modelApply,
-  makeWork, sampleGrad, backwardLayer, shareIndices, digestOf, ticketOf, shareEval, liveSamples, liveCount, exactShare, candidateShare, meetsTarget, parseDatasets, syn2Dataset,
+  makeWork, sampleGrad, backwardLayer, shareIndices, digestOf, ticketOf, shareEval, slotEval, combinedTicket, combinedEval, liveSamples, liveCount, exactShare, candidateShare, meetsTarget, parseDatasets, syn2Dataset,
 };

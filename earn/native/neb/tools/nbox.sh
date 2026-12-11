@@ -20,6 +20,8 @@
 #            clock, power and temperature, and the pool's models meanwhile (tools/nebwatch.js). Observation only:
 #            nothing of it is read but what it prints.
 #   race     ROUNDS rounds of mine then srb, SECS seconds each
+#   peak     PeakMiner PEAK_VER (NVIDIA) on the same pool and address for SECS seconds: its API hashrate every 15 s
+#   race3    ROUNDS rounds of mine, peak and srb (AMD: mine and srb), SECS seconds each, the order turned each round
 #   supr     suprminer SUPR_VER's AMD build on the same pool (SUPR_POOL to name another) and address, SECS seconds
 #   bench    tools/nebbench.js: the core's rates on two recorded pool models, with no pool; then the same for each
 #            build in VARIANTS ("name=flags;name=flags", compiler flags such as -DNB_SCREEN_LOG2=24), each with the
@@ -55,7 +57,10 @@ NODE_SHA=d60acfe00a2932254bb0ad20e01b0d74397a0875595de719654b214f4b03f307
 DATASET_URL=https://github.com/SilasEigen/neb/releases/download/v1.0.11/neb-datasets.bin
 DATASET_SHA=57e22a4b8aacecb2ebae62f76307ddccb04198ed5c4ba15c1dee90ca7a7c2174
 DATASET=/opt/neb-datasets.bin
-SRB_VER=${SRB_VER:-3.9.1}; SRB_MD5=${SRB_MD5:-7576bfb1bfdc68a53986acace25e8901}
+# SRBMiner 3.9.5 (11 Dec 2026) and PeakMiner 2.22.5 (9 Dec), both after NEB's combined ticket (block 30420). SRBMiner
+# publishes its archives' MD5s, PeakMiner the SHA-256 of its packed Linux binary; both are those.
+SRB_VER=${SRB_VER:-3.9.5}; SRB_MD5=${SRB_MD5:-7ba8e96d371eb6a741fd039b34f68b50}
+PEAK_VER=${PEAK_VER:-2.22.5}; PEAK_SHA=${PEAK_SHA:-f9595e35e54106e715eabf6a34883980b6235193959df89e4cf5fd4c8aaa0951}
 SUPR_VER=${SUPR_VER:-1.9.63}; SUPR_SHA=${SUPR_SHA:-a960596fdd9d8522dd5ddacb642d3b35e2be3b27c43bdedd01c145085a7dc8d6}
 POOL=${NEB_POOL:-neb.rabidmining.com:3470}
 export DEBIAN_FRONTEND=noninteractive
@@ -297,6 +302,34 @@ srb() {
   say "end srb"
 }
 
+# peak: PeakMiner PEAK_VER on the same pool and address for SECS seconds, its API's hashrate every 15 s. Observation
+# only, as srb. The binary is checked against the SHA-256 its release publishes.
+peak() {
+  [ -n "${NEB_ADDRESS:-}" ] || { say "peak: no NEB_ADDRESS"; return; }
+  [ $AMD = 1 ] && { say "peak: no AMD build"; return; }
+  local d=/opt/peak t0 api pid
+  mkdir -p $d && cd $d || fail "no $d"
+  if ! echo "$PEAK_SHA  peak" | sha256sum -c --quiet - > /dev/null 2>&1; then
+    curl -fsSL --retry 3 -o peak "https://github.com/peakminer/peakminer/releases/download/v$PEAK_VER/peakminer-$PEAK_VER-linux-x86_64" \
+      || { say "peak download failed"; return; }
+    echo "$PEAK_SHA  peak" | sha256sum -c --quiet - > /dev/null 2>&1 || { say "peak checksum failed"; return; }
+    chmod +x peak
+  fi
+  (cd $d && exec ./peak -o "stratum+tcp://$POOL" -u "$NEB_ADDRESS.${WORKER:-n1}peak" -p x -c neb ${PEAK_ARGS:-} > $d/peak.log 2>&1) & pid=$!
+  t0=$(date +%s)
+  while [ $(( $(date +%s) - t0 )) -lt "${SECS:-300}" ] && kill -0 $pid 2> /dev/null; do
+    sleep "${SRB_EVERY:-15}"
+    [ "${PEAK_RAW:-0}" = 1 ] && [ $(( $(date +%s) - t0 )) -ge 40 ] && { say "peak api $(curl -s -m 3 http://127.0.0.1:4068/summary | jq -c . 2>/dev/null | cut -c1-360)"; PEAK_RAW=0; }
+    api=$(curl -s -m 3 http://127.0.0.1:4068/summary | jq -r '
+            def num(p): [paths(numbers) as $q | select(($q|map(tostring)|join(".")) | test(p; "i")) | getpath($q)];
+            [(num("hash") | max), (num("accept") | max), (num("reject") | max)] | @tsv' 2>/dev/null | tr '\t' ' ')
+    say "sample peak t=$(( $(date +%s) - t0 )) hs/accepted/rejected=${api:-?} gpu(MHz,W,C,%,MiB)=$(smi)"
+  done
+  kill $pid 2> /dev/null; sleep 3; kill -9 $pid 2> /dev/null
+  tr '\r' '\n' < $d/peak.log | LC_ALL=C tr -cd ' -~\n' | grep -a -v '^\s*$' | grep -a -i -E 'neb|h/s|accept|reject|error|fork|slot' | tail -12 | sed 's/^/peak /' | emit
+  say "end peak"
+}
+
 # supr: suprminer SUPR_VER's AMD (OpenCL) build on the same pool and address for SECS seconds: what it prints about
 # its rate and shares, every 30 s. Observation only. Its archive is checked against the release's SHA256SUMS.
 supr() {
@@ -330,6 +363,17 @@ supr() {
 race() {
   local r
   for r in $(seq 1 "${ROUNDS:-2}"); do mine; srb; done
+}
+
+# race3: ours, PeakMiner and SRBMiner in turn on the live pool, the order reversed every other round, so no miner always
+# runs first after the box starts. AMD: ours and SRBMiner (PeakMiner has no AMD build).
+race3() {
+  local r w order
+  for r in $(seq 1 "${ROUNDS:-2}"); do
+    if [ $AMD = 1 ]; then order="mine srb"; [ $((r % 2)) = 0 ] && order="srb mine"
+    else order="mine peak srb"; [ $((r % 2)) = 0 ] && order="srb peak mine"; fi
+    for w in $order; do say "leg r$r $w"; $w; done
+  done
 }
 
 # The pool on tape (tools/nebreplay.js): tape_start records the pool's messages for TAPE_SECS (1200) from boot, into
@@ -411,6 +455,8 @@ for st in ${STAGES:-verify live mine}; do
     mine) mine ;;
     srb) srb ;;
     race) race ;;
+    race3) race3 ;;
+    peak) peak ;;
     steady) steady ;;
     replay) replay ;;
     bench) bench ;;

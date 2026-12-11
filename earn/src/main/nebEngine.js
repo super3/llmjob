@@ -292,27 +292,38 @@ class NebEngine extends EventEmitter {
         await this._waitForWork();
         continue;
       }
-      // The rate shown is the current model's: a new model or the other slot starts it again. Smoothed across the
+      // The rate shown is the current models': a new model or the other slot starts it again. Smoothed across the
       // switch, a TESS block's first seconds showed a mix of the Kepler rate before (seven times lower) and its own.
-      const work = job.slot + ':' + job.weightsHash;
+      const comb = job.slots.length > 1;
+      const work = job.slots.map((d, i) => d + ':' + job.weightsHashes[i]).join(',');
       if (card.work !== work) {
         card.work = work;
         card.rate = 0;
         card.screened = 0;
       }
       try {
-        if (card.loaded[job.slot] !== job.weightsHash) {
-          const info = await card.core.setModel(job.slot, job.model.weights);
+        // Every slot's model the job names (one before block 30420, both after it).
+        let loadedAny = false;
+        for (let i = 0; i < job.slots.length; i++) {
+          const slot = job.slots[i];
+          if (card.loaded[slot] === job.weightsHashes[i]) continue;
+          const info = await card.core.setModel(slot, job.models[i].weights);
           if (!this.running) return;
-          card.loaded[job.slot] = job.weightsHash;
-          card.info[job.slot] = info;
+          card.loaded[slot] = job.weightsHashes[i];
+          card.info[slot] = info;
           // A new model drops the slot's table; a core that had to free the buffer for the pair table drops both.
-          if (card.tableSlot === job.slot || !info.tripleBytes) card.tableSlot = null;
-          this._modelLoaded(card, job, info);
-          await this._triples(card, job.slot, info, false);
-          continue;  // the pool may have moved on while the tables were built
+          if (card.tableSlot === slot || !info.tripleBytes) card.tableSlot = null;
+          this._modelLoaded(card, slot, job.weightsHashes[i], info);
+          if (!comb) await this._triples(card, slot, info, false);
+          loadedAny = true;
         }
-        if (card.tabled[job.slot] && card.tableSlot !== job.slot) {
+        if (comb && (loadedAny || card.planned !== work)) {
+          card.planned = work;
+          await this._combTriples(card, job);
+          continue;
+        }
+        if (loadedAny) continue;  // the pool may have moved on while the tables were built
+        if (!comb && card.tabled[job.slot] && card.tableSlot !== job.slot) {
           // The slot's model is back after a block of the other slot, whose table took the buffer.
           await this._triples(card, job.slot, card.info[job.slot], true);
           continue;
@@ -321,7 +332,9 @@ class NebEngine extends EventEmitter {
         const extranonce2 = this._extranonce2(card);
         const header = hdr.buildHeader(job, this.session.extranonce1, extranonce2, job.timeStart);
         const t0 = this.now();
-        const res = await card.core.scan({ slot: job.slot, header, target: job.poolTarget, start: 0, count, maxHits: MAX_HITS });
+        const scan = { slot: job.slot, header, target: job.poolTarget, start: 0, count, maxHits: MAX_HITS };
+        if (comb) scan.slot2 = job.slots[1];
+        const res = await card.core.scan(scan);
         if (!this.running) return;
         this._timed(card, count, res.evaluated, Math.max(this.now() - t0, 1));
         if (res.overflow) this._log('warn', 'card ' + card.index + ' found more than ' + MAX_HITS + ' hits in one batch');
@@ -351,14 +364,14 @@ class NebEngine extends EventEmitter {
     return b;
   }
 
-  _modelLoaded(card, job, info) {
+  _modelLoaded(card, slot, weightsHash, info) {
     // With sparse rows (nebCore.js) an attempt with 3 live samples, a sparse one among them, is evaluated too.
     const kept = info.sparse || 0;
     const live = info.live / info.samples;
     const dense = (info.live - kept) / info.samples;
     const third = 560 * (1 - live) ** (nh.NB - 3) * (live ** 3 - dense ** 3);
     const share = nh.candidateShare(live, info.maxLive) + third;
-    this._log('info', 'card ' + card.index + ' model ' + job.weightsHash.slice(0, 8) + ' (slot ' + job.slot + '): '
+    this._log('info', 'card ' + card.index + ' model ' + weightsHash.slice(0, 8) + ' (slot ' + slot + '): '
       + info.live + ' of ' + info.samples + ' samples live' + (kept ? ' (' + kept + ' sparse)' : '') + ' · '
       + (share * 100).toFixed(2) + '% of attempts evaluated · table '
       + Math.round(info.tableBytes / 1048576) + ' MB in ' + Math.round(info.cpuMs + info.gpuMs) + ' ms');
@@ -402,6 +415,26 @@ class NebEngine extends EventEmitter {
       + Math.round(t.tableBytes / 1048576) + ' MB in ' + Math.round(t.ms) + ' ms' + (again ? ' · built again' : ''));
   }
 
+  // The combined ticket: every attempt needs both slots' rows in a table, and the card has one triple buffer. It goes
+  // to the slot whose table adds the most to its share of attempts evaluated (on the main network the TESS model's,
+  // which covers all its rows; a Kepler table covers a third of them), and stays until that slot's model changes.
+  async _combTriples(card, job) {
+    if (card.tableSlot !== null && job.slots.includes(card.tableSlot)) return;
+    let best = null;
+    for (const slot of job.slots) {
+      const info = card.info[slot];
+      const p = info.live / info.samples;
+      const s2 = nh.candidateShare(p, info.maxLive);
+      const s3 = nh.exactShare(p, 3);
+      const bytes = info.freeBytes + info.tripleBytes - TRIPLE_RESERVE;
+      const rows = Math.min(info.live, TRIPLE_MAX_ROWS, tripleRowsFor(bytes));
+      if (info.maxLive < 2 || rows < TRIPLE_MIN_ROWS) continue;
+      const gain = s3 * (rows / info.live) ** 3 / s2;
+      if (!best || gain > best.gain) best = { slot, info, gain };
+    }
+    if (best && best.gain >= TRIPLE_MIN_GAIN) await this._triples(card, best.slot, best.info, false);
+  }
+
   // A batch's speed: the card's rate (attempts evaluated a second), and the
   // next batch's size.
   _timed(card, count, evaluated, ms) {
@@ -422,7 +455,10 @@ class NebEngine extends EventEmitter {
 
   // A hit, evaluated in full on the reference before anything is sent.
   _check(card, job, header, extranonce2, nonce) {
-    const r = nh.shareEval(job.model.m, this.settings.datasets[job.slot], hdr.attemptKey(header, nonce));
+    const akey = hdr.attemptKey(header, nonce);
+    const r = job.slots.length > 1
+      ? nh.combinedEval(job.models.map((x) => x.m), job.slots.map((d) => this.settings.datasets[d]), akey)
+      : nh.shareEval(job.model.m, this.settings.datasets[job.slot], akey);
     if (!nh.meetsTarget(r.ticket, job.poolTarget)) {
       card.bad++;
       this._log('warn', 'card ' + card.index + ' reported a nonce that is not a hit (' + card.bad + ' of ' + BAD_HIT_LIMIT + ')');
@@ -541,12 +577,18 @@ class NebEngine extends EventEmitter {
   }
 
   _setJob(m) {
-    const model = this.models.get(m.weightsHash);
-    if (!model || model.slot !== m.slot || !this.target) {
+    if (m.slots.length > 2) {
+      this._log('error', 'ignoring job ' + m.jobId + ': it covers ' + m.slots.length + ' slots, and the cores take two');
+      this.job = null;
+      return;
+    }
+    const models = m.weightsHashes.map((h) => this.models.get(h));
+    if (models.some((x, i) => !x || x.slot !== m.slots[i]) || !this.target) {
       this._log('error', 'ignoring job ' + m.jobId + ': ' + (this.target ? 'the pool has not sent its model' : 'the pool has set no target'));
       this.job = null;
       return;
     }
+    const model = models[0];
     if (!this.job || !this.job.parent.equals(m.parent)) {
       // A new block: note how long the last one of its slot took.
       const now = this.now();
@@ -560,7 +602,7 @@ class NebEngine extends EventEmitter {
       this.blockStart = now;
       this.sent.clear();
     }
-    this.job = Object.assign({}, m, { model, poolTarget: this.target });
+    this.job = Object.assign({}, m, { model, models, poolTarget: this.target });
     if (!this.announced) {
       this.announced = true;
       for (const c of this.cards) {

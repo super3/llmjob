@@ -278,6 +278,70 @@ __global__ void nbk_lean(NebScan S, const unsigned short *live, const unsigned c
   if (threadIdx.x == 0 && sum) NB_ATOMIC_ADD64(total, (nu64)sum);
 }
 
+// The combined ticket (from block 30420 on the main network): every attempt is scored on both slots' models, its
+// samples for slot s from ChaCha8 block s, and the ticket is BLAKE3(digest_0 || digest_1 || key). So an attempt is
+// one the tables answer only when both slots' rows are in them. This is nbk_lean for two models: slot A's screen
+// first (S, the slot with fewer candidates, ChaCha8 block ctrA), and only for the few that pass slot B's (S2, the
+// other block). Both slots' live bytes are in the block's shared memory. A thread that finds its block's list full
+// does its candidate itself.
+__device__ static nu32 nb_comb_finish(const NebScan &S, const NebScan &S2, nu32 ctrA, nu32 nonce, const nu32 *key,
+                                      const unsigned short *liveA, const nu32 *pairsA, const unsigned short *liveB,
+                                      const nu32 *pairsB, const nu32 *triples, nu32 *hits) {
+  nu32 u[16];
+  NebCand ca, cb;
+  nebk_chacha8c(key, ctrA, S.one, u);
+  if (!nebk_cand(nonce, key, u, &S, liveA, &ca)) return 0;
+  nebk_chacha8c(key, 1u - ctrA, S.one, u);
+  if (!nebk_cand(nonce, key, u, &S2, liveB, &cb)) return 0;
+  const nu32 *dA = nebk_digest(ca.entry, pairsA, triples), *dB = nebk_digest(cb.entry, pairsB, triples);
+  if (ctrA == 0u) nebk_ticket2(&S, nonce, key, dA, dB, hits);
+  else nebk_ticket2(&S, nonce, key, dB, dA, hits);
+  return 1;
+}
+
+__global__ void nbk_comb(NebScan S, NebScan S2, nu32 ctrA, const unsigned short *liveA, const unsigned char *aliveA,
+                         const nu32 *pairsA, const unsigned short *liveB, const unsigned char *aliveB, const nu32 *pairsB,
+                         const nu32 *triples, NebCand *cand, nu32 *hits, nu64 *total) {
+  __shared__ nu32 n, sum;
+  NB_SHARED_AT_LAUNCH(unsigned char, bytes);
+  unsigned char *bytesB = bytes + ((S.n + 15u) & ~15u);
+  if (threadIdx.x == 0) {
+    n = 0;
+    sum = 0;
+  }
+  for (nu32 i = threadIdx.x; i < S.n; i += NB_THREADS) bytes[i] = aliveA[i];
+  for (nu32 i = threadIdx.x; i < S2.n; i += NB_THREADS) bytesB[i] = aliveB[i];
+  __syncthreads();
+  const nu32 gid = NB_GID, ctrB = 1u - ctrA;
+  NebCand *list = cand + (nu64)blockIdx.x * S.cap;
+  nu32 mine = 0;
+  if (gid < S.threads) {
+    for (nu32 it = 0; it < S.iters; it++) {
+      const nu32 nonce = S.start + gid + it * S.threads;
+      nu32 key[8], u[16];
+      nebk_key(S.pre, S.tail, nonce, S.one, key);
+      nebk_chacha8c(key, ctrA, S.one, u);
+      if (!nebk_pass(nebk_count(u, &S, bytes), &S)) continue;
+      nebk_chacha8c(key, ctrB, S.one, u);
+      if (!nebk_pass(nebk_count(u, &S2, bytesB), &S2)) continue;
+      const nu32 at = NEB_ATOMIC_INC(&n);
+      if (at < S.cap) {
+        list[at].nonce = nonce;
+        for (int i = 0; i < 8; i++) list[at].key[i] = key[i];
+      } else {
+        mine += nb_comb_finish(S, S2, ctrA, nonce, key, liveA, pairsA, liveB, pairsB, triples, hits);
+      }
+    }
+  }
+  __syncthreads();
+  const nu32 have = n < S.cap ? n : S.cap;
+  for (nu32 at = threadIdx.x; at < have; at += NB_THREADS)
+    mine += nb_comb_finish(S, S2, ctrA, list[at].nonce, list[at].key, liveA, pairsA, liveB, pairsB, triples, hits);
+  if (mine) NEB_ATOMIC_ADD(&sum, mine);
+  __syncthreads();
+  if (threadIdx.x == 0 && sum) NB_ATOMIC_ADD64(total, (nu64)sum);
+}
+
 // The buckets nbk_lean filled: S.bcap / NB_THREADS blocks a sparse row, block b of a row taking its records
 // b * NB_THREADS on, a thread a record. The blocks of a row run one after another, so its gathered rows are read
 // from the card's memory about once. The host clears the counts after.
@@ -1261,6 +1325,104 @@ static nu32 nb_le32(const uint8_t *p) {
   return (nu32)p[0] | ((nu32)p[1] << 8) | ((nu32)p[2] << 16) | ((nu32)p[3] << 24);
 }
 
+// The live bytes say which live samples the triple table covers, so they follow the table.
+static int nb_alive_sync(NbSlot *s, char *err, int errlen) {
+  if (s->alive_rows == s->t_rows && (!NB_SCAN_W || s->d_lw)) return 0;
+  std::vector<unsigned char> alive(s->n);
+  for (uint32_t i = 0; i < s->n; i++)
+    alive[i] = !s->live[i] ? 0 : (s->live[i] > s->dense ? NEBK_SPARSE : (s->t_rows && s->live[i] > s->t_rows ? NEBK_OUT : 1));
+  NB_TRY(G(Memcpy)(s->d_alive, alive.data(), alive.size(), G(MemcpyHostToDevice)), "the live samples");
+  if (NB_SCAN_W) {
+    std::vector<nu32> lw(s->n);
+    for (uint32_t i = 0; i < s->n; i++) lw[i] = ((nu32)alive[i] << 16) | s->live[i];
+    if (!s->d_lw) NB_TRY(G(Malloc)((void **)&s->d_lw, (size_t)s->n * 4), "memory for the live words");
+    NB_TRY(G(Memcpy)(s->d_lw, lw.data(), lw.size() * 4, G(MemcpyHostToDevice)), "the live words");
+  }
+  s->alive_rows = s->t_rows;
+  return 0;
+}
+
+// The share of a slot's attempts the tables answer: at most max_live live rows, or 3 dense ones the triple table
+// covers.
+static double nb_plain(const NbSlot *s) {
+  double plain = 0;
+  const double p = (double)s->live_rows / (double)s->n, q = 1 - p, pd = (double)s->dense / (double)s->n;
+  const double cover = s->t_rows && s->dense ? pow((double)s->t_rows / (double)s->dense, 3) : 0;
+  double choose = 1;
+  for (nu32 k = 0; k <= 2u; k++) {
+    if (k <= s->max_live) plain += choose * pow(p, k) * pow(q, 16 - k);
+    choose = choose * (16 - k) / (k + 1);
+  }
+  return plain + cover * choose * pow(pd, 3) * pow(q, 13);
+}
+
+// The scan of a job whose ticket covers two slots: w->slot is the job's slot 0, w->slot2 its slot 1. S has the
+// header's constants already. The slot with fewer candidates is screened first.
+static int nb_scan_comb(nb_core *c, const nb_work *w, NebScan S, uint32_t *hits, uint32_t *stored, uint64_t *found,
+                        uint64_t *evaluated, char *err, int errlen) {
+  if (w->slot2 >= NB_SLOTS || w->slot2 == w->slot) return nb_say(err, errlen, "no such second dataset slot");
+  NbSlot *s0 = &c->slot[w->slot], *s1 = &c->slot[w->slot2];
+  if (!s1->ready) return nb_say(err, errlen, "the second slot has no model");
+  if (s0->nsparse || s1->nsparse) return nb_say(err, errlen, "sparse rows are not in the combined scan");
+  if (nb_alive_sync(s1, err, errlen) != 0) return -1;
+  const bool first0 = nb_plain(s0) <= nb_plain(s1);
+  NbSlot *a = first0 ? s0 : s1, *b = first0 ? s1 : s0;
+  const nu32 ctrA = first0 ? 0u : 1u;
+  const size_t shared = ((a->n + 15u) & ~15u) + ((b->n + 15u) & ~15u);
+  if (shared > 2u * NB_LEAN_SAMPLES) return nb_say(err, errlen, "datasets too large for the combined scan");
+  NebScan S2 = S;
+  S.n = a->n;
+  S.max_live = a->max_live;
+  S.t_rows = a->t_rows;
+  S.dense = a->dense;
+  S2.n = b->n;
+  S2.max_live = b->max_live;
+  S2.t_rows = b->t_rows;
+  S2.dense = b->dense;
+  const double share = nb_plain(a) * nb_plain(b);
+  const nu32 each = NB_THREADS * (NB_CHUNK / NB_LEAN);
+  nu32 cap = NB_THREADS;
+  while (cap < NB_CAP_MOST && cap < each && (double)cap < (double)each * share * 1.5 + 64) cap *= 2;
+  S.cap = cap;
+  S.cap2 = 0;
+  S.bcap = 0;
+  const uint64_t need = (uint64_t)nb_blocks(NB_LEAN) * cap * sizeof(NebCand);
+  if (need > c->cand_bytes) {
+    G(Free)(c->d_cand);
+    c->d_cand = NULL;
+    c->cand_bytes = 0;
+    NB_TRY(G(Malloc)((void **)&c->d_cand, (size_t)need), "memory for the candidate lists");
+    c->cand_bytes = need;
+  }
+  for (uint64_t done = 0; done < w->count; done += NB_CHUNK) {
+    const nu32 part = (nu32)(w->count - done < NB_CHUNK ? w->count - done : NB_CHUNK);
+    const nu32 iters = part / NB_LEAN, rest = part - iters * NB_LEAN;
+    for (int pass = 0; pass < 2; pass++) {
+      S.start = w->start + (nu32)done + (pass ? iters * NB_LEAN : 0u);
+      S.threads = pass ? rest : NB_LEAN;
+      S.iters = pass ? 1u : iters;
+      if (!S.threads || !S.iters) continue;
+      S.blocks = nb_blocks(S.threads);
+      S2.start = S.start;
+      S2.threads = S.threads;
+      S2.iters = S.iters;
+      nbk_comb<<<S.blocks, NB_THREADS, shared>>>(S, S2, ctrA, a->d_live, a->d_alive, a->d_table, b->d_live, b->d_alive,
+                                                 b->d_table, c->d_tri, c->d_cand, c->d_hits, c->d_total);
+    }
+    NB_TRY(G(GetLastError)(), "the combined scan kernel");
+  }
+  nu64 total = 0;
+  NB_TRY(G(Memcpy)(&total, c->d_total, 8, G(MemcpyDeviceToHost)), "the scan");
+  *evaluated = total;
+  nu32 n = 0;
+  NB_TRY(G(Memcpy)(&n, c->d_hits, 4, G(MemcpyDeviceToHost)), "the ticket kernel");
+  *found = n;
+  const nu32 keep = n < S.max_hits ? n : S.max_hits;
+  if (keep) NB_TRY(G(Memcpy)(hits, c->d_hits + 1, (size_t)keep * 4, G(MemcpyDeviceToHost)), "reading the hits");
+  *stored = keep;
+  return 0;
+}
+
 extern "C" int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *stored, uint64_t *found,
                        uint64_t *evaluated, char *err, int errlen) {
   *stored = 0;
@@ -1289,34 +1451,12 @@ extern "C" int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *s
   NB_TRY(G(Memset)(c->d_hits, 0, 4), "clearing the hits");
   NB_TRY(G(Memset)(c->d_hits + NB_MAX_HITS + 1, 0, 4), "clearing the ties");
   NB_TRY(G(Memset)(c->d_total, 0, 8), "clearing the candidate count");
-  // The live bytes say which live samples the triple table covers, so they follow the table.
-  if (s->alive_rows != s->t_rows || (NB_SCAN_W && !s->d_lw)) {
-    std::vector<unsigned char> alive(s->n);
-    for (uint32_t i = 0; i < s->n; i++)
-      alive[i] = !s->live[i] ? 0 : (s->live[i] > s->dense ? NEBK_SPARSE : (s->t_rows && s->live[i] > s->t_rows ? NEBK_OUT : 1));
-    NB_TRY(G(Memcpy)(s->d_alive, alive.data(), alive.size(), G(MemcpyHostToDevice)), "the live samples");
-    if (NB_SCAN_W) {
-      std::vector<nu32> lw(s->n);
-      for (uint32_t i = 0; i < s->n; i++) lw[i] = ((nu32)alive[i] << 16) | s->live[i];
-      if (!s->d_lw) NB_TRY(G(Malloc)((void **)&s->d_lw, (size_t)s->n * 4), "memory for the live words");
-      NB_TRY(G(Memcpy)(s->d_lw, lw.data(), lw.size() * 4, G(MemcpyHostToDevice)), "the live words");
-    }
-    s->alive_rows = s->t_rows;
-  }
+  if (nb_alive_sync(s, err, errlen) != 0) return -1;
+  if (w->slot2 >= 0) return nb_scan_comb(c, w, S, hits, stored, found, evaluated, err, errlen);
   // Which scan kernel: by the share of nonces that will be candidates on this model. `plain` is the share the
   // tables answer: at most max_live live rows, or 3 dense ones the triple table covers. `extra` has three live
   // rows, a sparse one among them (nbk_third).
-  double plain = 0;
-  {
-    const double p = (double)s->live_rows / (double)s->n, q = 1 - p, pd = (double)s->dense / (double)s->n;
-    const double cover = s->t_rows && s->dense ? pow((double)s->t_rows / (double)s->dense, 3) : 0;
-    double choose = 1;
-    for (nu32 k = 0; k <= 2u; k++) {
-      if (k <= s->max_live) plain += choose * pow(p, k) * pow(q, 16 - k);
-      choose = choose * (16 - k) / (k + 1);
-    }
-    plain += cover * choose * pow(pd, 3) * pow(q, 13);
-  }
+  const double plain = nb_plain(s);
   const double extra = s->third;
   S.dense = s->dense;
   // A model with sparse rows was given them because it scans with nbk_lean, and no other kernel knows them.

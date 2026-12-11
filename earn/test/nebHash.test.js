@@ -197,3 +197,54 @@ describe('the dataset file', () => {
     expect(() => nh.parseDatasets(file([set('NMD2', 1, 2, rec)], Buffer.alloc(1)))).toThrow('bytes after its last dataset');
   });
 });
+
+// The combined ticket of NEB 1.1.0 (from block 30420): the chain's vectors/combined-ticket.txt, made by its Python oracle.
+// Slot 0 is KEP1 on its test dataset and slot 1 RET2 on its own; state 1 is each slot's state 0 after one model step
+// of 32 single-slot shares.
+describe('the combined ticket against the chain\'s vectors', () => {
+  const lines = fs.readFileSync(path.join(__dirname, '..', 'native', 'neb', 'vectors', 'combined-ticket.txt'), 'utf8')
+    .trim().split('\n');
+  const tagged = (tag, ...words) => {
+    const le = Buffer.alloc(4 * words.length);
+    words.forEach((v, i) => le.writeUInt32LE(v, 4 * i));
+    return blake3.hash(Buffer.concat([Buffer.from(tag), le]));
+  };
+
+  test('every slot state, digest, ticket and sample list', () => {
+    expect(lines[0]).toBe('neb-combined-ticket-vectors 1');
+    const archs = [nh.KEP1, nh.RET2];
+    const datasets = archs.map((a) => nh.syn2Dataset(a));
+    const states = [archs.map((a, s) => nh.modelInit(a, tagged('neb-combined-seed', s)))];
+    states.push(states[0].map((m0, s) => {
+      const m = nh.modelInit(archs[s], tagged('neb-combined-seed', s));
+      const sum = new Int32Array(m.w.length);
+      for (let j = 0; j < 32; j++) {
+        const r = nh.shareEval(m0, datasets[s], tagged('neb-combined-step', s, j));
+        for (let f = 0; f < sum.length; f++) sum[f] += r.g[f];
+      }
+      nh.modelApply(m, sum);
+      return m;
+    }));
+    let tickets = 0;
+    for (const line of lines.slice(1)) {
+      const p = line.split(' ');
+      const st = Number(p[1]);
+      if (p[0] === 'model') {
+        const m = states[st][Number(p[2])];
+        expect(m.arch).toBe(Number(p[3]));
+        expect(nh.weightsHash(nh.packWeights(m.w)).toString('hex')).toBe(p[4]);
+        expect(nh.residualHash(m.r).toString('hex')).toBe(p[5]);
+        continue;
+      }
+      const key = tagged('neb-combined-key', st, Number(p[2]));
+      expect(key.toString('hex')).toBe(p[3]);
+      const r = nh.combinedEval(states[st], datasets, key);
+      expect(r.digests.map((d) => d.toString('hex'))).toEqual([p[4], p[5]]);
+      expect(r.ticket.toString('hex')).toBe(p[6]);
+      expect(r.slots.map((x) => x.idx.join(','))).toEqual([p[7], p[8]]);
+      expect(nh.liveCount(key, new Uint8Array(datasets[1].n).fill(1), 1)).toBe(16);
+      tickets++;
+    }
+    expect(tickets).toBe(16);
+  }, 300000);
+});

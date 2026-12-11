@@ -993,3 +993,115 @@ describe('the triple table', () => {
     expect(t.logs).toContain('error neb: card 0 stopped: its core failed: out of memory');
   });
 });
+
+describe('the combined ticket (NEB 1.1.0, from block 30420)', () => {
+  const PACKED2 = Buffer.from(PACKED);
+  PACKED2[0] ^= 0x11;
+  const WH2 = nh.weightsHash(PACKED2).toString('hex');
+  const comb = (over = {}) => job({ slot: undefined, weights_hash: undefined, slots: [0, 1], weights_hashes: [WH, WH2], ...over });
+
+  async function combined(t, over, target = EASY) {
+    t.engine.start(t.settings);
+    t.sock().emit('connect');
+    t.sock().say(SUBSCRIBED);
+    t.sock().say({ id: 2, result: true, error: null });
+    t.sock().say({ id: null, method: 'mining.set_target', params: [target] });
+    t.sock().say({ id: null, method: 'mining.set_model', params: [0, WH, PACKED.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.set_model', params: [1, WH2, PACKED2.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.notify', params: [comb(over)] });
+    await flush();
+  }
+
+  test('both models go on the card, the triple table goes to the slot it helps most, and the scan covers both slots', async () => {
+    const t = setup({ triples: true });
+    await combined(t);
+    const core = t.cores[0];
+    expect(core.models.map((m) => m.slot)).toEqual([0]);
+    core.loaded({ live: 300 });
+    await flush();
+    expect(core.models.map((m) => m.slot)).toEqual([1]);
+    core.loaded({ live: 768 });
+    await flush();
+    expect(core.triples.map((x) => x.slot)).toEqual([1]);
+    core.built();
+    await flush();
+    const w = core.scans[0].w;
+    expect(w).toMatchObject({ slot: 0, slot2: 1 });
+    // Every nonce meets the easy target: each hit is checked with the combined ticket and sent.
+    core.answer([3]);
+    await flush();
+    expect(t.sock().lines.filter((l) => l.method === 'mining.submit').map((l) => l.params[4])).toEqual([3]);
+    const key = hdr.attemptKey(w.header, 3);
+    const r = nh.combinedEval([nh.modelFromPacked(1, PACKED), nh.modelFromPacked(1, PACKED2)], [DS, DS], key);
+    expect(r.ticket.equals(nh.shareEval(nh.modelFromPacked(1, PACKED), DS, key).ticket)).toBe(false);
+    // A new model for the slot without the table leaves the table where it is.
+    const P4 = Buffer.from(PACKED);
+    P4[1] ^= 0x22;
+    const WH4 = nh.weightsHash(P4).toString('hex');
+    t.sock().say({ id: null, method: 'mining.set_model', params: [0, WH4, P4.toString('hex')] });
+    t.sock().say({ id: null, method: 'mining.notify', params: [comb({ job_id: 'j2', weights_hashes: [WH4, WH2] })] });
+    core.answer([]);
+    await flush();
+    expect(core.models.map((m) => m.slot)).toEqual([0]);
+    core.loaded({ live: 300, tripleBytes: 2 ** 30 });
+    await flush();
+    expect(core.triples).toEqual([]);
+    expect(core.scans[0].w).toMatchObject({ slot: 0, slot2: 1 });
+    t.engine.stop();
+  });
+
+  test('the first slot\'s table when it helps more; none when no slot\'s would pay or fit', async () => {
+    let t = setup({ triples: true });
+    await combined(t);
+    t.cores[0].loaded({ live: 768 });
+    await flush();
+    t.cores[0].loaded({ live: 300 });
+    await flush();
+    expect(t.cores[0].triples.map((x) => x.slot)).toEqual([0]);
+    t.engine.stop();
+
+    // Too few rows to bother on one slot, no pair table on the other.
+    t = setup({ triples: true });
+    await combined(t);
+    t.cores[0].loaded({ live: 10 });
+    await flush();
+    t.cores[0].loaded({ maxLive: 1 });
+    await flush();
+    expect(t.cores[0].triples).toEqual([]);
+    expect(t.cores[0].scans.length).toBe(1);
+    t.engine.stop();
+
+    // Rows enough, but a table that would add under TRIPLE_MIN_GAIN.
+    t = setup({ triples: true });
+    await combined(t);
+    t.cores[0].loaded({ live: 64 });
+    await flush();
+    t.cores[0].loaded({ live: 64 });
+    await flush();
+    expect(t.cores[0].triples).toEqual([]);
+    t.engine.stop();
+  });
+
+  test('a hit the combined ticket does not confirm is not sent', async () => {
+    const t = setup();
+    await combined(t, {}, NEVER);
+    t.cores[0].loaded();
+    await flush();
+    t.cores[0].loaded();
+    await flush();
+    t.cores[0].answer([3]);
+    await flush();
+    expect(t.logs.some((l) => /reported a nonce that is not a hit/.test(l))).toBe(true);
+    t.engine.stop();
+  });
+
+  test('a job over more than two slots, or naming a model the pool never sent, is not mined', async () => {
+    const t = setup({ datasets: [DS, DS, DS] });
+    await combined(t, { slots: [0, 1, 2], weights_hashes: [WH, WH2, WH] });
+    expect(t.logs).toContain('error neb: ignoring job j1: it covers 3 slots, and the cores take two');
+    t.sock().say({ id: null, method: 'mining.notify', params: [comb({ job_id: 'j3', weights_hashes: [WH, 'cd'.repeat(32)] })] });
+    expect(t.logs).toContain('error neb: ignoring job j3: the pool has not sent its model');
+    expect(t.cores[0].setModel).not.toHaveBeenCalled();
+    t.engine.stop();
+  });
+});

@@ -9,7 +9,8 @@
 //                                  totalBytes, tripleBytes }>; weights is one signed byte a weight
 //   core.buildTriples(slot, rows, maxBytes)   Promise<{ rows, entries, tableBytes, ms }>: the triple table over
 //                                  the first `rows` live rows, or as many as maxBytes and the card allow
-//   core.scan(work)         Promise<{ hits: Buffer, overflow, evaluated }>; work = { slot, header: Buffer(80),
+//   core.scan(work)         Promise<{ hits: Buffer, overflow, evaluated }>; work = { slot, slot2 (optional: the
+//                           combined ticket over slot and slot2), header: Buffer(80),
 //                           target: Buffer(32), start, count, maxHits }; hits is 4 bytes a nonce, little-endian
 //   core.evalKeys(slot, keys)      Promise<Buffer>: digest and ticket (64 bytes) of each 32-byte key
 //   core.close()            frees the card; a call after it rejects
@@ -430,7 +431,17 @@ static const char *read_work(napi_env env, napi_value work, nb_work *w) {
   if (start + count > 4294967296.0) return "start + count passes 2^32";
   const double max_hits = number_prop(env, work, "maxHits", 0, 4294967295.0);
   if (max_hits < 0) return "maxHits must be a count";
+  // slot2: absent for a job of one slot; else the job's second slot, for the combined ticket.
+  napi_value v2;
+  napi_valuetype t2 = napi_undefined;
+  double slot2 = -1;
+  if (napi_get_named_property(env, work, "slot2", &v2) == napi_ok && napi_typeof(env, v2, &t2) == napi_ok &&
+      t2 != napi_undefined && t2 != napi_null) {
+    slot2 = number_arg(env, v2, 0, NB_SLOTS - 1);
+    if (slot2 < 0 || slot2 == slot) return "slot2 must be another dataset slot";
+  }
   w->slot = (int)slot;
+  w->slot2 = (int)slot2;
   w->start = (uint32_t)start;
   w->count = (uint64_t)count;
   w->max_hits = max_hits > NB_MAX_HITS ? NB_MAX_HITS : (uint32_t)max_hits;

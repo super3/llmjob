@@ -40,7 +40,9 @@ describe('the check dataset', () => {
 
 describe('readWork', () => {
   test('takes well-formed work', () => {
-    expect(nc.readWork(work())).toEqual(work());
+    expect(nc.readWork(work())).toEqual(Object.assign(work(), { slot2: null }));
+    expect(nc.readWork(work({ slot2: 1 })).slot2).toBe(1);
+    expect(() => nc.readWork(work({ slot2: 0 }))).toThrow('slot2 must be another dataset slot');
     expect(nc.readWork(work({ maxHits: -1 })).maxHits).toBe(0);
     expect(nc.readWork(work({ start: 2 ** 32 - 1, count: 1 })).start).toBe(2 ** 32 - 1);
   });
@@ -349,7 +351,7 @@ describe('verifyCore', () => {
   test('the CPU core passes every check', async () => {
     let clock = 0;
     const r = await nc.verifyCore(cpuCore(), { ds: DS, weights: WEIGHTS, vectors: TWO_STEPS, exactCount: 64, bigCount: 2048, scanCount: 1500, fullCount: 8, tripleRows: 768, tripleBytes: 2 ** 30, now: () => (clock += 500) });
-    expect(r.checks.map((c) => c.name)).toEqual(['vectors', 'full', 'exact', 'top', 'overflow', 'big', 'triples', 'big3', 'rebuilt']);
+    expect(r.checks.map((c) => c.name)).toEqual(['vectors', 'full', 'exact', 'top', 'combined', 'overflow', 'big', 'triples', 'big3', 'rebuilt', 'combined3']);
     expect(r.checks.filter((c) => !c.ok)).toEqual([]);
     expect(r.ok).toBe(true);
     expect(r.checks[0].detail).toBe('33 of 33 shares');
@@ -359,7 +361,7 @@ describe('verifyCore', () => {
     expect(r.triples.rows).toBe(96);
     expect(r.tripleScreenRate).toBe(2048 / 0.5);
     expect(r.tripleHashrate).toBeGreaterThan(r.hashrate);
-    expect(r.checks[7].detail).toMatch(/9\.474% expected/);
+    expect(r.checks[8].detail).toMatch(/9\.474% expected/);
   }, 240000);
 
   // A core that answers as the CPU core does, with changes.
@@ -380,7 +382,7 @@ describe('verifyCore', () => {
     const none = await nc.verifyCore(cpuCore(), Object.assign({}, quick, { vectors: 'neb-nebhash2-vectors 1\n' }));
     expect(none.checks[0]).toEqual({ name: 'vectors', ok: false, detail: '0 of 0 shares' });
     const without = await nc.verifyCore(new nc.CpuCore(), quick);
-    expect(without.checks.map((c) => c.name)).toEqual(['full', 'exact', 'top', 'overflow', 'big']);
+    expect(without.checks.map((c) => c.name)).toEqual(['full', 'exact', 'top', 'combined', 'overflow', 'big']);
   }, 240000);
 
   test('a wrong live count fails the full check', async () => {

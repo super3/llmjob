@@ -14,6 +14,8 @@
 //        "time_start":1795840703,"time_window":3600,"bits":3096293279,"target":"…","share_target":"…",
 //        "coinbase_prefix":"…","coinbase_suffix":"…","branch":["…"],"tx_count":2,"shares_root":"…",
 //        "height":13990,"slot":0,"weights_hash":"…","expiry":1795841003}]}
+//   (from block 30420, 9 Dec 2026: "slots":[0,1],"weights_hashes":["…","…"] in place of slot and weights_hash,
+//    after a mining.set_model for each hash the session lacks: the combined ticket over both models)
 //   >> {"id":10,"method":"mining.submit","params":["neb1….rig01","a737f3","<extranonce2 hex>",1795840703,30817]}
 //   << {"id":10,"result":true,"error":null}
 //
@@ -86,14 +88,30 @@ function parseJob(p) {
   for (const k of ['version', 'time_start', 'time_window', 'bits', 'tx_count']) {
     if (!isU32(p[k])) return bad(k + ' is not a 32-bit number');
   }
-  for (const k of ['parent', 'target', 'shares_root', 'weights_hash']) {
+  for (const k of ['parent', 'target', 'shares_root']) {
     if (!isHex(hex(p[k]), 32)) return bad(k + ' is not 32 bytes of hex');
   }
   for (const k of ['coinbase_prefix', 'coinbase_suffix']) {
     if (!isHex(hex(p[k]))) return bad(k + ' is not hex');
   }
   if (!Array.isArray(p.branch) || !p.branch.every((b) => isHex(hex(b), 32))) return bad('branch is not a list of 32-byte values');
-  if (!Number.isInteger(p.slot) || p.slot < 0 || p.slot > 255) return bad('slot is not a dataset index');
+  // From block 30420 a job names every slot: `slots` (each one's dataset index) and `weights_hashes`, and the
+  // ticket covers them all (the combined ticket). Before it, `slot` and `weights_hash`: one slot.
+  const isSlot = (v) => Number.isInteger(v) && v >= 0 && v <= 255;
+  let slots;
+  let hashes;
+  if (Array.isArray(p.slots)) {
+    if (p.slots.length < 2 || p.slots.length > 16 || !p.slots.every(isSlot)) return bad('slots is not a list of 2 to 16 dataset indices');
+    if (new Set(p.slots).size !== p.slots.length) return bad('slots names a dataset twice');
+    hashes = Array.isArray(p.weights_hashes) ? p.weights_hashes.map(hex) : [];
+    if (hashes.length !== p.slots.length || !hashes.every((h) => isHex(h, 32))) return bad('weights_hashes is not one 32-byte hash a slot');
+    slots = p.slots.slice();
+  } else {
+    if (!isSlot(p.slot)) return bad('slot is not a dataset index');
+    if (!isHex(hex(p.weights_hash), 32)) return bad('weights_hash is not 32 bytes of hex');
+    slots = [p.slot];
+    hashes = [hex(p.weights_hash)];
+  }
   const buf = (k) => Buffer.from(hex(p[k]), 'hex');
   return {
     kind: 'job',
@@ -112,8 +130,11 @@ function parseJob(p) {
     txCount: p.tx_count,
     sharesRoot: buf('shares_root'),
     height: Number.isFinite(p.height) ? p.height : null,
-    slot: p.slot,
-    weightsHash: hex(p.weights_hash),
+    // slots[s] is slot s's dataset and weightsHashes[s] its model; more than one slot means the combined ticket.
+    slots,
+    weightsHashes: hashes,
+    slot: slots[0],
+    weightsHash: hashes[0],
     expiry: Number.isFinite(p.expiry) ? p.expiry : null,
   };
 }

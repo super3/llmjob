@@ -234,12 +234,12 @@ NEB_HD void nebk_key(const nu32 *pre, const nu32 *tail, nu32 nonce, nu32 one, nu
   x[a] = NEB_ADDC(x[a], x[b], one); x[d] = nebk_rotl(x[d] ^ x[a], 8);                                    \
   x[c] = NEB_ADDC(x[c], x[d], one); x[b] = nebk_rotl(x[b] ^ x[c], 7);
 
-// Block 0 of ChaCha8(key): 16 words.
-NEB_HD void nebk_chacha8(const nu32 *key, nu32 one, nu32 *out) {
+// Block `ctr` of ChaCha8(key): 16 words. Block 0 has slot 0's samples, block 1 slot 1's (the combined ticket).
+NEB_HD void nebk_chacha8c(const nu32 *key, nu32 ctr, nu32 one, nu32 *out) {
   nu32 s[16], x[16];
   s[0] = 0x61707865u; s[1] = 0x3320646eu; s[2] = 0x79622d32u; s[3] = 0x6b206574u;
   for (int i = 0; i < 8; i++) s[4 + i] = key[i];
-  s[12] = 0; s[13] = 0; s[14] = 0; s[15] = 0;
+  s[12] = ctr; s[13] = 0; s[14] = 0; s[15] = 0;
   for (int i = 0; i < 16; i++) x[i] = s[i];
   // Unrolled: left a loop, each trip cost a count, a compare and a branch on the adder.
 #pragma unroll
@@ -249,6 +249,9 @@ NEB_HD void nebk_chacha8(const nu32 *key, nu32 one, nu32 *out) {
   }
   for (int i = 0; i < 16; i++) out[i] = NEB_ADDC(x[i], s[i], one);
 }
+
+// Block 0 of ChaCha8(key).
+NEB_HD void nebk_chacha8(const nu32 *key, nu32 one, nu32 *out) { nebk_chacha8c(key, 0u, one, out); }
 
 // The pair-table entry of rows p <= q (0 is the zero row): q (q + 1) / 2 + p.
 NEB_HD nu32 nebk_entry(nu32 p, nu32 q) { return q * (q + 1u) / 2u + p; }
@@ -507,6 +510,31 @@ NEB_DEV void nebk_finish(const NebScan *S, const NebCand *at, const nu32 *pairs,
   const nu32 e = at->entry;
   nebk_ticket(S, at->nonce, at->key, (e & NEBK_TRIPLE) ? triples + (nu64)(e & ~NEBK_TRIPLE) * 8u : pairs + (nu64)e * 8u, hits,
               top, ties, e);
+}
+
+// The combined ticket (spec/combined-ticket.md of the chain, from block 30420): BLAKE3(digest_0 || digest_1 || key),
+// 96 bytes, so two compressions: the digests as the chunk's first block, then the key as its last (32 bytes, zeros
+// after). A ticket at or under the bound is a hit; hits[0] counts them, the nonces follow.
+NEB_DEV void nebk_ticket2(const NebScan *S, nu32 nonce, const nu32 *key, const nu32 *d0, const nu32 *d1, nu32 *hits) {
+  nu32 blk[16], cv[8], t[8];
+  const nu32 iv[8] = {0x6A09E667u, 0xBB67AE85u, 0x3C6EF372u, 0xA54FF53Au, 0x510E527Fu, 0x9B05688Cu, 0x1F83D9ABu, 0x5BE0CD19u};
+  for (int i = 0; i < 8; i++) { blk[i] = d0[i]; blk[8 + i] = d1[i]; }
+  nebk_b3(iv, blk, 64u, 1u, cv);  // CHUNK_START
+  for (int i = 0; i < 8; i++) { blk[i] = key[i]; blk[8 + i] = 0u; }
+  nebk_b3(cv, blk, 32u, 2u | 8u, t);  // CHUNK_END | ROOT
+  for (int k = 7; k >= 0; k--) {
+    if (t[k] != S->bound[k]) {
+      if (t[k] > S->bound[k]) return;
+      break;
+    }
+  }
+  const nu32 h = NEB_ATOMIC_INC(hits);
+  if (h < S->max_hits) hits[1u + h] = nonce;
+}
+
+// A candidate's digest, from its entry: the pair table's, or the triple table's when NEBK_TRIPLE is set.
+NEB_DEV const nu32 *nebk_digest(nu32 e, const nu32 *pairs, const nu32 *triples) {
+  return (e & NEBK_TRIPLE) ? triples + (nu64)(e & ~NEBK_TRIPLE) * 8u : pairs + (nu64)e * 8u;
 }
 
 NEB_HD int nebk_clip(int g) { return g < -NEBK_CLIP ? -NEBK_CLIP : (g > NEBK_CLIP ? NEBK_CLIP : g); }

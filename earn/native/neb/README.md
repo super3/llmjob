@@ -21,6 +21,18 @@ them. Both run the KEP1 network (26,000 weights of 4 bits). The pool sends each 
 job. Source: github.com/SilasEigen/neb, `spec/shares.md`, `spec/nebhash-v2.md`, `spec/pool.md`.
 `src/shared/neb/nebhash2.js` is our port of its C reference and replays its vectors.
 
+**The combined ticket (NEB 1.1.0, from block 30420, 9 Dec 2026).** Each attempt is now scored on both models
+at once. Slot s takes its 16 samples from ChaCha8 block s of the key, each slot gives a digest as above, and
+
+    ticket = BLAKE3(digest_0 || digest_1 || key)     96 bytes
+
+A job names both models (`slots` and `weights_hashes` in `mining.notify`). Source: `spec/combined-ticket.md`;
+`vectors/combined-ticket.txt` is the chain's vectors for it, and `test/nebHash.test.js` replays them. On a card
+(`nbk_comb` in `neb_host.inc`) an attempt is evaluated only when both slots' rows are in the tables: the slot
+with fewer candidates is screened first, and the other slot's ChaCha8 block is made only for the few that pass.
+The card's one triple table goes to the slot it helps most (`nebEngine._combTriples`; the TESS model's on
+11 Dec, which covers all its rows).
+
 ## How a card mines it
 
 A sample whose output already equals its target has a zero gradient: a dead row. On the chain's models

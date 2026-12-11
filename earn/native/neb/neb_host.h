@@ -40,6 +40,7 @@ typedef struct {
   uint64_t count;        // nonces: start + count never passes 2^32
   uint32_t max_hits;
   int slot;
+  int slot2;             // -1: the ticket is the slot's alone; else the combined ticket over slot (0) and slot2 (1)
 } nb_work;
 
 int nb_device_count(void);
@@ -61,7 +62,8 @@ int nb_set_model(nb_core *c, int slot, const int8_t *weights, uint32_t nweights,
 // another slot's: the card has one buffer for the table, and the slots take turns in it.
 int nb_build_triples(nb_core *c, int slot, uint32_t rows, uint64_t max_bytes, nb_triple_info *info, char *err,
                      int errlen);
-// Nonces start .. start + count - 1 of the header on the slot's model. hits gets up to max_hits nonces,
+// Nonces start .. start + count - 1 of the header on the slot's model, or with slot2 >= 0 on both slots' models with
+// the combined ticket (slot is the job's slot 0, slot2 its slot 1). hits gets up to max_hits nonces,
 // *found how many there were, *evaluated how many attempts were evaluated (the ones with few live rows).
 int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *stored, uint64_t *found, uint64_t *evaluated,
             char *err, int errlen);
