@@ -197,6 +197,250 @@ each, both mining to the founder's address on HeroMiners us). SRBMiner 3.8.9. Th
   clock: the RTX 4070 Ti went to 74.5% live (544.0 against SRBMiner's 730.4 on PC 23b4f1c3). The other rows were
   measured before it and are not rerun yet.
 
+## Where the gap comes from, 11-12 Dec (Workflow 1)
+
+This pass found where we lose to SRBMiner 3.9.5 and picked one fix plan. Nothing
+was tuned and no build was pushed. Spend: $0, with no rentals. The only GPU work
+was on rig01's own 4090 (our miner and ubench only). Chedr's rig was read-only.
+
+How the numbers were made: every ours/SRB pair was recomputed from today's race
+on #339 (`qfull/results.jsonl`, `qfull/vast.jsonl`, `qfull/lines/*.txt`). Each
+figure is the mean of 2 legs per miner. A family figure is the median of its
+PCs. RTX 50 uses the CUDA 13 core legs. "Per clock" is rate ratio ÷ clock ratio.
+"SMSP-cycles a warp" means one scheduler's cycles for 32 nonces. Our instruction
+counts come from full75.py and full120.py's own simulators along the real path,
+plus the caller loop from nvdisasm. The counted sm_120 and sm_86 builds match
+listed hashes. sm_89 was rebuilt byte-identical with CUDA 12.8.
+
+### Gap per family
+
+| Family | PCs | Ours / SRB | Per clock | Our clock / SRB | Both at power cap |
+|---|---|---|---|---|---|
+| RTX 20 | 12 | 91.8% (90.9-96.2) | 89.8% (89.2-93.1) | 102.4% | 5 of 12 |
+| RTX 30 | 11 | 89.9% (87.3-96.9) | 87.4% (87.0-90.5) | 102.9% | 8 of 11 |
+| RTX 40 | 11 | 92.1% (90.2-97.8) | 90.2% (89.3-91.8) | 102.0% | 9 of 11 |
+| RTX 50 | 12 | 91.1% (89.3-92.0) | 89.2% (88.8-91.8) | 102.0% | 9 of 12 |
+| RDNA 3 (7900 XTX) | 2 | 97.4% | 96.8-97.4% | 100.2-100.5% | no power readout |
+| RDNA 4 (9070 XT) | 2 | 98.7% | 97.8-98.6% | 100.3-100.8% | no power readout |
+| RDNA 2 (13 Nov, not raced) | 2 | 72.7-73.2% | same clock | same clock | no |
+| Arc A750 (13 Nov) | 1 | 92% | same clock | same clock | both at 190 W |
+
+The dashboard's "pct" column is % of the best competitor (Peak where it leads),
+so it can differ from these SRB-only figures. The dashboard's RTX 40 rows for the
+4070, 4060, 4060 Ti, 4080 and 4070 Ti are stale. Today's RTX 40 data is the Vast
+rows.
+
+### Per clock against clock and power
+
+The NVIDIA gap is all per clock. On clock we are ahead.
+
+- At the same watts our clock is 2.0-2.9% higher (family medians). Our miner
+  burns less energy per cycle because more of its cycles are stalls.
+- Per clock we do 87.0-93.1% of SRB's nonces on every one of the 46 NVIDIA PCs.
+  That loss is 10-13 points. The clock lead wins back 2-3 of them.
+- Tight caps show the trade most clearly. The 4070 Super at 120 W runs 108.3% of
+  SRB's clock and reaches 97.8%. The 3090 9ec2022d runs 107.7% and reaches 96.9%.
+- 4090 example: 1,331.5 vs 1,426.7 MH/s (93.3%) at 2,515 vs 2,474 MHz, both
+  449 W. Per clock 91.8%. rig01's 4090, our miner only: 1,348 MH/s at 2,541 MHz,
+  the same per clock as the Salad card within 0.2%, A/A spread 0.16%.
+- SM-cycles a nonce, SRB vs ours: 4090 222.0 vs 241.8; 5090 218.6 vs 246.1;
+  3090 Ti 217.3 vs 248.5. Per 32 nonces: RTX 50 6,995 vs 7,842 (flat from the
+  30-SM 5060 to the 170-SM 5090, so not a tail or launch effect); RTX 20 7,285 vs
+  8,106. Do not use the 2080 Ti's absolute cycles: its reported clock is not the
+  load clock. Its ratio is fine.
+- AMD's 1-3% on RDNA 3/4 is also per clock (one rocm-smi sample per leg). RDNA 2
+  and Arc were compared at equal clock on 13 Nov.
+
+### Our instruction counts now (the Ceilings table is stale)
+
+The Ceilings table's "18,100 multiplier + 20,400 ALU" is build g. Current counts
+per nonce:
+
+| Body | Instructions | ALU slots | Multiplier slots | WIDE | WIDE with a register addend |
+|---|---|---|---|---|---|
+| sm_75 (RTX 20) | 16,492 | 14,172 | 12,513 | 5,287 | 2,928 (2,480 reg + 448 negated) |
+| sm_86 (RTX 30) | 16,488 | 14,174 | about 12,500 | 5,287 | 2,928 |
+| sm_89 (RTX 40) | 16,094 | 13,481 | 12,789 | 5,277 | 4,372 |
+| sm_120 (RTX 50) | 15,835 | 28,278 ALU cycles a warp (q8-nv model) | | 5,299 | 4,352 |
+
+Two independent counts of sm_89 agree to one slot. SRB's budget on the 4090 is
+14,206 slots a pipe (28,412 SMSP-cycles a warp), 1.3% under the 14,400 we had
+for SRB 3.8.x. So our slot counts already fit inside SRB's budget on both pipes.
+At 100% issue we would match or beat SRB on every NVIDIA family.
+
+The products are at their floor: 226 S-boxes × 14 + 44 partial rounds × 12
+diagonal products × 4 = 5,276 WIDEs. x^7 needs 4 multiplies, and 12 constant
+multiplies a partial round is the minimum (11 random eigenvalues in the passive
+lanes).
+
+### Ranked causes
+
+1. **NVIDIA issues at only 87-90% of its own ALU bound (all 46 PCs).** This is
+   the whole NVIDIA gap and more.
+   - RTX 20: 28,344 bound vs 32,424 measured SMSP-cycles a warp (87.4%). SRB
+     about 29,140.
+   - RTX 30: 89.1-89.4% of bound on three PCs. SRB's budget 13,900-14,350 slots.
+   - RTX 40: 26,964 bound vs 30,892 measured (87.1%). SRB 28,412.
+   - RTX 50: 28,278 bound vs 31,368 measured (90.1%). SRB 27,980, 1.1% under our
+     pure ALU count.
+   - On the clean below-cap PCs (3070 8fb34ed6, 5060 Ti ×2, 4070 Super at 120 W)
+     energy per nonce is about equal (our nonces per joule 98.4%, 100.0%, 98.5%)
+     while SRB uses about 10% fewer cycles. That fits "same work, fewer idle
+     cycles", not "SRB does much less work".
+2. **IMAD.WIDE with a 64-bit register addend costs about 1 cycle more on Ada.**
+   This is the one stall source measured directly (ub75 hand-SASS kernels on
+   rig01's 4090, `qwf1/rtx40/ub/res.txt`).
+   - WIDE alone 4.03 with or without an addend, so it is free when alone.
+   - Beside three-input IADD3s: w+a3 4.23 vs wa+a3 5.27; w+2a3 6.09 vs wa+2a3
+     7.10; 2w+2a3 8.56 vs 2wa+2a3 10.63. So +0.85-1.3 cycles.
+   - Beside two-input adds: w+a2 4.26 vs wa+a2 4.52. So +0.26-0.32.
+   - The model "2 cycles per ALU slot + 0.9 per addend WIDE" predicts 30,900 vs
+     30,892 measured. Per block: S 864 vs 877, partial round 338 vs 344.
+   - On Turing, ub75 (28 Nov) measured +0.4-1.1 cycles: 1,170-3,220 of the 4,080
+     cycles a warp lost on RTX 20. Not measured on Ampere or sm_120.
+   - The ub data is read two ways. Judge 1, dividing rates by clock (several ub
+     legs hit 449 W and dropped to 2,6xx MHz), finds the addend itself is the
+     cost: one more read on an IADD3 is free per clock (w_a3 0.482 vs w_a2 0.479
+     MH/s per MHz), and wai_2a3 (0.429) is well under 2w_2a3 (0.476). The reuse
+     analysis reads it as a register-read cost. Workflow 2's first probe
+     decides it (below).
+3. **Register-bank conflicts, likely the rest.** Every addend WIDE reads at least
+   two registers from one bank, because the 64-bit addend pair takes one from
+   each. On sm_89, 960 addend WIDEs a nonce read three from one bank. sm_89,
+   sm_86 and sm_75 set no reuse flags at all. Banks were checked on a 5070 on
+   29 Nov (within 6% of unavoidable). Not measured on Turing.
+4. **Carries are not mispriced.** IADD3.X is 81% of ALU ops on sm_89 but costs
+   the same 2.04 cycles as a plain add. It matters only because the ALU pipe is
+   the one that binds (5% fuller than the multiplier). On RTX 50 the adds are
+   limited by one carry input a cycle: about 14.6k carry inputs a nonce, about
+   11k from product folds.
+5. **Turing may also do more work.** Below the cap on 7 RTX 20 PCs, power per
+   clock is equal (0.98-1.02) but our nonces per joule are only 0.876-0.937 of
+   SRB's. So SRB may use about 1,400 fewer ALU slots on Turing. A hint, not a
+   measurement.
+6. **RDNA 2 still builds the old arithmetic (QH_ARITH 2).** 5,277 multiplies plus
+   21,579 other VALU a nonce, against 15,791 on the gfx11/12 path (QH_ARITH 4).
+   That is 61% of our excess over SRB's budget. The QH_ARITH 4 carry form
+   (v_cndmask + v_add3) is itself wasteful on RDNA 2, where carries run at full
+   rate: even with it we need 36,904 clocks a nonce against SRB's 33,230 or
+   fewer. QH_A4_RDNA2 (goal/q5-amd 862ebb26) builds (94 VGPRs, occupancy 10) but
+   was never timed. Chedr's rig now runs at about 1,750 MHz; the 1,400 MHz cap
+   is gone. SRB 3.9.x is about 2.8% better per clock there than 3.8.6.
+7. **RDNA 3/4: a 1.3-3% per-clock remainder** we can't split with one clock sample
+   per leg and no power.
+8. **Arc A750: 8,609 int-pipe cycles a nonce vs SRB's 8,300 or fewer** (13 Nov,
+   not re-examined).
+
+### Chosen fix plan
+
+Two of three judges picked the bank-aware reuse pass. The third picked dl=1. The
+plan takes the reuse pass as the main line and runs dl=1 and the reuse-pairing
+probes as controls in the same session, so one rig01 session tells us which
+mechanism is real before any body change.
+
+**Main line: bank-aware reuse and commutative slot swaps (option ru2=1).** A new
+pass in full75.py (sm_75, sm_86, sm_89) after timing(), then a port to
+full120.py (sm_120). It adds no instructions and no registers, and steps 1-2
+keep the order. The arithmetic, kf_consts, the Python reference simulation and
+verify-core all stay as they are.
+
+1. Commutative slot choice: for each IMAD.WIDE pick which of a and b goes in slot
+   A or B, and for each three-source IADD3/IADD3.X pick the slot order (carry-ins
+   and negations move with their operand), so recently read registers come from
+   the reuse cache.
+2. Bank-aware reuse flags: if the cache holds one entry per slot per bank (Pearl's
+   Turing IMMA finding, reuse2.py), flag a read whenever the next read of that
+   slot and bank is the same register with no write between. Today's reuse_bits
+   flags only the very next instruction, and is on only for sm_120.
+3. Later and separately: a read-port term in the scheduler (prefer an ALU op with
+   at most 2 uncached reads after an addend WIDE), and let bank=1 score the 629
+   remaining one-bank addend WIDEs. Race steps 1-2 before step 3.
+
+Simulated on the shipped bodies (`qwf1/asm/reuse.py`):
+- sm_89: register reads 36,495 → 32,510 a nonce; 4-read addend WIDEs 2,260 →
+  1,173; reuse hits 3,985 against 979 for the next-instruction rule.
+- sm_86: reads 34,853 → 31,762; 4-read addend WIDEs 1,344 → 1,028.
+
+**Grafts.**
+- From the reuse-pairing plan: if reuse holds, a sub-option that issues the
+  diagonal products' Pp,Q back to back (shared x.lo) and X,Y back to back (shared
+  x.hi), with Q's own temp pair only if R78/R79 cover it. Today the shared R14
+  temp keeps them apart. No zigzag over more than one product until occupancy is
+  shown safe. If the cache needs strict adjacency, limit flags to adjacent pairs.
+- From the dl=1 plan: build sm_89 with "dl=1 Psm=0" (sm=1 runs out of register
+  pairs in Ploop) as one extra leg. It removes 528 addend WIDEs a nonce without
+  changing register reads, so it is the control: if dl=1 gains and ru2 doesn't,
+  the cost is the addend itself, and the next step is removing more of the 2,112
+  diagonal addends. If ru2 gains and dl=1 doesn't, the cost is reads.
+
+### Expected gain per family
+
+Cycle gains first, then the displayed figure. On a capped card a stall saving is
+worth about half, because the clock drops when more work runs per cycle.
+
+| Family | ru2 steps 1-2, per clock | Displayed, capped cards | dl=1 control |
+|---|---|---|---|
+| RTX 40 | +2 to +5% (simulated reads; judge 1 thinks much less) | about +1 to +3% | -0.5 to +2% |
+| RTX 30 | +1.5 to +4% | about +1 to +2% | none (already on) |
+| RTX 20 | +1.5 to +4%, lower half likely | about +1 to +2% | none (already on) |
+| RTX 50 | +1 to +3% (not simulated on sm_120) | about +0.5 to +1.5% | 0 to +1% |
+| AMD, Arc | none | none | none |
+
+The low end is real: if integer ops evict the cache every instruction, ru2 falls
+back to the next-instruction rule, under 1% (as on sm_120). None of this closes
+the 8-10 point NVIDIA gap on its own. Its job is to prove which mechanism costs
+the cycles, and to take the first few points.
+
+### How Workflow 2 would test it (not approved, not started)
+
+All on rig01's 4090 first, $0, then other families.
+
+1. Probes in one session, every rate divided by its clock:
+   - ub75: does an IMAD/IADD3 slot-A entry survive one instruction that reads the
+     other bank in slot A?
+   - lab/ub kernels at the body's 1:2 mix, an immediate-multiplier addend WIDE
+     beside three-input IADD3s: (a) as now, (b) slot a from reuse, (c) slot c
+     (the addend pair) from reuse, (d) no addend, read moved to the IADD3.
+   - Use reuse.py to count reads and addend WIDEs for each variant.
+2. If the probes support it: build ru2=1 on sm_89, check it with full75's
+   simulator and the core's startup check, then verify-core.
+3. A/A-twinned qbox legs on the 4090: shipped cubin, ru2=1, dl=1 Psm=0.
+4. If it wins: sm_86 and sm_75 builds, verify-core, then RTX 20/30 PCs; port to
+   full120.py for RTX 50. Everything stays behind off-by-default options so
+   shipped hashes don't change until a win is proven.
+
+Separate AMD line, for its own decision: time QH_A4_RDNA2 (862ebb26) against the
+shipped build and SRB on Chedr's RX 6600 and RX 6800 (predicted about 72% → 84%
+of SRB 3.9.4), then write an RDNA 2 carry form that keeps carries as lane masks.
+Both need Chedr to pause his miner.
+
+### Tried and costed, skip these
+
+- Karatsuba for the constant multiply: 3 WIDE + at least 7 ALU against 4 WIDE + 4
+  ALU, about -3.8% on Ada. The general multiply is worse.
+- 22-bit limbs (9 products, 6 for a square), lazy reduction (already shipped as
+  sq3 where it applies), hl=1 (left off on sm_120 by q8-nv).
+- Moving IMAD.X/IMAD.MOV to the ALU (rebalance.py, -8%), QC_IMX on sm_120 (-14%),
+  IMAD.HI-style fold (-5%), squares as four products (lost).
+- Schedule knobs on sm_120 (ybit, plat, lat, sbatch, QC_DESYNC): inside noise.
+- QH_ARITH 3 on gfx1032: 22,635 other VALU, worse than shipped.
+
+### What was not measured
+
+- SRBMiner could not run on rig01: Windows Defender quarantines its exe. No
+  Defender exclusion was added. Every SRB figure is from Salad and Vast.
+- The addend cost on Ampere and sm_120; bank-conflict cost on Turing.
+- Whether SRB does less work or issues better cannot be settled by observation;
+  profiling SRB is off limits.
+- RDNA 2 for #339 is a model (instruction counts × 13 Nov rates × 93%
+  efficiency); Chedr's SRB was mining on every card.
+- AMD Salad PCs have one clock sample per leg and no power. The Vast 4060s read
+  0 W.
+
+Files: `scratchpad/qwf1/` (race/split.py and split.json; rtx40/ub/res.txt and
+verify.log; rtx2050/hist_sm_*.json; asm/reuse.py and sm89.lst; mulpipe/;
+partial/wide.py; amd/dyn.py).
+
 ## Ceilings: how much room each card has
 
 Before tuning, each agent counts the integer instructions per nonce (theirs, and quantus-miner's open
