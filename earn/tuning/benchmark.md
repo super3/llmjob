@@ -467,6 +467,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RX 7900 XT (20 GB) | Salad | 8433b410 | 48.9 (v0.7.9) | — | 48.8 (3.9.4) | — | 100.3% |
 | RTX 2060 (12 GB) | Salad (172 W, 12 GB) | e2c5c0fd | 46.3 (v0.7.9) | 47.2 (2.22.5) | 47.3 (3.9.4) | 46.9 (1.8.7) | 97.9% |
 | RTX 3070 (8 GB) | Salad (270 W) | 4d4a90fa | 75.1 (v0.7.9) | 78.7 (2.22.5) | 78.1 (3.9.4) | 77.9 (1.8.7) | 95.4% |
+| RX 7800 XT (16 GB) | Salad | 92279ddb | 34.6 (v0.7.9) | — | 34.7 (3.9.4) | — | 99.9% |
 
 **The v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, 10 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 1cf76683. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t5- to t9-r*. NVIDIA: bench.py in release mode (BENCH_VPOOL=208), every miner on the stand-in pool and the release's cores each pass a 120 s hit check first. AMD: the release's own HIP core (BENCH_AMD_REL=1). 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
 
@@ -478,6 +479,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 - RX 7900 XTX `d693bb9f` (no power limit read, driver ?): ours 58.4, PeakMiner not run, SRBMiner 57.8, OneZeroMiner not run: 101.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RX 7900 XT `bb1b51f0` (no power limit read, driver ?): ours 45.0, PeakMiner not run, SRBMiner 44.6, OneZeroMiner not run: 101.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RX 7900 XT `8433b410` (no power limit read, driver ?): ours 48.9, PeakMiner not run, SRBMiner 48.8, OneZeroMiner not run: 100.3% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RX 7800 XT `92279ddb` (no power limit read, driver ?): ours 34.6, PeakMiner not run, SRBMiner 34.7, OneZeroMiner not run: 99.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 2080 Ti `f3e04e16` (200.00 W, driver 621.47): ours 85.1, PeakMiner 83.9, SRBMiner 87.7, OneZeroMiner 86.6: 97.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 2080 Ti `183b3f22` (221.00 W, driver 621.47): ours 87.0, PeakMiner 86.3, SRBMiner 91.0, OneZeroMiner 91.3: 95.3% of OneZeroMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 2080 `7dde7a7e` (225.00 W, driver 621.14): ours 68.3, PeakMiner 68.0, SRBMiner 64.3, OneZeroMiner 64.4: 100.4% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
