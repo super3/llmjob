@@ -962,32 +962,6 @@ describe('NEB', () => {
     expect(parseCliArgs(['-a', ADDR, '--neb-dataset', ' ']).settings.nebDataset).toBeNull();
     for (const flag of ['--neb-address <neb1…>', '--neb-pool <host:port>', '--neb-dataset <file>']) expect(USAGE).toContain(flag);
   });
-
-  test('NEB and Pearl on one card: --card-coin N:neb+pearl, or --neb-swap for every Pearl card', () => {
-    expect(parseCliArgs(['-a', ADDR]).settings.nebSwap).toBeNull();
-    const r = parseCliArgs(['-a', ADDR, '--neb-address', NEB, '--card-coin', '1:neb+pearl,0:neb,2:pearl']);
-    expect(r.errors).toEqual([]);
-    expect(r.settings).toMatchObject({ nebSwap: [1], nebCards: [0], cardCoins: { 2: 'pearl' } });
-    const only = parseCliArgs(['-a', ADDR, '--neb-address', NEB, '--card-coin', '0:neb+pearl']);
-    expect(only.settings).toMatchObject({ nebSwap: [0], nebCards: null, cardCoins: null });
-    expect(parseCliArgs(['-a', ADDR, '--neb-address', NEB, '--neb-swap']).settings).toMatchObject({ nebSwap: true, nebCards: null });
-    expect(parseCliArgs(['-a', ADDR, '--neb-address', NEB, '--neb-swap=1']).errors).toEqual(['--neb-swap takes no value']);
-    expect(USAGE).toContain('--neb-swap');
-  });
-
-  test('NEB and Pearl on one card: what it needs', () => {
-    expect(parseCliArgs(['-a', ADDR, '--neb-swap']).errors)
-      .toEqual(['NEB and Pearl on one card needs --neb-address (your neb1… payout address)']);
-    expect(parseCliArgs(['--neb-address', NEB, '--card-coin', '0:neb+pearl']).errors).toEqual([
-      '--address is required (your prl1p… payout address)',
-      'NEB and Pearl on one card needs --address (your prl1p… payout address)',
-    ]);
-    expect(parseCliArgs(['--coin', 'quantus', '--quantus-address', QZ, '-a', ADDR, '--neb-address', NEB, '--neb-swap']).errors)
-      .toEqual(['NEB and Pearl on one card cannot run beside --coin quantus']);
-    const llm = parseCliArgs(['--mode', 'llm', '--neb-address', NEB, '--neb-swap']);
-    expect(llm.settings.warnings).toEqual(['--neb-swap and neb+pearl do nothing with --mode llm: no card mines']);
-    expect(llm.settings.nebSwap).toBeNull();
-  });
 });
 
 // Monero on the CPU: off unless an address is given.

@@ -415,8 +415,6 @@ class PearlMiner extends EventEmitter {
     // slot -> device (see pauseCards). Not in `cores`, so jobs, hashrate ticks
     // and stop() pass them by, but still this run's cards.
     this.paused = new Map();
-    // Card indices another coin holds (see holdCards); start() takes the engine's set.
-    this.held = new Set();
     // slot -> timer for a paused card whose resume found its VRAM taken (see
     // resumeCards). Cleared by stop(), and by a new pause of that card.
     this.resumeRetries = new Map();
@@ -441,8 +439,6 @@ class PearlMiner extends EventEmitter {
   start(settings = {}) {
     if (this.running) return false;
     this.settings = settings;
-    // The cards another coin holds (see holdCards). The engine keeps the set across starts.
-    this.held = settings.held instanceof Set ? settings.held : new Set();
     this.running = true;
     this.fp8 = !!settings.fp8;
     this.forked = false;
@@ -573,12 +569,6 @@ class PearlMiner extends EventEmitter {
       if (card && Number.isInteger(card.index)) opts.deviceIndex = card.index;
       // Everything a restart needs to open this card again (see _scheduleRestart).
       const slot = { opts, runs: 0, fails: 0, startedAt: 0, stripRejects: 0, stripAccepts: 0 };
-      // A card another coin holds now (see holdCards) starts paused: opened here, it would find that coin's
-      // memory taken, or take memory that coin is about to need.
-      if (card && this.held.has(card.index)) {
-        this.paused.set(slot, { index: card.index, name: card.name });
-        continue;
-      }
       let device;
       try {
         ({ device } = this._openCore(slot, wallet, worker));
@@ -614,9 +604,8 @@ class PearlMiner extends EventEmitter {
 
     // Nothing started at all. Report the first reason as the error: with one
     // card that IS the reason, and the log above has already listed the rest.
-    // There is always a reason — every card either started, failed or is held.
-    // A held card counts as started: it opens when it is given back.
-    if (!this.cores.length && !this.paused.size) {
+    // There is always a reason — every card either started or failed.
+    if (!this.cores.length) {
       this.emit('error', new Error(failures[0].message));
       return false;
     }
@@ -2277,8 +2266,6 @@ class PearlMiner extends EventEmitter {
     for (const [slot, device] of [...this.paused]) {
       const index = device ? device.index : null;
       if (indices != null && !indices.includes(index)) continue;
-      // Another coin has it: it comes back when that coin lets go (releaseCards), not after a prompt.
-      if (this.held.has(index)) continue;
       this.paused.delete(slot);
       this._cancelResumeRetry(slot);
       // A pause is not a fault. Keep when the card last came up, so a fault
@@ -2331,21 +2318,6 @@ class PearlMiner extends EventEmitter {
       done.push(device);
     }
     return done;
-  }
-
-  // Hand cards to another coin (NEB, which mines on them through its TESS
-  // blocks) and take them back. A held card is paused as for a prompt, its
-  // core closed and its memory free when this returns; a prompt's resume
-  // passes it by, and a start opens it paused. Returns the cards paused or
-  // opened, as pauseCards and resumeCards do.
-  holdCards(indices) {
-    for (const i of indices) this.held.add(i);
-    return this.pauseCards(indices);
-  }
-
-  releaseCards(indices) {
-    for (const i of indices) this.held.delete(i);
-    return this.resumeCards(indices);
   }
 
   _cancelResumeRetry(slot) {

@@ -27,11 +27,6 @@
 #   cli      the CLI itself (src/cli/earn-cli.js --card-coin 0:neb --neb-address ... --neb-dataset ...) on the pool
 #            for SECS seconds, with the core where the CLI looks for it; shares must be accepted
 #   isa      AMD: the scan kernels' instruction counts by kind and their registers, from the compiler
-#   dual     NVIDIA: the NEB + Pearl race. ROUNDS rounds of the legs in LEGS (default "swap pearl neb srbswap"), SECS
-#            seconds each: our CLI with --neb-swap, our CLI on Pearl alone, our CLI on NEB alone, and SRBMiner
-#            SRB2_VER's neb_tess + pearlhash. Each miner reaches both pools through earn/tuning/salad/sharetap.py, so
-#            tools/dualsum.js counts the work each pool accepted the same way for all of them ("dual" lines). Needs
-#            NEB_ADDRESS and PRL_ADDRESS. Pearl on PRL_POOL (prl.rabidmining.com:9933) with release v0.7.8's cores.
 #
 # Then it sleeps (NVIDIA) or returns to amdtest.sh (AMD), so the logs can be read and set-env can start the next run.
 # Every line is "[nvtest] HH:MM:SS <text>" ("[amdtest] HH:MM:SS neb <text>" on AMD), at most 400 characters. Nothing here prints environment variables.
@@ -179,78 +174,6 @@ bench() {
     build_addon $B/v_$name.node "${DEFS:-} $flags" > /dev/null || { tail -8 $B/build.log | emit; say "bench $name: build failed"; continue; }
     regs "$name" | grep -a nbk_scan | emit
     bench_one "$name" $B/v_$name.node
-  done
-}
-
-# The NEB + Pearl race (dual). Release v0.7.8's Pearl cores and the fold's cubins, each checked by SHA-256, go
-# beside node (pearlCore.js looks in <node's folder>/native), so the CLI mines Pearl as a release does.
-PCORE_URL=https://github.com/super3/llmjob/releases/download/v0.7.8
-PCORE_FILES="pearl_core.node|81c09510a3267ab0606571c0b40798d8e1f5b592a8da5f053fe583d8893db846
-pearl_core_cu13.node|58fe8a40001e351e9caeefbb8a40e68fa10a9ada14804e423eab5a3dd98b036b
-pearl_rot_sm120.cubin|0b18daa73b14dceed32f8eac7607d955dc1ee2751390126d074c265ddeb3affa
-pearl_rot_sm120w.cubin|d48a7a84288bf27b553dccd5db2ca7411ef6a6ddcf517f9f5286a597e627d809
-pearl_rot_sm86.cubin|94b987092ac97378242661e77f28761dcf8fa297ed5cb8aa92041c1df1f2dc86
-pearl_rot_sm89.cubin|38321daddd86cfdb2f747b5c6382a98fd97a8e877f0752ea72580b23d3216e0e"
-SRB2_VER=${SRB2_VER:-3.9.2}; SRB2_MD5=${SRB2_MD5:-d7487f5c525ad96343ba9b2054d32566}
-PRL_POOL=${PRL_POOL:-prl.rabidmining.com:9933}
-
-pcore() {
-  local d=$NODE/bin/native f sha
-  mkdir -p $d
-  while IFS='|' read -r f sha; do
-    echo "$sha  $d/$f" | sha256sum -c --quiet - > /dev/null 2>&1 && continue
-    curl -fsSL --retry 3 "$PCORE_URL/$f" -o "$d/$f" || { say "pcore: download $f failed"; return 1; }
-    echo "$sha  $d/$f" | sha256sum -c --quiet - > /dev/null 2>&1 || { say "pcore: checksum $f"; return 1; }
-  done <<< "$PCORE_FILES"
-}
-
-# dleg WHO N: one leg of the race, SECS seconds.
-dleg() {
-  local who=$1 n=$2 pid t0 t1 nt pt srbx w=${WORKER:-nd1}
-  local nl=$B/dual-$n-$who-neb.jsonl pl=$B/dual-$n-$who-prl.jsonl
-  python3 $R/earn/tuning/salad/sharetap.py tap 13470 ${POOL%:*} ${POOL#*:} $nl > /dev/null 2>&1 & nt=$!
-  python3 $R/earn/tuning/salad/sharetap.py tap 19933 ${PRL_POOL%:*} ${PRL_POOL#*:} $pl > /dev/null 2>&1 & pt=$!
-  sleep 2
-  cd $R/earn || fail "no earn"
-  local cli="node src/cli/earn-cli.js --mode mining --no-update --no-report --no-serve --gpu-index 0"
-  case $who in
-    swap) $cli -a "$PRL_ADDRESS" --pool 127.0.0.1:19933 --neb-address "$NEB_ADDRESS" --neb-pool 127.0.0.1:13470 \
-            --neb-dataset $DATASET --neb-swap --worker ${w}swap > $B/dual.log 2>&1 & pid=$! ;;
-    pearl) $cli -a "$PRL_ADDRESS" --pool 127.0.0.1:19933 --worker ${w}prl > $B/dual.log 2>&1 & pid=$! ;;
-    neb) $cli --neb-address "$NEB_ADDRESS" --neb-pool 127.0.0.1:13470 --neb-dataset $DATASET --card-coin 0:neb \
-           --worker ${w}neb > $B/dual.log 2>&1 & pid=$! ;;
-    srbswap)
-      SRB_VER=$SRB2_VER SRB_MD5=$SRB2_MD5 srb_get || return
-      srbx=/opt/srb/SRBMiner-Multi-${SRB2_VER//./-}/SRBMiner-MULTI
-      (cd "$(dirname "$srbx")" && exec "$srbx" --algorithm-gpu neb_tess --algorithm-gpu pearlhash \
-         --pool 127.0.0.1:13470 --pool 127.0.0.1:19933 --wallet "$NEB_ADDRESS.${w}srb" --wallet "$PRL_ADDRESS.${w}srb" \
-         --disable-cpu --api-enable --api-port 21550 ${SRB_ARGS:-} > $B/dual.log 2>&1) & pid=$! ;;
-    *) say "dual: no leg $who"; kill $nt $pt; return ;;
-  esac
-  t0=$(date +%s)
-  ( sleep "${SECS:-1200}"; kill -TERM $pid 2> /dev/null; pkill -f SRBMiner-MULTI ) &
-  ( tail -n +1 -f --pid=$pid $B/dual.log 2> /dev/null | grep --line-buffered -a -E 'back to the other coin|error|warn|fail|core|⛏' \
-      | grep --line-buffered -v 'share accepted' | LC_ALL=C tr -cd ' -~\n' | sed -u "s/^/$who /" | emit ) &
-  watch $pid "$who"
-  wait $pid
-  t1=$(date +%s)
-  sleep 3
-  kill $nt $pt 2> /dev/null
-  say "dual leg $n $who $t0 $t1 $(node native/neb/tools/dualsum.js --neb $nl --prl $pl --from $t0 --to $t1 | head -1)"
-}
-
-dual() {
-  [ -n "${NEB_ADDRESS:-}" ] && [ -n "${PRL_ADDRESS:-}" ] || { say "dual: needs NEB_ADDRESS and PRL_ADDRESS"; return; }
-  pcore || return
-  mkdir -p $R/earn/native/neb/build && cp $ADDON $R/earn/native/neb/build/ || { say "dual: no core to copy"; return; }
-  cd $R/earn || fail "no earn"
-  if [ ! -d node_modules/tweetnacl ]; then
-    npm ci --omit=dev --ignore-scripts --no-audit --no-fund > $B/npm.log 2>&1 || { tail -5 $B/npm.log | emit; say "dual: npm ci failed"; return; }
-  fi
-  models $(( ${ROUNDS:-2} * ${SECS:-1200} * 5 + 600 ))
-  local r leg
-  for r in $(seq 1 "${ROUNDS:-2}"); do
-    for leg in ${LEGS:-swap pearl neb srbswap}; do dleg $leg $r; done
   done
 }
 
@@ -494,7 +417,6 @@ for st in ${STAGES:-verify live mine}; do
     supr) supr ;;
     cli) cli ;;
     isa) isa ;;
-    dual) dual ;;
     *) say "unknown stage $st" ;;
   esac
 done

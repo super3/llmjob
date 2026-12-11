@@ -1184,11 +1184,7 @@ Usage: llmjob-earn-cli --address <prl1p…> [options]
                            HeroMiners, such as qtc-us.kryptex.network:7049
       --card-coin <list>   A coin for single cards: 0:pearl,1:quantus. A card
                            not listed mines --coin. A card can also mine NEB
-                           (2:neb), or NEB on its TESS blocks and Pearl the
-                           rest of the time (2:neb+pearl): experimental, in
-                           the log only
-      --neb-swap           Every Pearl card mines NEB on TESS blocks and Pearl
-                           on Kepler blocks (2:neb+pearl for each card)
+                           (2:neb): experimental, in the log only
       --neb-address <neb1…>  Your NEB payout address, for the cards --card-coin
                            gives to NEB
       --neb-pool <host:port>  Mine NEB on this pool instead of

@@ -22,7 +22,7 @@ const { hitList } = require('./nebCore');
 //   'stopped'    code: 1 when it gave up on its own, else 0
 //   'error'      Error: why it gave up
 //
-// settings: { address, worker, endpoint, cards, datasets, datasetHash, swap }.
+// settings: { address, worker, endpoint, cards, datasets, datasetHash }.
 // `datasets` is the network's dataset file parsed (nebhash2.parseDatasets) and
 // `datasetHash` its BLAKE3 as hex; the pool names the hash it expects when the
 // miner subscribes, and a miner with another file stops.
@@ -50,19 +50,6 @@ const { hitList } = require('./nebCore');
 // back and the other slot's table has taken the buffer, the card builds the
 // returning slot's table again. Two buffers do not fit: a Kepler table of
 // 21 GB and a TESS one of 17.5 GB on a 24 GB card.
-//
-// Swap cards (settings.swap) share the card with another coin, Pearl, and
-// mine NEB only on the jobs of some slots (TESS). Blocks alternate between the
-// datasets, and a card evaluates several times as many TESS attempts a second
-// as Kepler ones for the same reward a block, so TESS blocks are short and are
-// where NEB pays; through the long Kepler blocks the other coin pays more.
-//   swap = { cards: [index, ...], slots: [slot, ...], take(index), give(index), keepBytes }
-// take(index) has the other coin let go of the card, its memory free once
-// what it returns has settled; give(index) hands the card back. A swap card
-// takes the card when a job of its slots comes, and gives it back when a job
-// of another slot comes or there is no job. keepBytes is card memory the
-// triple table leaves for the other coin, so the table's buffer can stay while
-// the other coin mines; null frees the buffer at each hand-back instead.
 
 const RECONNECT_MS = 5000;
 const LOGIN_TIMEOUT_MS = 20 * 1000;
@@ -95,8 +82,6 @@ const TRIPLE_RATE_GUESS = 200000;
 const BLOCK_MS_AT_FULL = 4000;
 const BLOCK_MS_LEAST = 5000;
 const BLOCK_MS_MOST = 600000;
-// The slot a swap card mines NEB on unless told: TESS, the network's second dataset.
-const SWAP_SLOT = 1;
 
 // The first guess of how long a block of a model lasts, in milliseconds.
 function blockGuess(live, samples) {
@@ -241,9 +226,6 @@ class NebEngine extends EventEmitter {
     const datasets = settings.datasets;
     if (!Array.isArray(datasets) || !datasets.length) return fail('the NEB dataset file is not loaded');
     const indices = Array.isArray(settings.cards) ? settings.cards : this.factory.devices.map((d) => d.index);
-    const swap = settings.swap || null;
-    this.swap = swap ? Object.assign({ keepBytes: null }, swap, { slots: swap.slots || [SWAP_SLOT] }) : null;
-    const swapped = new Set(swap ? swap.cards : []);
     // A random lane per run and card: two runs, or two cards, never try the same header.
     const runLane = this.random(LANE_BYTES - 1);
     this.cards = [];
@@ -264,11 +246,8 @@ class NebEngine extends EventEmitter {
         // Each slot's model info (from setModel), whether its model got a table, and the slot whose table is in the
         // card's buffer now (null: none).
         info: [], tabled: [], tableSlot: null,
-        // A swap card: whether NEB has the card now, since when, its turns and the time they took in all.
-        swap: swapped.has(index), holding: false, heldSince: 0, heldMs: 0, turns: 0,
       });
-      this._log('info', 'card ' + index + ': ' + name + (swapped.has(index)
-        ? ' · NEB on dataset ' + this.swap.slots.join(', ') + ' only, the other coin on the rest' : ''));
+      this._log('info', 'card ' + index + ': ' + name);
     }
     if (!this.cards.length) return fail('no card would open a NEB core');
     this.running = true;
@@ -309,22 +288,8 @@ class NebEngine extends EventEmitter {
   async _run(card) {
     while (this.running && !card.dead) {
       const job = this._liveJob();
-      // A swap card mines only its slots' jobs: on another slot's, or with none, the other coin has the card.
-      const mine = job && (!card.swap || this.swap.slots.includes(job.slot));
-      if (!mine) {
-        try {
-          if (card.holding) await this._handBack(card);
-          else await this._waitForWork();
-        } catch (e) {
-          if (!this.running) return;
-          // Its triple buffer would not go: a core in that state has nothing more to give either coin.
-          this._cardFailed(card, 'its core failed: ' + errText(e));
-          return;
-        }
-        continue;
-      }
-      if (card.swap && !card.holding) {
-        await this._take(card);
+      if (!job) {
+        await this._waitForWork();
         continue;
       }
       // The rate shown is the current model's: a new model or the other slot starts it again. Smoothed across the
@@ -375,48 +340,6 @@ class NebEngine extends EventEmitter {
     }
   }
 
-  // A swap card takes the card from the other coin, which lets go of it (its memory free) before NEB touches it.
-  async _take(card) {
-    const t0 = this.now();
-    await this.swap.take(card.index);
-    card.holding = true;
-    if (!this.running) {
-      this._release(card);
-      return;
-    }
-    card.heldSince = this.now();
-    card.takeMs = card.heldSince - t0;
-    card.turns++;
-  }
-
-  // And gives it back, the triple table's buffer first when the other coin has no room set aside beside it.
-  async _handBack(card) {
-    card.rate = 0;
-    card.screened = 0;
-    card.work = null;
-    const held = this.now() - card.heldSince;
-    card.heldMs += held;
-    if (this.swap.keepBytes == null && card.tableSlot != null) {
-      const slot = card.tableSlot;
-      card.tableSlot = null;
-      card.tabled = [];
-      await card.core.buildTriples(slot, 0, 0);
-      // A stop meanwhile has given the card back already.
-      if (!card.holding) return;
-    }
-    this._release(card);
-    this._status(card);
-    this._log('info', 'card ' + card.index + ' back to the other coin after ' + (held / 1000).toFixed(1) + ' s of NEB'
-      + ' (taken in ' + card.takeMs + ' ms) · turn ' + card.turns + ', ' + Math.round(card.heldMs / 1000) + ' s of NEB in all');
-  }
-
-  // A swap card NEB holds as it stops or fails goes back to the other coin, its core closed first.
-  _release(card) {
-    if (!card.holding) return;
-    card.holding = false;
-    this.swap.give(card.index);
-  }
-
   // The card's lane, then a counter: a new header for every batch.
   _extranonce2(card) {
     const size = this.session.extranonce2Size;
@@ -446,9 +369,7 @@ class NebEngine extends EventEmitter {
     card.tabled[slot] = false;
     if (info.maxLive < 2 || typeof card.core.buildTriples !== 'function') return;
     // The card's free memory and its triple buffer, which the last table (this slot's or the other's) leaves.
-    // A swap card leaves the other coin its room too.
-    const keep = card.swap && this.swap.keepBytes ? this.swap.keepBytes : 0;
-    const bytes = info.freeBytes + info.tripleBytes - TRIPLE_RESERVE - keep;
+    const bytes = info.freeBytes + info.tripleBytes - TRIPLE_RESERVE;
     this.blockPrior[slot] = blockGuess(info.live, info.samples);
     // The table is over the dense rows: the sparse ones (nebCore.js) are in no table.
     const ask = (rate) => triplePlan({
@@ -521,7 +442,6 @@ class NebEngine extends EventEmitter {
     card.dead = true;
     card.rate = 0;
     try { card.core.close(); } catch (e) { /* already gone */ }
-    this._release(card);
     this._log('error', 'card ' + card.index + ' stopped: ' + why);
     this._status(card);
     if (this.cards.every((c) => c.dead)) {
@@ -737,7 +657,6 @@ class NebEngine extends EventEmitter {
       if (c.dead) continue;
       c.rate = 0;
       try { c.core.close(); } catch (e) { /* already gone */ }
-      this._release(c);
     }
     this._wake();
     this.emit('stopped', failed ? 1 : 0);
@@ -748,5 +667,5 @@ class NebEngine extends EventEmitter {
 module.exports = {
   NebEngine, RECONNECT_MS, LOGIN_TIMEOUT_MS, LOGIN_RETRY_MS, SILENCE_MS, WATCHDOG_MS, STATUS_MS, BATCH_MS, FIRST_BATCH,
   MAX_BATCH, MAX_HITS, BAD_HIT_LIMIT, POOL_GRACE_MS, MODELS_KEPT, TRIPLE_MAX_ROWS, TRIPLE_RESERVE, TRIPLE_MIN_ROWS,
-  SWAP_SLOT, BLOCK_MS_AT_FULL, BLOCK_MS_LEAST, BLOCK_MS_MOST, blockGuess, TRIPLE_RATE_GUESS, TRIPLE_MIN_GAIN, tripleEntries, tripleBytes, tripleRowsFor, triplePlan,
+  BLOCK_MS_AT_FULL, BLOCK_MS_LEAST, BLOCK_MS_MOST, blockGuess, TRIPLE_RATE_GUESS, TRIPLE_MIN_GAIN, tripleEntries, tripleBytes, tripleRowsFor, triplePlan,
 };

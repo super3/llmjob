@@ -55,36 +55,10 @@ function deps(over = {}) {
 
 describe('splitNebPairs', () => {
   test('takes the NEB pairs out of --card-coin\'s value', () => {
-    expect(run.splitNebPairs('0:pearl, 2:neb,1=NEB ,3:quantus,2:neb')).toEqual({ neb: [1, 2], swap: [], rest: '0:pearl,3:quantus' });
-    expect(run.splitNebPairs('5:neb')).toEqual({ neb: [5], swap: [], rest: '' });
-    expect(run.splitNebPairs('0:nebula,x:neb')).toEqual({ neb: [], swap: [], rest: '0:nebula,x:neb' });
-    expect(run.splitNebPairs(null)).toEqual({ neb: [], swap: [], rest: '' });
-  });
-
-  test('neb+pearl (or pearl+neb) pairs are the swap cards', () => {
-    expect(run.splitNebPairs('3:neb+pearl,1:Pearl+NEB,2:neb,0:pearl,1:neb+pearl'))
-      .toEqual({ neb: [2], swap: [1, 3], rest: '0:pearl' });
-  });
-});
-
-describe('swapCards and swapLink', () => {
-  test('--neb-swap: every listed Pearl card; a list: the Pearl cards on it; nothing for an unlisted rig', () => {
-    expect(run.swapCards({ nebSwap: true }, [0, 1, 3])).toEqual([0, 1, 3]);
-    expect(run.swapCards({ nebSwap: [1, 2] }, [0, 1, 3])).toEqual([1]);
-    expect(run.swapCards({ nebSwap: true }, [null])).toEqual([]);
-    expect(run.swapCards({ nebSwap: null }, [0])).toEqual([]);
-  });
-
-  test('take holds the card in the Pearl engine, give releases it; nothing without an engine', () => {
-    const pearl = { holdCards: jest.fn(), releaseCards: jest.fn() };
-    let now = pearl;
-    const link = run.swapLink(() => now);
-    link.take(2);
-    link.give(2);
-    expect(pearl.holdCards).toHaveBeenCalledWith([2]);
-    expect(pearl.releaseCards).toHaveBeenCalledWith([2]);
-    now = null;
-    expect(() => { link.take(1); link.give(1); }).not.toThrow();
+    expect(run.splitNebPairs('0:pearl, 2:neb,1=NEB ,3:quantus,2:neb')).toEqual({ neb: [1, 2], rest: '0:pearl,3:quantus' });
+    expect(run.splitNebPairs('5:neb')).toEqual({ neb: [5], rest: '' });
+    expect(run.splitNebPairs('0:nebula,x:neb')).toEqual({ neb: [], rest: '0:nebula,x:neb' });
+    expect(run.splitNebPairs(null)).toEqual({ neb: [], rest: '' });
   });
 });
 
@@ -137,7 +111,7 @@ describe('start', () => {
     expect(t.d.engineFor).toHaveBeenCalledWith({ factory: { label: 'neb_cuda' } });
     expect(t.engine.start).toHaveBeenCalledWith({
       address: NEB, worker: 'rig01', endpoint: 'neb.rabidmining.com:3470', cards: [1],
-      datasets: expect.any(Array), datasetHash: blake3.hash(datasetFile()).toString('hex'), swap: null,
+      datasets: expect.any(Array), datasetHash: blake3.hash(datasetFile()).toString('hex'),
     });
     expect(t.out).toEqual(['neb:        GPU 1 → neb1kwgy…vwr4n on neb.rabidmining.com:3470']);
 
@@ -163,15 +137,7 @@ describe('start', () => {
     run.start(t.d);
     expect(t.d.fs.readFileSync).toHaveBeenCalledWith('/my/file.bin');
     expect(t.out).toEqual(['neb:        every card → neb1kwgy…vwr4n on pool.example:3470']);
-    expect(t.engine.start.mock.calls[0][0]).toMatchObject({ endpoint: 'pool.example:3470', cards: null, swap: null });
-  });
-
-  test('swap cards: said in the log and handed to the engine', () => {
-    const swap = { cards: [1], take: () => {}, give: () => {} };
-    const t = deps({ d: { swap } });
-    run.start(t.d);
-    expect(t.out[1]).toBe('neb+pearl:  GPU 1 mine NEB on TESS blocks and Pearl on Kepler ones');
-    expect(t.engine.start.mock.calls[0][0].swap).toBe(swap);
+    expect(t.engine.start.mock.calls[0][0]).toMatchObject({ endpoint: 'pool.example:3470', cards: null });
   });
 
   test('no dataset file, no core, or an engine that will not start: null, and why', () => {

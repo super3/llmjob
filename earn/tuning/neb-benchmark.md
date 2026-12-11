@@ -240,6 +240,8 @@ made once a warp, and the tile's input rows in shared memory (Kepler faster, TES
 
 ## 1 Dec: NEB + Pearl on one card (`--card-coin N:neb+pearl`)
 
+Removed on 11 Dec (founder's call). NEB 1.1.0 changed the rules at block 30420 (9 Dec): every attempt is now scored on both models, so a TESS block costs the same as a Kepler one and the swap gains nothing. The results below are kept as a record.
+
 The swap mines NEB during TESS blocks and Pearl during Kepler blocks, as SRBMiner 3.9.2 does. Raced on Salad
 (llmjob2, high priority) at baffd3b6, 2 rounds of 15-minute legs each: our swap, Pearl only, NEB only, and
 SRBMiner 3.9.2's swap (its legs logged shares only, so it has no figure here).
