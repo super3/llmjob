@@ -1,11 +1,12 @@
 #!/bin/bash
-# qrace.sh: our Quantus core against SRBMiner on one Salad PC (NVIDIA or AMD), taking turns on the same card, both
-# mining to WALLET on a real pool. A box's container command fetches this file at SCRIPT_SHA (default BASE_SHA) and
+# qrace.sh: our Quantus core against SRBMiner, PeakMiner and OneZeroMiner on one Salad PC (NVIDIA or AMD), taking
+# turns on the same card, all mining to WALLET on a real pool. A box's container command fetches this file at SCRIPT_SHA (default BASE_SHA) and
 # runs it, as qbox.sh's boxes do.
 #
 #   1. the card: name, driver, compute capability or gfx target, power limit
 #   2. setup: apt packages, Node 22 (checked by SHA-256), tweetnacl for the CLI (and node-addon-api on AMD), on
-#      NVIDIA CUDA 12.8.1's compiler from NVIDIA's archives, pinned as in qbox.sh; SRBMiner SRB_VER (checked by MD5)
+#      NVIDIA CUDA 12.8.1's compiler from NVIDIA's archives, pinned as in qbox.sh; SRBMiner SRB_VER (checked by MD5);
+#      on NVIDIA, when LEGS has them, PeakMiner PEAK_VER and OneZeroMiner OZM_VER (checked by SHA-256)
 #   3. the repo at BASE_SHA, and this card's core: cuda/build.sh <cc> or amd/build.sh gpu <gfx>; on an RTX 30 card first
 #      cuda/sm86/build.py, as CI runs it, so the core embeds the patched kernel (SM86=0 leaves it out); on an RTX 40
 #      card the same with --arch sm_89 (SM89=0 leaves it out); on an RTX 50 card with --arch sm_120, and with CU13=1 once
@@ -15,8 +16,10 @@
 #   4. verify: verify-core.js on card 0 (the five checks). If it fails, ours is not raced; SRBMiner still is.
 #   5. race: the legs in LEGS (default "ours srb srb ours"). Each runs WARM seconds unmeasured, then SECS seconds in
 #      which the miner's displayed rate and share counts are read every 10 s and the card every 5 s (NVIDIA). Ours is
-#      the app's CLI (--coin quantus) with the core just built; SRBMiner is its own binary. Both log in to POOL (or
-#      POOL2 when POOL's port can't be reached) as WALLET, workers WORKER-ours and WORKER-srb.
+#      the app's CLI (--coin quantus) with the core just built; srb, peak and ozm are SRBMiner, PeakMiner and
+#      OneZeroMiner, each its own release binary, read through its own API. All log in to POOL (or POOL2 when POOL's
+#      port can't be reached) as WALLET, workers WORKER-<leg>. PeakMiner mines Quantus on AMD only on RX 400, 500 and
+#      5000 cards, and OneZeroMiner on NVIDIA only, so on AMD their legs are skipped and logged as not supported.
 #      Each leg ends with
 #        leg <name> result mean=<MH/s> n=<samples> acc=<a> rej=<r> clk=<MHz> w=<W> t=<C>
 #      acc and rej count the whole leg, warm-up included.
@@ -25,7 +28,7 @@
 # about 400 characters. Nothing here prints environment variables.
 #
 # Environment: BASE_SHA (required), WALLET (required), WORKER (default qrace), POOL (us.quantus.herominers.com:1155),
-# POOL2 (qtc-us.kryptex.network:7049), LEGS, WARM (30), SECS (90), STAGES (default "verify race"), SRB_VER (3.8.9),
+# POOL2 (qtc-us.kryptex.network:7049), LEGS, WARM (30), SECS (90), STAGES (default "verify race"), SRB_VER (3.9.5),
 # SRB_MD5 (that release's own .tar.md5), DEFS (extra nvcc -D flags), QH_CFLAGS (extra AMD flags), SM86, SM89 and
 # CUBIN_TRY (step 3). MOCK=<difficulty>: each leg mines to a local tools/mockpool.js at that share difficulty instead
 # of POOL, and ends with "leg NAME mock valid=.. all=.. in ..s: <MH/s> from shares", the rate the shares prove.
@@ -59,7 +62,14 @@ cuda_cccl/linux-x86_64/cuda_cccl-linux-x86_64-12.8.90-archive.tar.xz|0740e9e01e4
 cuda_nvdisasm/linux-x86_64/cuda_nvdisasm-linux-x86_64-12.8.90-archive.tar.xz|8ac63f4079c47707ec958af3a97ceeb18194e16827a2766058f5872f6c3412ae"
 NODE_TGZ=node-v22.23.2-linux-x64.tar.xz
 NODE_SHA=d60acfe00a2932254bb0ad20e01b0d74397a0875595de719654b214f4b03f307
-SRB_VER=${SRB_VER:-3.8.9}; SRB_MD5=${SRB_MD5:-ced48cbc4ff4a70b7da78835f9aaf0ae}
+# SRBMiner by its release's own .tar.md5. Until 11 Dec: 3.8.9, ced48cbc4ff4a70b7da78835f9aaf0ae.
+SRB_VER=${SRB_VER:-3.9.5}; SRB_MD5=${SRB_MD5:-7ba8e96d371eb6a741fd039b34f68b50}
+# PeakMiner's linux-x86_64 binary by the SHA-256 in its release notes; OneZeroMiner publishes none, so GitHub's asset
+# digest. The same pins as earn/tuning/salad/bench.sh's Pearl races.
+PEAK_VER=2.22.5; PEAK_SHA256=f9595e35e54106e715eabf6a34883980b6235193959df89e4cf5fd4c8aaa0951
+OZM_VER=1.8.7; OZM_SHA256=01b5ebfcba19dbc5ae449af917831accaec8b2de7e26c813ae720fa108585a00
+PEAKD=/opt/peak
+OZMD=/opt/ozm
 POOL=${POOL:-us.quantus.herominers.com:1155}
 POOL2=${POOL2:-qtc-us.kryptex.network:7049}
 WORKER=${WORKER:-qrace}
@@ -89,6 +99,7 @@ emit() {
   done
 }
 idle() { say "idle $*"; sleep infinity; }
+has_leg() { case " $LEGS " in *" $1 "*) return 0 ;; esac; return 1; }
 fail() { say "FAIL $*"; idle "after a failure"; }
 APT="apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::Retries=3"
 smi() { nvidia-smi --query-gpu=clocks.sm,power.draw,temperature.gpu --format=csv,noheader,nounits 2> /dev/null | head -1 | tr -d ' '; }
@@ -154,7 +165,19 @@ setup() {
     echo "$SRB_MD5  srb.tgz" | md5sum -c --quiet - > /dev/null 2>&1 || fail "srb checksum"
     tar xzf srb.tgz && cp "$(ls -d $SRBD/SRBMiner-Multi-*/ | head -1)SRBMiner-MULTI" $SRBD/ || fail "srb unpack"
   fi
-  say "setup ok in $(( $(date +%s) - t0 ))s: node $(node --version)$([ $V = nv ] && echo ", nvcc $("$CUDA/bin/nvcc" --version | grep -oE 'V[0-9.]+' | tail -1)"), SRBMiner $SRB_VER"
+  if [ $V = nv ] && has_leg peak && [ ! -x $PEAKD/peak ]; then
+    mkdir -p $PEAKD && cd $PEAKD || fail "no $PEAKD"
+    curl -fsSL --retry 3 -m 300 -o peak       "https://github.com/peakminer/peakminer/releases/download/v$PEAK_VER/peakminer-$PEAK_VER-linux-x86_64" || fail "peak download"
+    echo "$PEAK_SHA256  peak" | sha256sum -c --quiet - > /dev/null 2>&1 || fail "peak checksum"
+    chmod +x peak
+  fi
+  if [ $V = nv ] && has_leg ozm && [ ! -x $OZMD/onezerominer-linux/onezerominer ]; then
+    mkdir -p $OZMD && cd $OZMD || fail "no $OZMD"
+    curl -fsSL --retry 3 -m 300 -o ozm.tgz       "https://github.com/OneZeroMiner/onezerominer/releases/download/v$OZM_VER/onezerominer-linux-$OZM_VER.tar.gz" || fail "ozm download"
+    echo "$OZM_SHA256  ozm.tgz" | sha256sum -c --quiet - > /dev/null 2>&1 || fail "ozm checksum"
+    tar xzf ozm.tgz && [ -x $OZMD/onezerominer-linux/onezerominer ] || fail "ozm unpack"
+  fi
+  say "setup ok in $(( $(date +%s) - t0 ))s: node $(node --version)$([ $V = nv ] && echo ", nvcc $("$CUDA/bin/nvcc" --version | grep -oE 'V[0-9.]+' | tail -1)"), SRBMiner $SRB_VER$([ $V = nv ] && has_leg peak && echo ", PeakMiner $PEAK_VER")$([ $V = nv ] && has_leg ozm && echo ", OneZeroMiner $OZM_VER")"
 }
 
 # fetch_tree DIR SHA
@@ -288,6 +311,13 @@ srb_cli() {
   cd $SRBD && CUDA_VISIBLE_DEVICES=0 exec ./SRBMiner-MULTI --algorithm quantus --gpu-id 0 --pool "$P" --wallet "$WALLET" \
     --password "$WORKER-srb" --worker "$WORKER-srb" --disable-cpu $off --disable-gpu-intel --api-enable --api-port 21550
 }
+# PeakMiner and OneZeroMiner (NVIDIA): run as their READMEs' Quantus examples, each with its API on.
+peak_cli() {
+  cd $PEAKD && CUDA_VISIBLE_DEVICES=0 exec ./peak --coin quantus -o "stratum+tcp://$P" -u "$WALLET.$WORKER-peak" -p x     --api-port 127.0.0.1:4068
+}
+ozm_cli() {
+  cd $OZMD/onezerominer-linux && CUDA_VISIBLE_DEVICES=0 exec ./onezerominer -a quantus -w "$WALLET" --worker "$WORKER-ozm"     -o "stratum+tcp://$P" --api-port 21552
+}
 # The reference commit's CLI with its own core (REF_SHA). It never takes this commit's unlisted patched kernel.
 ref_cli() {
   cd $RREF/earn && exec env -u QUANTUS_CUDA_CUBIN_FILE CUDA_VISIBLE_DEVICES=0 HIP_VISIBLE_DEVICES=0 QUANTUS_CORE_PATH=$REF_ADDON \
@@ -306,6 +336,16 @@ sample_ref13() { sample_ours /root/leg-ref13.log; }
 sample_srb() {
   curl -s -m 3 http://127.0.0.1:21550 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{
     const a=JSON.parse(s).algorithms[0];console.log((a.hashrate.gpu.total/1e6).toFixed(2),a.shares.accepted,a.shares.rejected)}catch(e){}})'
+}
+# PeakMiner's /summary (hashrate in H/s); OneZeroMiner's / (as bench.sh reads them).
+sample_peak() {
+  curl -s -m 3 http://127.0.0.1:4068/summary | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{
+    const a=JSON.parse(s);console.log((a.hashrate/1e6).toFixed(2),a.accepted_shares,a.invalid_shares||0)}catch(e){}})'
+}
+sample_ozm() {
+  curl -s -m 3 http://127.0.0.1:21552 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{
+    const a=JSON.parse(s).algos[0];console.log((a.total_hashrate/1e6).toFixed(2),a.total_accepted_shares,
+    (a.total_rejected_shares||0)+(a.total_invalid_shares||0))}catch(e){}})'
 }
 sample_ours13() { sample_ours /root/leg-ours13.log; }
 sample_ours() {
@@ -353,7 +393,7 @@ leg() {
   done
   [ -n "$mpid" ] && m1=$(grep -a '^t ' /root/mock-$name.log | tail -1)
   kill $pid 2> /dev/null; wait $pid 2> /dev/null
-  pkill -f SRBMiner-MULTI; pkill -f 'src/cli/earn-cli\.js'; sleep 5
+  pkill -f SRBMiner-MULTI; pkill -f '\./peak --coin'; pkill -f onezerominer; pkill -f 'src/cli/earn-cli\.js'; sleep 5
   if [ -n "$mpid" ]; then
     kill $mpid 2> /dev/null; wait $mpid 2> /dev/null
     # Lines are "t <s> shares <valid>/<all> ...": the valid shares found between the two lines, times the difficulty.
@@ -379,6 +419,7 @@ race() {
     # which is the case where the loader must pick the 12.8 core anyway.
     if [ "$l" = ours13 ] && [ $VERIFIED != 1 ]; then say "leg ours13 skipped: verify-core did not pass on the 12.8 core"; continue; fi
     if { [ "$l" = ref ] || [ "$l" = ref13 ]; } && [ -z "${REF_SHA:-}" ]; then say "leg $l skipped: no REF_SHA"; continue; fi
+    if { [ "$l" = peak ] || [ "$l" = ozm ]; } && [ $V = amd ]; then say "leg $l skipped: not supported on this card (AMD)"; continue; fi
     leg "$l"
     # The CLI's first lines say what the pool sent at login.
     if [ "$l" = ours ] && [ $first = 1 ]; then
