@@ -24,6 +24,8 @@ typedef struct {
   double cpu_ms, gpu_ms; // the rows on the host, the table on the card
   uint64_t free_bytes, total_bytes;  // the card's memory after the table
   uint64_t triple_bytes; // the card's triple buffer, kept from the last table, which the next can reuse
+  uint32_t heavy;        // in a combined scan, attempts with up to this many live rows are evaluated in full on the
+                         // card when the slot has no triple table (3 or 4; 0: none)
 } nb_model_info;
 
 typedef struct {

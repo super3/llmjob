@@ -28,10 +28,11 @@ at once. Slot s takes its 16 samples from ChaCha8 block s of the key, each slot 
 
 A job names both models (`slots` and `weights_hashes` in `mining.notify`). Source: `spec/combined-ticket.md`;
 `vectors/combined-ticket.txt` is the chain's vectors for it, and `test/nebHash.test.js` replays them. On a card
-(`nbk_comb` in `neb_host.inc`) an attempt is evaluated only when both slots' rows are in the tables: the slot
-with fewer candidates is screened first, and the other slot's ChaCha8 block is made only for the few that pass.
-The card's one triple table goes to the slot it helps most (`nebEngine._combTriples`; the TESS model's on
-11 Dec, which covers all its rows).
+(`nbk_comb` in `neb_host.inc`) an attempt is evaluated only when both slots' rows are in the tables, or a heavy
+slot's in full (below). The slot with fewer candidates is screened in the loop; the other slot's ChaCha8 block is
+made only for the attempts that pass, after the loop, shared out over the block's threads. The card's one triple
+table goes to the slot it helps most (`nebEngine._combTriples`; the TESS model's on 11 Dec, which covers all its
+rows), and never to a heavy slot.
 
 ## How a card mines it
 
@@ -71,6 +72,26 @@ share evaluated was 2.7% to 4.4% on Kepler models and 24% to 31% on TESS models 
 The host evaluates every hit again on the reference before it sends it, and takes a card off after three
 hits that are not hits.
 
+## Heavy models
+
+From 00:00 to 00:18 UTC on 12 Dec the pool's Kepler models had about half their samples live (6,600 of 13,404).
+Then only 0.2% of attempts have 2 live rows or fewer, and the pair table alone evaluates almost nothing. On such a
+model (`nb_heavy_pick` decides, from about 40% live) a combined scan also evaluates the Kepler slot's attempts with 3
+or 4 live rows in full on the card, with no table: `nbk_comb` lists them, and `nbk_heavy`
+(`cuda/neb_heavy_w.inc`, NVIDIA only) makes each one's digest with a warp. setModel says so in `heavy`.
+
+- The 1,424 direct entries of each live row are kept as int8 (`c8`). A warp loads the 4 rows 16 bytes a lane,
+  puts entry i of the 4 rows in one word, sums them with `__dp4a`, clips and xors the tag. An entry over 127 in
+  some row is marked -128 and redone from the 16-bit row after (`wide`, `woff`).
+- The factored layer (768 inputs, 32 outputs) is done an output a lane: an output where no row or one row has an
+  error is a digest made once a model (`out1`); one where 2 or more do is summed input by input with `__dp4a`.
+- A table of row pairs' factored digests (`g2`, `NB_HEAVY_G2`) is there but off: 2 to 3 GB for 0.4% more.
+
+On an RTX 4090 with the heavy model and the TESS model of 11 Dec, a combined scan evaluates 281 M attempts a
+second, against 46 M before (`model-kepler-heavy-syn.hex`; 1,388 M on the light pair). Attempts with 5 or more live
+rows are still skipped. `tools/nebheavytest.js` checks both models' combined scans against the reference, and
+attempts with 0 to 4 live rows ticket by ticket, bit for bit.
+
 ## Files
 
 | File | What it is |
@@ -83,7 +104,9 @@ hits that are not hits.
 | `ref/` | The chain's C reference, unchanged (Apache-2.0, see `ref/NOTICE`). The host uses it to evaluate each sample once a model |
 | `vectors/` | The chain's vectors, a trained model for the test dataset, recorded pool models (28 Nov, and a light pair from 12 Dec), and `model-kepler-heavy-syn.hex`, a Kepler model with half its samples live (`tools/nebsynheavy.js` makes it) |
 | `verify-core.js` | Checks a core against the reference on a card |
-| `tools/nebbench.js` | Times a core on the recorded models, with no pool |
+| `cuda/neb_heavy_w.inc` | `nbk_heavy`: a heavy model's attempts with 3 or 4 live rows, a warp an attempt |
+| `tools/nebbench.js` | Times a core on the recorded models, with no pool; `--comb` times the combined scan |
+| `tools/nebheavytest.js` | Checks a core's combined scans on the heavy and the light Kepler model, bit for bit |
 | `tools/nebmine.js` | Mines on a pool with the engine alone |
 | `tools/nebcapture.js` | Saves the pool's models to files, mining nothing |
 | `tools/nebwatch.js` | Prints the pool's models and blocks, for reading another miner's rate against its model |

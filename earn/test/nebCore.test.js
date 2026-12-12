@@ -83,7 +83,7 @@ describe('the CPU core', () => {
     const core = cpuCore();
     expect(await core.setModel(0, Buffer.from(WEIGHTS.buffer))).toEqual({
       samples: 256, live: 96, maxLive: 2, entries: 0, tableBytes: 0, cpuMs: 0, gpuMs: 0, freeBytes: 0, totalBytes: 0, tripleBytes: 0,
-      sparse: 0, sparseMax: 0,
+      sparse: 0, sparseMax: 0, heavy: 0,
     });
     const live = nh.liveSamples({ arch: nh.KEP1, w: WEIGHTS }, DS);
     const few = [];
@@ -221,6 +221,26 @@ describe('coverage', () => {
       expect(nc.evaluates(Object.assign({}, all, { tripleRows: 96 }), key)).toBe(kind !== 'many');
     }
     expect(Object.keys(counts).sort()).toEqual(['few', 'high3', 'low3', 'many']);
+  });
+
+  test('heavy: in a combined scan, up to that many live samples, while the slot has no table but the pairs', () => {
+    const live = nh.liveSamples({ arch: nh.KEP1, w: WEIGHTS }, DS);
+    const c = nc.coverage(live, 2, 0, null, 3);
+    expect(nc.heavyNow(c)).toBe(3);
+    expect(nc.heavyNow(nc.coverage(live, 2, 0))).toBe(0);
+    expect(nc.heavyNow(Object.assign({}, c, { tripleRows: 48 }))).toBe(0);
+    expect(nc.heavyNow(Object.assign({}, c, { sparse: 5 }))).toBe(0);
+    expect(nc.heavyNow(Object.assign({}, c, { maxLive: 1 }))).toBe(0);
+    const seen = {};
+    for (let n = 0; n < 400; n++) {
+      const key = hdr.attemptKey(HEADER, n);
+      const k = nh.shareIndices(key, DS.n).filter((i) => c.rowOf[i]).length;
+      seen[Math.min(k, 4)] = true;
+      expect(nc.evaluates(c, key)).toBe(k <= 2);
+      expect(nc.evaluates(c, key, 0, true)).toBe(k <= 3);
+      expect(nc.evaluates(Object.assign({}, c, { maxLive: 1 }), key, 0, true)).toBe(k <= 1);
+    }
+    expect(seen[2] && seen[3] && seen[4]).toBe(true);
   });
 
   test('targetFor: a 256-bit little-endian target a given fraction of tickets meet', () => {
@@ -362,6 +382,25 @@ describe('verifyCore', () => {
     expect(r.tripleScreenRate).toBe(2048 / 0.5);
     expect(r.tripleHashrate).toBeGreaterThan(r.hashrate);
     expect(r.checks[8].detail).toMatch(/9\.474% expected/);
+  }, 240000);
+
+  test('a heavy core: the combined scans take 3 live samples, and its tickets are the reference\'s bit for bit', async () => {
+    const heavy = () => {
+      const core = new nc.CpuCore({ heavy: 3 });
+      core.setDataset(0, DS.arch, DS.values, DS.labels);
+      return core;
+    };
+    const opts = { ds: DS, weights: WEIGHTS, exactCount: 32, bigCount: 64, scanCount: 64, fullCount: 2, tripleRows: 0, combinedCount: 1024, ticketCount: 3 };
+    const r = await nc.verifyCore(heavy(), opts);
+    // The other checks count too few nonces here to judge rates; this one is exact.
+    expect(r.checks.find((c) => c.name === 'combined').ok).toBe(true);
+    expect(r.checks.find((c) => c.name === 'combined').detail).toMatch(/ · 3 of 3 tickets bit for bit$/);
+    // A core whose single-nonce scans find nothing fails the tickets.
+    const blind = heavy();
+    const scan = blind.scan.bind(blind);
+    blind.scan = async (w) => (w.count === 1 ? { hits: Buffer.alloc(0), overflow: false, evaluated: 1 } : scan(w));
+    const bad = await nc.verifyCore(blind, opts);
+    expect(bad.checks.find((c) => c.name === 'combined')).toMatchObject({ ok: false, detail: expect.stringMatching(/0 of 3 tickets/) });
   }, 240000);
 
   // A core that answers as the CPU core does, with changes.

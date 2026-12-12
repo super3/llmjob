@@ -370,10 +370,10 @@ class NebEngine extends EventEmitter {
     const live = info.live / info.samples;
     const dense = (info.live - kept) / info.samples;
     const third = 560 * (1 - live) ** (nh.NB - 3) * (live ** 3 - dense ** 3);
-    const share = nh.candidateShare(live, info.maxLive) + third;
+    const share = nh.candidateShare(live, Math.max(info.maxLive, info.heavy || 0)) + third;
     this._log('info', 'card ' + card.index + ' model ' + weightsHash.slice(0, 8) + ' (slot ' + slot + '): '
       + info.live + ' of ' + info.samples + ' samples live' + (kept ? ' (' + kept + ' sparse)' : '') + ' · '
-      + (share * 100).toFixed(2) + '% of attempts evaluated · table '
+      + (share * 100).toFixed(2) + '% of attempts evaluated' + (info.heavy ? ' (up to ' + info.heavy + ' live in full)' : '') + ' · table '
       + Math.round(info.tableBytes / 1048576) + ' MB in ' + Math.round(info.cpuMs + info.gpuMs) + ' ms');
   }
 
@@ -423,6 +423,9 @@ class NebEngine extends EventEmitter {
     let best = null;
     for (const slot of job.slots) {
       const info = card.info[slot];
+      // A heavy model (nebCore.js) evaluates its attempts with 3 or 4 live samples without a table, and a table would
+      // take that away: it covers a third of a Kepler model's rows at most.
+      if (info.heavy) continue;
       const p = info.live / info.samples;
       const s2 = nh.candidateShare(p, info.maxLive);
       const s3 = nh.exactShare(p, 3);

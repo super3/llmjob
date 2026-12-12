@@ -60,6 +60,8 @@ struct NebScan {
   nu32 blocks;     // nbk_lean: blocks of the launch that screen
   nu32 bcap;       // records a sparse row's bucket holds (nbk_third)
   nu32 dense;      // rows 1 .. dense are dense; the rows after them are the sparse ones
+  nu32 heavy;      // nbk_comb: attempts with up to this many live rows pass too (3 or 4; 0: none). Set only when the
+                   // slot has no triple table and no sparse rows, so the live bytes are 0 and 1 and their sum is the count
 };
 
 struct NebCand {
@@ -312,6 +314,7 @@ NEB_DEV nu32 nebk_sparse_kind(nu32 sum) {
 // 3 live samples to find the few its table covers: on a Kepler model, where a table covers 3% of them, that cost
 // more than the table gave.
 NEB_DEV bool nebk_pass(nu32 sum, const NebScan *S) {
+  if (sum <= S->heavy) return true;
   if (sum >= NEBK_SPARSE) return nebk_sparse_kind(sum) != 0u;
   if (sum <= (S->t_rows ? 3u : S->max_live)) return true;
   return S->t_rows != 0u && (sum - NEBK_OUT <= 1u || sum == 2u * NEBK_OUT);

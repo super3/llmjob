@@ -14,6 +14,9 @@
 //   bench <label> kepler: 18.90 G/s screened · 796.1 MH/s evaluated (4.14%) · model 1368 ms
 // and with --triples a second line each, after the triple table:
 //   bench <label> tess+3: ... · triples 1602 rows, 21968 MB in 2100 ms (326 M entries/s)
+// --comb times the combined ticket instead, as the pool's jobs have been since block 30420: both models loaded, the
+// TESS model's triple table built as the engine builds it (--triples rows, 2000 by default), and scans over both:
+//   bench <label> comb: 9.10 G/s screened · 600.0 MH/s evaluated (6.59%) · kepler heavy 4 · tess triples 814 rows
 
 const fs = require('fs');
 const path = require('path');
@@ -31,16 +34,17 @@ const MODELS = [['kepler', 0, arg('--kepler', 'model-kepler-14038.hex')], ['tess
 const COUNT = 2 ** 30;
 const NEVER = Buffer.alloc(32);
 
-async function rate(core, slot, secs) {
+async function rate(core, slot, secs, slot2) {
   const header = crypto.randomBytes(80);
+  const two = slot2 == null ? {} : { slot2 };
   // One scan to warm up, then timed ones.
-  await core.scan({ slot, header, target: NEVER, start: 0, count: 2 ** 26, maxHits: 1 });
+  await core.scan(Object.assign({ slot, header, target: NEVER, start: 0, count: 2 ** 26, maxHits: 1 }, two));
   const t0 = process.hrtime.bigint();
   let screened = 0;
   let evaluated = 0;
   let took = 0;
   for (let i = 0; took < secs; i++) {
-    const res = await core.scan({ slot, header, target: NEVER, start: (i * 2 ** 30) % 2 ** 32, count: COUNT, maxHits: 1 });
+    const res = await core.scan(Object.assign({ slot, header, target: NEVER, start: (i * 2 ** 30) % 2 ** 32, count: COUNT, maxHits: 1 }, two));
     screened += COUNT;
     evaluated += res.evaluated;
     took = Number(process.hrtime.bigint() - t0) / 1e9;
@@ -64,6 +68,18 @@ async function main() {
   const core = factory.createCore(Number(arg('--device', factory.devices[0].index)));
   try {
     datasets.forEach((ds, slot) => core.setDataset(slot, ds.arch, ds.values, ds.labels));
+    if (process.argv.includes('--comb')) {
+      const infos = [];
+      for (const [, slot, file] of MODELS) {
+        const packed = Buffer.from(fs.readFileSync(path.resolve(path.join(__dirname, '..', 'vectors'), file), 'utf8').trim(), 'hex');
+        const w = nh.modelFromPacked(datasets[slot].arch, packed).w;
+        infos[slot] = await core.setModel(slot, Buffer.from(w.buffer, w.byteOffset, w.length));
+      }
+      const t = await core.buildTriples(1, Number(arg('--triples', 2000)), Number(arg('--triple-gb', 20)) * 2 ** 30);
+      console.log('bench ' + label + ' comb: ' + show(await rate(core, 0, secs, 1)) + ' · kepler ' + infos[0].live + ' live, heavy '
+        + (infos[0].heavy || 0) + ' · tess ' + infos[1].live + ' live, triples ' + t.rows + ' rows');
+      return 0;
+    }
     for (const [name, slot, file] of MODELS) {
       const packed = Buffer.from(fs.readFileSync(path.resolve(path.join(__dirname, '..', 'vectors'), file), 'utf8').trim(), 'hex');
       const w = nh.modelFromPacked(datasets[slot].arch, packed).w;
