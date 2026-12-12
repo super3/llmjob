@@ -214,10 +214,12 @@ def main():
         sys.path.insert(0, os.path.join(CUDA_DIR, "sm75"))
         os.environ["NVDISASM"] = a.nvdisasm
         import full75  # noqa: E402
-        opts = dict(x.split("=") for x in HAND[a.arch].split())
+        # QC_HAND_EXTRA (environment, for trials on a box through qrace.sh): more key=value options after HAND's
+        hand = (HAND[a.arch] + " " + os.environ.get("QC_HAND_EXTRA", "")).strip()
+        opts = dict(x.split("=") for x in hand.split())
         code, _stalls, _per, steps = full75.run(out + ".unverified", out + ".unverified",
                                                 **{k: int(v) for k, v in opts.items()})
-        print("hand body (%s): %d instructions, %d run a nonce" % (HAND[a.arch], len(code), steps))
+        print("hand body (%s): %d instructions, %d run a nonce" % (hand, len(code), steps))
     # QC_HAND120_EXTRA=control (environment, a box trial): the function as compiled, as -DQC_HAND120=2
     control = os.environ.get("QC_HAND120_EXTRA", "") == "control"
     if hand120 and "-DQC_HAND120=2" not in a.defs and not control:      # 2: the function as compiled, for a control run
@@ -282,7 +284,11 @@ def main():
     toff, tsize = carryfix.text_section(b, kernel)
     th = hashlib.sha256(bytes(b[toff:toff + tsize])).hexdigest()[:16]
     print("%s, %d tails fixed, kernel %s, hash %s (code alone %s)" % (version, len(fixes), kernel, h, th))
-    if h not in listed(ref, version):
+    # QC_TRIAL_UNLISTED=1 (environment, trials on a box only): embed a kernel whose hash is not listed, so a race can
+    # run two unlisted builds side by side. verify-core.js still checks it on the card before it is raced.
+    if h not in listed(ref, version) and os.environ.get("QC_TRIAL_UNLISTED") == "1":
+        print("trial: %s is not in %s; embedded anyway (QC_TRIAL_UNLISTED=1)" % (h, os.path.basename(ref)))
+    elif h not in listed(ref, version):
         sys.exit("%s is not in %s for %s: left as %s. Run it on an %s card first (QUANTUS_CUDA_CUBIN_FILE, "
                  "verify-core.js), then add the line." % (h, os.path.basename(ref), version, out + ".unverified", cards))
     os.replace(out + ".unverified", out)

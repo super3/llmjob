@@ -43,9 +43,17 @@
 # RTX 30 and 40 when its .ref lists it, and its CUDA 13 core with CU13=1). Leg "ref" is that commit's CLI with that
 # commit's core, as "ours" is this one's; "ref13" is that commit's CLI with its loader picking the build, as "ours13".
 # LEGS="ours ref srb srb ref ours" times a change against the commit before it on the same PC, with both mining on
-# the pool, which also works when the change is to the interface between the app and its cores.
+# the pool, which also works when the change is to the interface between the app and its cores. Leg "twin" is the
+# reference build again under its own name, an A/A control.
+#
+# OURS_HAND, ALT_HAND (NVIDIA, trials): extra key=value options for the RTX 20-40 hand body (build.py's
+# QC_HAND_EXTRA). OURS_HAND changes this commit's build; ALT_HAND builds this commit a second time in /opt/llmjob-alt,
+# verify-core runs on it too, and leg "alt" races it. Set QC_TRIAL_UNLISTED=1 with them so build.py embeds a kernel
+# whose hash is not listed yet.
 set -u
 RREF=/opt/llmjob-ref
+RALT=/opt/llmjob-alt
+VERIFIED_ALT=0
 export DEBIAN_FRONTEND=noninteractive
 if command -v nvidia-smi > /dev/null 2>&1 && nvidia-smi -L > /dev/null 2>&1; then V=nv; TAGN=nvtest; else V=amd; TAGN=amdtest; export PATH="$PATH:/opt/rocm/bin"; fi
 R=/opt/llmjob
@@ -206,19 +214,19 @@ build() {
     # RTX 30: the patched kernel (cuda/sm86), as CI builds it, when this commit has one and SM86 is not 0.
     local sm86="" sm89=""
     if [ "$cc" = 86 ] && [ -f $Q/cuda/sm86/build.py ] && [ "${SM86:-1}" != 0 ]; then
-      python3 $Q/cuda/sm86/build.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $Q/build/sm86 > /root/sm86.log 2>&1 && sm86=$Q/build/sm86
+      QC_HAND_EXTRA="${HAND_EXTRA:-}" python3 $Q/cuda/sm86/build.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $Q/build/sm86 > /root/sm86.log 2>&1 && sm86=$Q/build/sm86
       tail -2 /root/sm86.log | emit sm86
     fi
     # RTX 20: the kernel with the hand-written body (--arch sm_75), when this commit's build.py has it and SM75 is not 0.
     local sm75=""
     if [ "$cc" = 75 ] && grep -q '"sm_75"' $Q/cuda/sm86/build.py 2> /dev/null && [ "${SM75:-1}" != 0 ]; then
-      python3 $Q/cuda/sm86/build.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $Q/build/sm75 --arch sm_75 > /root/sm75.log 2>&1 \
+      QC_HAND_EXTRA="${HAND_EXTRA:-}" python3 $Q/cuda/sm86/build.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $Q/build/sm75 --arch sm_75 > /root/sm75.log 2>&1 \
         && sm75=$Q/build/sm75
       tail -2 /root/sm75.log | emit sm75
     fi
     # RTX 40: the same with --arch sm_89, when this commit's build.py has it and SM89 is not 0.
     if [ "$cc" = 89 ] && grep -q '"sm_89"' $Q/cuda/sm86/build.py 2> /dev/null && [ "${SM89:-1}" != 0 ]; then
-      python3 $Q/cuda/sm86/build.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $Q/build/sm89 --arch sm_89 > /root/sm89.log 2>&1 \
+      QC_HAND_EXTRA="${HAND_EXTRA:-}" python3 $Q/cuda/sm86/build.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $Q/build/sm89 --arch sm_89 > /root/sm89.log 2>&1 \
         && sm89=$Q/build/sm89
       tail -2 /root/sm89.log | emit sm89
     fi
@@ -279,6 +287,13 @@ verify() {
     say "verify13 rc=$rc"
     [ $rc -eq 0 ] && VERIFIED13=1
   fi
+  if [ -n "${ALT_ADDON:-}" ]; then
+    QUANTUS_CUDA_LOG=1 timeout 1200 node native/quantus/verify-core.js --addon "$ALT_ADDON" --device 0 > /root/verifyalt.log 2>&1
+    rc=$?
+    emit verifyalt < /root/verifyalt.log
+    say "verifyalt rc=$rc"
+    [ $rc -eq 0 ] && VERIFIED_ALT=1
+  fi
 }
 
 # The pool both miners use: POOL, or POOL2 when POOL's port can't be reached from this PC.
@@ -330,8 +345,24 @@ ref13_cli() {
     node src/cli/earn-cli.js --coin quantus --quantus-address "$WALLET" --quantus-pool "$P" -w "$WORKER-ref13" \
     --gpu-index 0 --mode mining --no-report --no-update --no-serve
 }
+# "twin": the reference build again under its own leg name, an A/A control for the spread between legs.
+twin_cli() {
+  cd $RREF/earn && exec env -u QUANTUS_CUDA_CUBIN_FILE CUDA_VISIBLE_DEVICES=0 HIP_VISIBLE_DEVICES=0 QUANTUS_CORE_PATH=$REF_ADDON \
+    NODE_PATH=$NM/node_modules QUANTUS_CUDA_LOG=1 \
+    node src/cli/earn-cli.js --coin quantus --quantus-address "$WALLET" --quantus-pool "$P" -w "$WORKER-twin" \
+    --gpu-index 0 --mode mining --no-report --no-update --no-serve
+}
+# "alt" (ALT_HAND): this commit built again with other hand-body options (build.py's QC_HAND_EXTRA).
+alt_cli() {
+  cd $RALT/earn && exec env -u QUANTUS_CUDA_CUBIN_FILE CUDA_VISIBLE_DEVICES=0 HIP_VISIBLE_DEVICES=0 QUANTUS_CORE_PATH=$ALT_ADDON \
+    NODE_PATH=$NM/node_modules QUANTUS_CUDA_LOG=1 \
+    node src/cli/earn-cli.js --coin quantus --quantus-address "$WALLET" --quantus-pool "$P" -w "$WORKER-alt" \
+    --gpu-index 0 --mode mining --no-report --no-update --no-serve
+}
 sample_ref() { sample_ours /root/leg-ref.log; }
 sample_ref13() { sample_ours /root/leg-ref13.log; }
+sample_twin() { sample_ours /root/leg-twin.log; }
+sample_alt() { sample_ours /root/leg-alt.log; }
 # One sample as "MH/s accepted rejected": SRBMiner's from its API, ours from the CLI's last status line.
 sample_srb() {
   curl -s -m 3 http://127.0.0.1:21550 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{
@@ -418,7 +449,8 @@ race() {
     # The 12.8 core must pass. The CUDA 13 one may fail its verify-core on a driver below 580 (it cannot run there),
     # which is the case where the loader must pick the 12.8 core anyway.
     if [ "$l" = ours13 ] && [ $VERIFIED != 1 ]; then say "leg ours13 skipped: verify-core did not pass on the 12.8 core"; continue; fi
-    if { [ "$l" = ref ] || [ "$l" = ref13 ]; } && [ -z "${REF_SHA:-}" ]; then say "leg $l skipped: no REF_SHA"; continue; fi
+    if { [ "$l" = ref ] || [ "$l" = ref13 ] || [ "$l" = twin ]; } && [ -z "${REF_SHA:-}" ]; then say "leg $l skipped: no REF_SHA"; continue; fi
+    if [ "$l" = alt ] && [ $VERIFIED_ALT != 1 ]; then say "leg alt skipped: no ALT_HAND build, or its verify-core did not pass"; continue; fi
     if { [ "$l" = peak ] || [ "$l" = ozm ]; } && [ $V = amd ]; then say "leg $l skipped: not supported on this card (AMD)"; continue; fi
     leg "$l"
     # The CLI's first lines say what the pool sent at login.
@@ -428,6 +460,8 @@ race() {
     # Which build the loader picked, and why.
     [ "$l" = ours13 ] && tr '\r' '\n' < /root/leg-ours13.log | grep -a 'Quantus core' | head -4 | emit "ours13 core"
     [ "$l" = ref13 ] && tr '\r' '\n' < /root/leg-ref13.log | grep -a 'Quantus core' | head -4 | emit "ref13 core"
+    # Which kernel each build ran (its hash).
+    case $l in ours|ref|twin|alt) tr '\r' '\n' < /root/leg-$l.log | grep -a 'runs the patched kernel' | head -1 | cut -c1-120 | emit "$l kernel" ;; esac
   done
 }
 
@@ -437,13 +471,23 @@ say "boot qrace sha ${BASE_SHA:-none}, vendor $V, stages ${STAGES:-verify race},
 card
 setup
 fetch
+HAND_EXTRA=${OURS_HAND:-}
 build
 if [ -n "${REF_SHA:-}" ]; then
   MAIN_ADDON=$ADDON; MAIN_ADDON13=${ADDON13:-}
-  CUBIN_TRY=0 build $RREF/earn/native/quantus
+  HAND_EXTRA="" CUBIN_TRY=0 build $RREF/earn/native/quantus
   REF_ADDON=$ADDON
   ADDON=$MAIN_ADDON; ADDON13=$MAIN_ADDON13
   say "reference $REF_SHA built: ${REF_ADDON##*/}"
+fi
+# ALT_HAND: this commit again in $RALT, its hand body built with these extra options (leg "alt").
+if [ -n "${ALT_HAND:-}" ] && [ $V = nv ]; then
+  MAIN_ADDON=$ADDON; MAIN_ADDON13=${ADDON13:-}
+  fetch_tree "$RALT" "$BASE_SHA"
+  HAND_EXTRA=$ALT_HAND CUBIN_TRY=0 build $RALT/earn/native/quantus
+  ALT_ADDON=$ADDON
+  ADDON=$MAIN_ADDON; ADDON13=$MAIN_ADDON13
+  say "alt built with $ALT_HAND: ${ALT_ADDON##*/}"
 fi
 for st in ${STAGES:-verify race}; do
   say "stage $st"
