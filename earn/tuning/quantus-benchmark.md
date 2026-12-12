@@ -776,6 +776,29 @@ What it says about sm_120:
 - An RTX 5080 PC (676fe17e) swung 822-935 MH/s from leg to leg for the same build, while SRBMiner held 938-951;
   its legs are not used.
 
+## Landed on #339, 12 Dec (Workflow 2)
+
+Three verified changes merged into #339: goal/qwf2-build (RTX 40 reuse pass with slot swaps), goal/qwf2-2030
+(ybit=1 on RTX 20 and 30) and goal/qwf2-50 (RTX 50 body: mx=1 mxa=15 sbatch=4 limit=26). Each was checked by a
+second agent on its own build and, for RTX 20/30/50, on other Salad PCs. The merged tree rebuilds the verified
+kernels exactly (Windows, nvcc 12.8.93 and 13.3.73): sm_75 99a35cc2, sm_86 f67b4133, sm_89 02bae7eb, sm_120
+(CUDA 13) e13f9e3a; the CUDA 12.8 sm_120 kernel is unchanged (d5ffca2c). verify-core passed 5/5 on every card below.
+
+Displayed rate as a % of SRBMiner 3.9.5 on the same card. Gain is per clock unless marked; A/A is the control's
+twin on the same run.
+
+| Card | Before | After | Gain (claim / check) | A/A (claim / check) |
+|---|---|---|---|---|
+| RTX 4090 (rig01) | 93.3% | 97.7% | +6.44% / +6.44%; displayed +4.7% | 0.05% / 0.04% |
+| RTX 3070 | 89.5% | 90.3% | +1.19% / +1.31% | -0.10% / +0.03% |
+| RTX 2080 SUPER | 90.6% | 91.4% | +1.04% / +0.87% | 0.00% / -0.18% |
+| RTX 5070 | 88.7% | 90.1% | +1.51% / +1.43% displayed | 0.10% / 0.02% |
+| RTX 5060 Ti | 90.6% | 91.9% | +1.53% (+1.38% displayed) / not checked | 0.08% |
+
+If the gains hold across each family, the 11 Dec medians move to about: RTX 20 92.6% (from 91.8%), RTX 30 90.7%
+(89.9%), RTX 40 96.4% (92.1%), RTX 50 92.5% (91.1%). Those are estimates, not a rerun of the table. AMD and Arc
+are not touched: RX 7900 XTX 97.4%, RX 9070 XT 98.7%, RX 6600/6800 about 73%.
+
 ## Ceilings: how much room each card has
 
 Before tuning, each agent counts the integer instructions per nonce (theirs, and quantus-miner's open
