@@ -81,6 +81,129 @@ card (vectors, exact range, top of range, overflow, and a timed 2^30-nonce run w
 Chedr's cards run with their core capped at 1,400 MHz by their owner, so compare them by "% of
 SRBMiner", not by MH/s.
 
+## Full race on #339, 11 Dec
+
+Every card in the dashboard's Quantus table that we could reach, two PCs a card: ours against PeakMiner 2.22.5,
+SRBMiner 3.9.5 and OneZeroMiner 1.8.7, all on the same PC, taking turns, all mining live. Ours is the dev build on
+#339 (claude/pip3-fork at b269659a), not a release. Its Quantus cores are the same as d82e6d2d's: no Quantus core
+code changed on the branch after that.
+
+How each card was run (`earn/native/quantus/qrace.sh` at b269659a):
+
+- Salad org llmjob2, high priority, one card a box. Vast (on demand) ran the cards Salad has no class for (RTX 2060
+  Super, 2070 Super, 4070 Super, 4080 Super), one RTX 2070 (Salad's 2070 class handed out only 2070 Supers after the
+  first), and the RTX 4070, 4060 Ti and 4060, which ran on Vast while llmjob2's daily Salad log quota was used up.
+- The box builds the core for its own card, as CI does, and runs `verify-core.js` (all five checks, 2^30 nonces).
+  Ours is raced only if that passes. It passed on every PC.
+- RTX 50: the app's loader picks the CUDA 13 core on driver 580+, so these ran with `CU13=1` and the `ours13` leg,
+  which leaves the choice to the loader, as the app does. Every RTX 50 PC had driver 6xx and got the CUDA 13 core.
+  The first RTX 5090 PC ran the 12.8 core (1,140 MH/s, 72% of SRBMiner, on a PC that throttled from 2,385 to
+  2,040 MHz); it is not in the table.
+- All four miners mine to the founder's address on HeroMiners (`us.quantus.herominers.com:1155`). Each competitor
+  is its release binary, checked against the release's own checksum (SRBMiner's .tar.md5, PeakMiner's SHA-256 in its
+  release notes, OneZeroMiner's GitHub asset digest), and read through its own API. Competitors were observed only.
+- Legs on NVIDIA: ours, SRBMiner, PeakMiner, OneZeroMiner, OneZeroMiner, PeakMiner, SRBMiner, ours, so a steady
+  drift cancels. Each leg is a 30 s warm-up, then 90 s in which the displayed rate is read every 10 s. A figure is
+  the mean of that miner's two legs.
+- AMD: ours, SRBMiner, SRBMiner, ours. PeakMiner mines Quantus on AMD only on RX 400, 500 and 5000 cards, and
+  OneZeroMiner on NVIDIA only, so they are 0.0 there (not supported), and % of best is against SRBMiner.
+- The RTX 4070 Super on Vast m26736 is power-capped near 120 W (1,515 MHz). All four miners ran under the same cap,
+  so the row stays, but its figures are far below the other 4070 Super.
+- On the RTX 4070 Ti Super 8858858c, OneZeroMiner could not reach its own dev-fee pool and never started mining in
+  either leg, so its cell says failed.
+- Our CLI shows rates over 1 GH/s with three figures (1.33 GH/s), so the RTX 4090 and 5090 rows read ours to
+  10 MH/s.
+
+Results:
+
+68 PCs. Ours is behind the best competitor on every PC but one RX 9060 XT, where it ties SRBMiner. On NVIDIA it
+reaches 87.3% to 97.8% of the best (median 91.7%); SRBMiner 3.9.5 is the best on most PCs. On AMD, where SRBMiner is
+the only competitor, ours reaches 97.0% to 100.0% (median 98.1%).
+
+PCs left out of the table, and why:
+
+- RTX 5090 173db42f: ran the CUDA 12.8 core and throttled (see above).
+- RTX 2080 Ti 4a315c31: our CLI got no login answer from the pool in 20 s, in both legs, while the three competitors
+  mined 423-461 MH/s on the same pool. Not explained yet; the other two 2080 Ti PCs logged in normally.
+- RTX 5080 a6dc0e7f: SRBMiner exited at 81 s in both legs and OneZeroMiner showed 0. Ours 900, PeakMiner 979.
+- RTX 3060 Ti 73e8fcb7: every miner's rate swung between 150 and 255 MH/s from leg to leg.
+- RX 7900 XTX 46ca06ee and RX 9070 XT 3bb0299d: the first AMD boxes mined to Pearl's Kryptex port (amdtest.sh sets
+  POOL for Pearl) and read 0 for every miner. Later AMD boxes set the Quantus pool.
+
+Not raced: the RX 6800 and RX 6600 (only on Chedr's rig, which is mining), and the Arc A750 and Arc Pro B50 (we
+have no Arc box now). Their rows on the dashboard keep their old figures.
+
+| Card | Host | Machine | Ours #339 (MH/s) | Peak 2.22.5 | SRB 3.9.5 | OneZero 1.8.7 | % of best |
+|---|---|---|---|---|---|---|---|
+| RTX 2080 Ti | Salad (260 W) | 0a9d5f10 | 328.0 | 357.4 | 357.1 | 345.7 | 91.8% |
+| RTX 2080 Ti | Salad (250 W) | 62b717b6 | 338.2 | 364.2 | 353.6 | 350.6 | 92.9% |
+| RTX 2080 | Salad (215 W) | 2e2b6266 | 295.1 | 310.7 | 306.8 | 301.0 | 95.0% |
+| RTX 2080 | Salad (215 W) | 6c2ac902 | 303.9 | 328.0 | 332.5 | 321.9 | 91.4% |
+| RTX 2070 Super | Vast (215 W) | m141771 | 270.7 | 288.7 | 292.6 | 283.1 | 92.5% |
+| RTX 2070 Super | Vast (150 W) | m141428 | 274.9 | 295.8 | 300.0 | 292.1 | 91.7% |
+| RTX 2070 | Salad (185 W) | cacca074 | 253.0 | 272.8 | 276.8 | 252.0 | 91.4% |
+| RTX 2070 | Vast (130 W) | m148606 | 228.3 | 246.4 | 249.0 | 242.9 | 91.7% |
+| RTX 2060 Super | Vast (150 W) | m144356 | 236.4 | 256.5 | 260.0 | 252.1 | 90.9% |
+| RTX 2060 Super | Vast (135 W) | m35916 | 209.2 | 224.0 | 227.1 | 221.3 | 92.1% |
+| RTX 2060 · 6 GB | Salad (170 W) | f15ad67e | 209.6 | 224.7 | 221.5 | 221.3 | 93.3% |
+| RTX 2060 · 6 GB | Salad (170 W) | 534b9819 | 210.5 | 225.7 | 229.4 | 222.7 | 91.7% |
+| RTX 3090 Ti | Salad (450 W) | d02216ee | 651.6 | 708.3 | 724.8 | 700.0 | 89.9% |
+| RTX 3090 Ti | Salad (450 W) | 6332f21e | 654.3 | 713.3 | 728.4 | 704.8 | 89.8% |
+| RTX 3090 | Salad (350 W) | 69f174dd | 556.0 | 599.4 | 614.0 | 593.8 | 90.6% |
+| RTX 3090 | Salad (390 W) | 9ec2022d | 540.9 | 568.7 | 558.4 | 561.3 | 95.1% |
+| RTX 3080 Ti | Salad (280 W) | 91d196fd | 498.4 | 536.2 | 545.3 | 529.5 | 91.4% |
+| RTX 3080 Ti | Salad (350 W) | 0336c2d8 | 587.2 | 643.2 | 656.2 | 633.7 | 89.5% |
+| RTX 3080 | Salad (320 W) | 12085a63 | 470.4 | 504.0 | 505.2 | 502.8 | 93.1% |
+| RTX 3080 | Salad (291 W) | 56aabd49 | 496.0 | 539.7 | 549.8 | 533.7 | 90.2% |
+| RTX 3070 Ti | Salad (232 W) | bcd8ca1a | 331.3 | 362.1 | 369.6 | 357.1 | 89.6% |
+| RTX 3070 Ti | Salad (320 W) | 0baf3519 | 354.7 | 385.5 | 383.7 | 375.8 | 92.0% |
+| RTX 3070 | Salad (228 W) | f03028ff | 350.1 | 380.9 | 390.1 | 376.3 | 89.7% |
+| RTX 3070 | Salad (220 W) | 8fb34ed6 | 340.9 | 377.6 | 390.5 | 373.5 | 87.3% |
+| RTX 3060 Ti | Salad (200 W) | 9badddf3 | 280.4 | 306.1 | 313.1 | 302.6 | 89.6% |
+| RTX 3060 Ti | Salad | 75d6cbb6 | 269.6 | 292.2 | 299.6 | 289.5 | 90.0% |
+| RTX 3060 · 12 GB | Salad (170 W) | 39b4d368 | 210.6 | 229.0 | 234.7 | 226.5 | 89.7% |
+| RTX 3060 · 12 GB | Salad (178 W) | e231e684 | 207.4 | 221.9 | 234.9 | 188.5 | 88.3% |
+| RTX 4090 | Salad (450 W) | a22949d8 | 1,331.5 | 1,401.8 | 1,426.7 | 1,387.7 | 93.3% |
+| RTX 4090 | Salad (480 W) | f18663bc | 1,386.5 | 1,469.7 | 1,501.1 | 1,454.2 | 92.4% |
+| RTX 4080 Super | Vast (320 W) | m151147 | 866.6 | 917.8 | 941.2 | 910.6 | 92.1% |
+| RTX 4080 Super | Vast (320 W) | m56609 | 881.0 | 938.2 | 961.0 | 929.0 | 91.7% |
+| RTX 4080 | Salad (250 W) | fa96fc65 | 803.3 | 849.5 | 867.3 | 843.3 | 92.6% |
+| RTX 4080 | Salad (320 W) | ad689b65 | 832.8 | 886.1 | 907.2 | 875.8 | 91.8% |
+| RTX 4070 Ti Super | Salad (300 W) | 8858858c | 728.2 | 772.6 | 789.6 | failed | 92.2% |
+| RTX 4070 Ti Super | Salad (285 W) | dc3ad078 | 724.2 | 769.7 | 787.4 | 761.6 | 92.0% |
+| RTX 4070 Ti | Salad (285 W) | a49b86ed | 686.3 | 731.6 | 747.4 | 719.9 | 91.8% |
+| RTX 4070 Ti | Salad (285 W) | fab24fcf | 676.5 | 717.6 | 736.5 | 707.7 | 91.9% |
+| RTX 4070 Super | Vast (220 W) | m159062 | 591.7 | 627.1 | 642.2 | 621.1 | 92.1% |
+| RTX 4070 Super | Vast (120 W) | m26736 | 368.0 | 373.2 | 376.1 | 375.5 | 97.8% |
+| RTX 4070 | Vast (200 W) | m153302 | 509.0 | 541.9 | 555.2 | 536.2 | 91.7% |
+| RTX 4070 | Vast (150 W) | m144538 | 464.0 | 489.1 | 501.1 | 484.6 | 92.6% |
+| RTX 4060 Ti · 16 GB | Vast (100 W) | m160281 | 317.4 | 333.2 | 341.1 | 331.1 | 93.1% |
+| RTX 4060 Ti · 16 GB | Vast (120 W) | m34403 | 331.9 | 351.9 | 359.1 | 348.4 | 92.4% |
+| RTX 4060 | Vast (120 W) | m142564 | 266.7 | 288.0 | 295.8 | 283.0 | 90.2% |
+| RTX 4060 | Vast (115 W) | m68387 | 272.7 | 292.0 | 299.2 | 287.1 | 91.1% |
+| RTX 5090 | Salad (575 W) | 475e38b3 | 1,773.0 | 1,928.5 | 1,934.2 | 1,869.7 | 91.7% |
+| RTX 5090 | Salad (600 W) | 770136b3 | 1,822.5 | 1,977.0 | 1,983.1 | 1,915.5 | 91.9% |
+| RTX 5080 | Salad (349 W) | bdf37b92 | 958.6 | 1,048.0 | 1,052.2 | 1,016.8 | 91.1% |
+| RTX 5080 | Salad (360 W) | fca21fb2 | 943.5 | 1,036.2 | 1,040.3 | 1,003.7 | 90.7% |
+| RTX 5070 Ti | Salad (276 W) | f4aa137d | 775.8 | 840.0 | 842.9 | 815.2 | 92.0% |
+| RTX 5070 Ti | Salad (300 W) | d4ea243b | 792.8 | 866.3 | 869.9 | 837.2 | 91.1% |
+| RTX 5070 | Salad (198 W) | e180c317 | 454.5 | 497.8 | 499.2 | 481.6 | 91.0% |
+| RTX 5070 | Salad (250 W) | 033e8b37 | 541.1 | 589.0 | 591.8 | 566.2 | 91.4% |
+| RTX 5060 Ti · 16 GB | Salad (180 W) | ec45a4f8 | 390.4 | 435.2 | 424.3 | 411.8 | 89.7% |
+| RTX 5060 Ti · 16 GB | Salad (180 W) | 7419b0c9 | 403.0 | 448.6 | 451.1 | 431.1 | 89.3% |
+| RTX 5060 | Salad (145 W) | 57028e8b | 346.9 | 380.1 | 381.9 | 367.0 | 90.8% |
+| RTX 5060 | Salad (145 W) | d4a237b4 | 334.2 | 365.6 | 367.2 | 352.9 | 91.0% |
+| RX 9070 XT · 16 GB | Salad | 23a75d61 | 304.6 | 0.0 | 308.1 | 0.0 | 98.8% |
+| RX 9070 XT · 16 GB | Salad | 9d81a1fb | 316.5 | 0.0 | 321.1 | 0.0 | 98.6% |
+| RX 9060 XT · 16 GB | Salad | 8f94d178 | 150.8 | 0.0 | 153.5 | 0.0 | 98.2% |
+| RX 9060 XT · 16 GB | Salad | 52f8fdf7 | 159.8 | 0.0 | 159.8 | 0.0 | 100.0% |
+| RX 7900 XTX · 24 GB | Salad | 0acd9bb6 | 423.9 | 0.0 | 433.2 | 0.0 | 97.9% |
+| RX 7900 XTX · 24 GB | Salad | 91701547 | 417.1 | 0.0 | 430.0 | 0.0 | 97.0% |
+| RX 7900 XT · 20 GB | Salad | 8433b410 | 360.7 | 0.0 | 370.6 | 0.0 | 97.3% |
+| RX 7900 XT · 20 GB | Salad | e6d94f95 | 345.5 | 0.0 | 356.2 | 0.0 | 97.0% |
+| RX 7800 XT · 16 GB | Salad | 59ce3c28 | 255.9 | 0.0 | 263.7 | 0.0 | 97.0% |
+| RX 7800 XT · 16 GB | Salad | 362bd356 | 246.5 | 0.0 | 251.1 | 0.0 | 98.2% |
+
 ## SRBMiner 3.8.9 against ours, 19 Nov
 
 Every card in the dashboard's GPU Benchmarks table except Intel Arc, ours and SRBMiner on the same PC, taking turns,
