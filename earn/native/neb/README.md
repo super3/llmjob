@@ -76,9 +76,14 @@ hits that are not hits.
 
 From 00:00 to 00:18 UTC on 12 Dec the pool's Kepler models had about half their samples live (6,600 of 13,404).
 Then only 0.2% of attempts have 2 live rows or fewer, and the pair table alone evaluates almost nothing. On such a
-model (`nb_heavy_pick` decides, from about 40% live) a combined scan also evaluates the Kepler slot's attempts with 3
-or 4 live rows in full on the card, with no table: `nbk_comb` lists them, and `nbk_heavy`
-(`cuda/neb_heavy_w.inc`, NVIDIA only) makes each one's digest with a warp. setModel says so in `heavy`.
+model a combined scan also evaluates the Kepler slot's attempts with 3 or 4 live rows in full on the card, with no
+table: `nbk_comb` lists them, and `nbk_heavy` (`cuda/neb_heavy_w.inc`, NVIDIA only) makes each one's digest with a
+warp. setModel says so in `heavy`.
+
+`nb_heavy_pick` decides from the share of samples live, by a model of the scan's time measured on an RTX 4090: the
+table alone up to 5,282 of 13,404 live (39.4%), 3 live rows up to 5,813 (43.4%), 3 and 4 above. That was the
+fastest path at each of 8 Kepler models from 4,211 to 6,723 live (12 Dec). `nebCore.js` `heavyPick` makes the same
+choice, and `tools/nebheavytest.js` checks that the card's matches it.
 
 - The 1,424 direct entries of each live row are kept as int8 (`c8`). A warp loads the 4 rows 16 bytes a lane,
   puts entry i of the 4 rows in one word, sums them with `__dp4a`, clips and xors the tag. An entry over 127 in
