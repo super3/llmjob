@@ -746,6 +746,64 @@ def mov_words(text, T):
     return w & ((1 << 64) - 1), w >> 64
 
 
+def reuse2(code, idx, stalls, T):
+    """reuse=2 (full75.py's, Workflow 2): flags kept over up to rgap instructions that read the other bank in the
+    slot, and with swap=N the commutative operands put in the slots that let the cache serve them (sm75/reuse75.py).
+    The cache model is Ada's (ub75.py's probes on an RTX 4090, 11 Dec 2026). What sm_120 does differently here:
+      * Ada's IMAD.X d, a, 0x1, c (imx) is written as the IADD3.X that i2/i4 turn into IADD.X d, a, c, so the pass
+        sees the slots the card reads; RZ keeps its slot, so a two-source add is still an IADD after a swap.
+      * Flags only on IADD3 and IMAD.WIDE, in slots a and b (q8-nv's rule for reuse=1); rc=1 also allows slot c of an
+        add that stays three-input, rcw=1 a WIDE's addend pair.
+    Changes code in place (slot orders only) and returns the flags."""
+    import collections
+    import reuse75
+    for x in code:
+        if x[0].startswith("IMAD.X "):
+            y = to_iadd4(x[0])
+            if y is not None:
+                x[0] = from_iadd4(y)
+
+    def two(t):
+        return bool(OPT.get("i4", 0)) and to_iadd4(t) is not None
+
+    def allowed(t):
+        if t.startswith("IADD3"):
+            return 3 if two(t) else 3 | (4 if OPT.get("rc", 0) else 0)
+        if t.startswith("IMAD.WIDE"):
+            return 3 | (4 if OPT.get("rcw", 0) else 0)
+        return 0
+
+    def ok(t):
+        if two(t):
+            return True
+        try:
+            T.get(t)
+            return True
+        except Exception:
+            return False
+    gaps = [OPT.get("rgap" + x[2][0], OPT["rgap"]) for x in code]
+    nobc = [max(stalls[i], OPT["stall"]) > OPT["ybit"] for i in range(len(code))]
+    mult = collections.Counter(F.PATH)
+    reuse75.FIXRZ[0] = True
+    reuse75.MASK[0] = [allowed(x[0]) for x in code]
+    try:
+        if OPT["swap"]:
+            sel = lambda b: OPT["swapb"] >> {"S": 0, "P": 1, "E": 2}.get(b[0], 3) & 1
+            reuse75.OBJ[0] = OPT["sobj"]
+            new, nsw, tot = reuse75.swap(code, idx, gaps, [mult[x[2]] * sel(x[2]) for x in code], ok, OPT["swap"],
+                                         nobc, OPT["sneg"])
+            for x, y in zip(code, new):
+                x[0] = y[0]
+            F.STATS["swapped"], F.STATS["read_cost"] = nsw, tot
+        m = reuse75.MASK[0]
+        rbits = [b & m[i] for i, b in enumerate(F.reuse_bits2(code, idx, gaps, nobc))]
+    finally:
+        reuse75.FIXRZ[0], reuse75.MASK[0] = False, None
+    F.STATS["reuse_flags"] = sum(bin(b).count("1") for b in rbits)
+    F.STATS["reuse_hits"] = sum(bin(b).count("1") * mult[code[i][2]] for i, b in enumerate(rbits))
+    return rbits
+
+
 def run(cubin, out, **opt):
     OPT.update(DEFAULTS)
     OPT.update(opt)
@@ -850,9 +908,10 @@ def run(cubin, out, **opt):
     stalls, wait, wsb = F.timing(code, idx)
     # reuse=1 (full75.py's, q8-nv on sm_120): operand reuse flags where the next instruction reads the same register
     # in the same slot (the IADD3.X forms here keep their slots when i2 / i4 write them as IADD)
-    rbits = F.reuse_bits(code, idx) if OPT.get("reuse", 0) else [0] * len(code)
+    rbits = F.reuse_bits(code, idx) if OPT.get("reuse", 0) == 1 else [0] * len(code)
     # sm_120: slots a and b only, and only on IADD3 and IMAD.WIDE (a WIDE's c flag and a MOV's do not read back)
     rbits = [r & 3 if x[0].startswith(("IADD3", "IMAD.WIDE")) else 0 for r, x in zip(rbits, code)]
+    # reuse=2: set below (reuse2), once the templates are read, before i2 writes the adds as IADD
     stalls[-1] = max(stalls[-1], 9)
     # A constant load reads its pointer when it runs, not when it is issued: the partial rounds' pointer was
     # stepped a few instructions after its LDC.64, and on an RTX 5070 some warps then loaded a later round's
@@ -899,6 +958,8 @@ def run(cubin, out, **opt):
     ldc0_t = next(((r["lo"], r["hi"] & ~enc.CTRL_MASK) for r in rows
                    if re.fullmatch(r"LDC\.64 R\d+, c\[0x0\]\[0x[0-9a-f]+\]", r["text"])), None)
     bra_t = dict(zip(("lo", "hi"), T.raw("BRA")))
+    if OPT.get("reuse", 0) >= 2:
+        rbits = reuse2(code, idx, stalls, T)
     b = bytearray(open(cubin, "rb").read())
     if OPT.get("kf", 0):
         assert OPT["sum2"] and OPT.get("kt", 0), "kf=1 here needs sum2=1 and kt=1"

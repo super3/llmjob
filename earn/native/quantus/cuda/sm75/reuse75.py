@@ -21,6 +21,8 @@ import re
 import sass
 
 OBJ = [0]          # sobj: 0 read cycles then reads, 1 reads then cycles, 2 the two summed (cycles twice)
+FIXRZ = [False]    # sm_120 (full120.py): RZ stays in its slot, so a two-source add still becomes an IADD
+MASK = [None]      # sm_120: per instruction, the slots a flag may be set on (bit k for slot k); None: all
 SKIP = ('LDC', 'ULDC', 'UMOV', 'UIADD3', 'ISETP')
 REG = re.compile(r'[-~]?(R\d+|RZ)$')
 
@@ -55,7 +57,7 @@ class Ins:
         self.srcs = args[k:k + 3]
         self.tail = args[k + 3:]
         self.kind = opname
-        movable = [i for i, s in enumerate(self.srcs) if REG.match(s)]
+        movable = [i for i, s in enumerate(self.srcs) if REG.match(s) and not (FIXRZ[0] and s == 'RZ')]
         if opname.startswith('IADD3'):
             pos = movable
         elif opname.startswith(('IMAD.WIDE', 'IMAD.X')):
@@ -108,6 +110,7 @@ def flags(ins, sl, lo, hi, gap, starts, n, nobc):
     """reuse_bits2's rule over instructions lo..hi-1 (flag owners), reading ahead up to gap + 1 places (not past n).
     sl[i]: slots of instruction i. Returns {i: mask}, {j: set of slots served from the cache}."""
     bits, served = {}, {}
+    mask = MASK[0]
     for i in range(lo, hi):
         a = ins[i]
         if a.barrier or a.pred:
@@ -115,7 +118,7 @@ def flags(ins, sl, lo, hi, gap, starts, n, nobc):
         g = gap[i]
         for k in range(3):
             r, pair = sl[i][k]
-            if r is None:
+            if r is None or (mask is not None and not mask[i] >> k & 1):
                 continue
             regs = {r, r + 1} if pair else {r}
             if regs & a.dregs:
