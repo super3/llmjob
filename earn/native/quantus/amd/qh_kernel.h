@@ -20,7 +20,9 @@
 //                     with QH_SALU, QH_SQ3, QH_MA3, QH_EFOLD, QH_PFOLD and QH_R96 2 (see qh_mul_x and below). On
 //                     RDNA 3 and 4 a carry instruction takes two cycles and a plain one fits in its second, so the
 //                     price of a nonce is about 4 x multiply-adds + 2 x carry instructions; these cut both. RX 7900
-//                     XT 322.6 -> 364 MH/s, RX 9070 XT 273.4 -> 306 (quantus-ledger, 21 Nov)
+//                     XT 322.6 -> 364 MH/s, RX 9070 XT 273.4 -> 306 (quantus-ledger, 21 Nov). RDNA 2 defaults to 4
+//                     too since 12 Dec, wave32, with QH_TAIL 4 and QH_HC 1: 13,508 VALU a nonce besides the 5,277
+//                     multiplies, against QH_ARITH 2's 21,469 (gfx1032 ISA; not yet timed on an RDNA 2 card)
 //   QH_KX, QH_SQD,    QH_ARITH 4 (28 Nov): a multiply-add's first carry rides in the next one's addend, squares double
 //   QH_TAIL 2         with one carry instruction, and the reduction's carries ride in its carry instructions: together
 //                     +2.1% a clock on an RX 7900 XT and +1.8 to 2.3% on an RX 9070 XT (quantus-ledger, 28 Nov).
@@ -99,17 +101,29 @@ struct QhArgs {
 #else
 #define QH_SMALL_VGPR 0
 #endif
+// RDNA 2 (gfx103x: RX 6000 and the Ryzen 6000-8000 built-in graphics) builds QH_ARITH 4 too, in wave32 and
+// without the delay hints (QH_DL), which it doesn't have. There every VALU instruction takes one cycle, so the
+// count is the price. VALU a nonce besides the 5,277 multiplies (gfx1032 ISA, 12 Dec): QH_ARITH 2 21,469;
+// QH_ARITH 4 as on gfx11 15,834; with RDNA 2's QH_TAIL 4 and QH_HC 1 13,508. -DQH_ARITH=2 builds the old arithmetic.
+#if defined(__gfx1030__) || defined(__gfx1031__) || defined(__gfx1032__) || defined(__gfx1033__) || \
+    defined(__gfx1034__) || defined(__gfx1035__) || defined(__gfx1036__)
+#define QH_RDNA2 1
+#else
+#define QH_RDNA2 0
+#endif
 #ifndef QH_ARITH
 #if (defined(__GFX11__) || defined(__GFX12__)) && !QH_SMALL_VGPR
 #define QH_ARITH 4
 #elif defined(__GFX11__) || defined(__GFX12__)
 #define QH_ARITH 3
+#elif QH_RDNA2
+#define QH_ARITH 4
 #else
 #define QH_ARITH 2
 #endif
 #endif
-// QH_ARITH 4 is gfx11 and gfx12 only (s_delay_alu); other targets keep their default.
-#if QH_ARITH == 4 && defined(__HIP_DEVICE_COMPILE__) && !(defined(__GFX11__) || defined(__GFX12__))
+// QH_ARITH 4 is gfx11, gfx12 and RDNA 2 only; other targets keep their default.
+#if QH_ARITH == 4 && defined(__HIP_DEVICE_COMPILE__) && !(defined(__GFX11__) || defined(__GFX12__) || QH_RDNA2)
 #undef QH_ARITH
 #define QH_ARITH 2
 #endif
@@ -161,6 +175,22 @@ __device__ __forceinline__ u64 qh_pack(u32 lo, u32 hi) { return ((u64)hi << 32) 
 #define QH_D QH_DM
 #else
 #define QH_D ""
+#endif
+// The asm blocks' own s_delay_alu lines, and gfx11's name for s_andn2. RDNA 2 has no s_delay_alu, so there the
+// lines are left out and QH_ARITH 4's blocks assemble for it unchanged otherwise. QH_NODL 1 leaves them out on gfx11
+// and gfx12 too, so an RDNA 3 card can check RDNA 2's instruction text (built wave32, -DQH_W64=0).
+#ifndef QH_NODL
+#define QH_NODL 0
+#endif
+#if (defined(__GFX11__) || defined(__GFX12__)) && !QH_NODL
+#define QH_DL(s) s
+#else
+#define QH_DL(s) ""
+#endif
+#if defined(__GFX11__) || defined(__GFX12__)
+#define QH_ANDN "s_and_not1"
+#else
+#define QH_ANDN "s_andn2"
 #endif
 
 // A lane mask: one SGPR in wave32, a pair in wave64 (QH_W64 1, built with -mwavefrontsize64). Every asm helper's
@@ -285,9 +315,11 @@ __device__ __forceinline__ u32 qh_mn(qh_lm m) {
   asm("v_cndmask_b32_e64 %0, 0, -1, %1" QH_D : "=v"(r) : "s"(m));
   return r;
 }
-// The high word of a wide add: 0 + c, h + c, h + h' + c, for the carry lane mask c.
+// The high word of a wide add: 0 + c, h + c, h + h' + c, for the carry lane mask c. QH_HC 1 (RDNA 2's default) takes
+// c with a carry instruction, one VALU, where QH_ARITH 3 and 4 make it a value first (v_cndmask, then an add): RDNA 2
+// runs carry instructions at full rate (QH_ARITH 4 on gfx1032: 13,508 other VALU a nonce against 14,402).
 #ifndef QH_HC
-#define QH_HC 0
+#define QH_HC QH_RDNA2
 #endif
 __device__ __forceinline__ u32 qh_hk0(qh_lm c) {
 #if QH_ARITH >= 3 && !QH_HC
@@ -417,15 +449,15 @@ __device__ __forceinline__ u64 qh_red4(u32 w0, u32 w1, u32 w2, u32 w3) {
 __device__ __forceinline__ u64 qh_red6k(u32 w0, u32 w1, u32 w2, u32 w3, u32 k) {
   u32 l, h, c1, b1, b2;
   asm("v_add_co_u32 %1, %2, %5, %6\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %0, %3, %7, %6, %2\n\t"
       "v_add_co_ci_u32_e64 %1, null, %1, 0, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_2) | instskip(NEXT) | instid1(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2) | instskip(NEXT) | instid1(VALU_DEP_2)\n\t")
       "v_sub_co_ci_u32_e64 %0, %4, %0, %8, %9\n\t"
       "v_sub_co_ci_u32_e64 %1, null, %1, 0, %3\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %1, null, %1, 0, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=&v"(l), "=&v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2)
       : "v"(w1), "v"(w2), "v"(w0), "v"(w3), "s"(k));
   return qh_pack(l, h);
@@ -474,7 +506,7 @@ __device__ __forceinline__ u64 qh_reduce96(u64 lo64, u32 h) {
   return qh_pack(rlo, rhi);
 }
 
-// QH_ARITH 4 (gfx11 and gfx12): a multiply's four v_mad_u64_u32 in one asm block on six VGPRs the compiler may not
+// QH_ARITH 4 (gfx11, gfx12 and RDNA 2): a multiply's four v_mad_u64_u32 in one asm block on six VGPRs the compiler may not
 // use (QH_FX to QH_FX + 5; the kernel's amdgpu_num_vgpr(QH_FX) keeps it below them), and its reduction in a second.
 // Two of the six stay 0 for the whole kernel, so the two multiply-adds whose addend is (a high word, 0) read it in
 // place: the compiler's way copies the high word next to a zero register first, two v_mov_b32 a multiply.
@@ -585,8 +617,15 @@ __device__ __forceinline__ u64 qh_reduce96(u64 lo64, u32 h) {
 #endif
 // QH_TAIL 2 (QH_ARITH 4): a multiply's reduction with its carries taken in another order, so each is the next carry
 // instruction's carry in and one scalar instruction is left where QH_SALU 1 has five (see qh_tail_x).
+// QH_TAIL 4 (RDNA 2's default): QH_TAIL 2 with h = h1 - 1 + c - b2 taken as two carry instructions (h1 + -1 + c,
+// then - b2), where QH_TAIL 2 spends two v_cndmask and a v_add3. Same result, one VALU fewer a reduction. On RDNA 2 a
+// carry instruction takes one cycle like any other; on RDNA 3 and 4 it takes two, so they keep QH_TAIL 2.
 #ifndef QH_TAIL
+#if QH_RDNA2
+#define QH_TAIL 4
+#else
 #define QH_TAIL 2
+#endif
 #endif
 // QH_HZ 1: s_waitcnt_depctr sa_sdst(0) between a scalar write of a mask and a scalar read of it. On gfx11 a scalar
 // write to an SGPR a vector instruction lately read as a lane mask, then a scalar read of it, can read the old value
@@ -625,6 +664,16 @@ __device__ __forceinline__ void qh_x_init() {
 #endif
 }
 
+// QH_TAIL 4's reduction for w0 in v W0 and w1 in v W1, v T1 and v T4 scratch; operands as QH_TAIL2_TEXT's (below).
+// h is written after D's last read, so it may share a register with D. No s_delay_alu: RDNA 2 only.
+#define QH_TAIL4_TEXT(W0, W1, T1, T4)                                    \
+  "v_sub_co_ci_u32_e64 v" T1 ", %3, v" W0 ", %7, %9\n\t"                \
+  "s_not" QH_SB " %5, %3\n\t"                                            \
+  "v_add_co_ci_u32_e64 v" T4 ", %2, v" W1 ", %7, %5\n\t"                \
+  "v_sub_co_ci_u32_e64 %0, %4, v" T1 ", %8, %2\n\t"                     \
+  "v_add_co_ci_u32_e64 %1, null, v" T4 ", -1, %2\n\t"                   \
+  "v_sub_co_ci_u32_e64 %1, null, %1, 0, %4"
+
 // The reduction (qh_red3's): (w1:w0) + 2^64 (w3 + k : w2) with w0 = X0, w1 = X3, (w3:w2) = D and k D's carry in,
 // to l and h. h1 = w1 + w2 (c1), l1 = w0 - w2 - c1 (b1), l = l1 - w3 - k (b2), h = h1 + c1 - b1 - b2. h1 and l1 go to
 // X1 and X4 (free by then), and l and h are written only after D's last read, so they may take D's registers.
@@ -632,21 +681,26 @@ __device__ __forceinline__ u64 qh_tail_x(u64 D, qh_lm k) {
   u32 l, h;
   qh_lm c1, b1, b2, m6, m7;
 #if defined(__HIP_DEVICE_COMPILE__)
-#if QH_TAIL == 2
+#if QH_TAIL == 4
+  asm(QH_TAIL4_TEXT(QH_X0, QH_X3, QH_X1, QH_X4)
+      : "=v"(l), "=v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
+      : "v"(qh_lo(D)), "v"(qh_hi(D)), "s"(k)
+      : QH_XYCLOB, "scc");
+#elif QH_TAIL == 2
   // Every carry rides in the next carry instruction: l1 = w0 - w2 - k (b1), h1 = w1 + w2 + ~b1 (c), l = l1 - w3 - c
   // (b2). That leaves h = h1 - 1 + c - b2: two v_cndmask and an add, and one scalar instruction (the ~b1), which
   // writes SCC.
   asm("v_sub_co_ci_u32_e64 v" QH_X1 ", %3, v" QH_X0 ", %7, %9\n\t"
       QH_VSWA "s_not" QH_SB " %5, %3" QH_VSWB "\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add_co_ci_u32_e64 v" QH_X4 ", %2, v" QH_X3 ", %7, %5\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %0, %4, v" QH_X1 ", %8, %2\n\t"
       "v_cndmask_b32_e64 v" QH_X1 ", -1, 0, %2\n\t"
       "v_cndmask_b32_e64 %1, 0, -1, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %1, v" QH_X4 ", v" QH_X1 ", %1\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(l), "=v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
       : "v"(qh_lo(D)), "v"(qh_hi(D)), "s"(k)
       : QH_XYCLOB, "scc");
@@ -655,43 +709,43 @@ __device__ __forceinline__ u64 qh_tail_x(u64 D, qh_lm k) {
   // b2 & ~(c1 ^ b1) in c1's register, read by then); h = h1 + T2 - 2 T1. The scalar
   // instructions write SCC.
   asm("v_add_co_u32 v" QH_X1 ", %2, v" QH_X3 ", %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 v" QH_X4 ", %3, v" QH_X0 ", %7, %2\n\t"
       QH_VSWA "s_xor" QH_SB " %5, %2, %3\n\t"
-      "s_and_not1" QH_SB " %6, %3, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_ANDN QH_SB " %6, %3, %2\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %0, %4, v" QH_X4 ", %8, %9" QH_SAW QH_VSWB "\n\t"
-      "s_and_not1" QH_SB " %2, %4, %5\n\t"
+      QH_ANDN QH_SB " %2, %4, %5\n\t"
       "s_xor" QH_SB " %5, %5, %4" QH_SAW "\n\t"
       "s_xor" QH_SB " %6, %6, %2\n\t"
 #if QH_SALU2
       "v_cndmask_b32_e64 v" QH_X4 ", 0, -2, %6\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add_co_ci_u32_e64 %1, null, v" QH_X1 ", v" QH_X4 ", %5\n\t"
 #else
       "v_cndmask_b32_e64 v" QH_X4 ", 0, 1, %5\n\t"
       "v_cndmask_b32_e64 %1, 0, -2, %6\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %1, v" QH_X1 ", v" QH_X4 ", %1\n\t"
 #endif
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(l), "=v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
       : "v"(qh_lo(D)), "v"(qh_hi(D)), "s"(k)
       : QH_XYCLOB, "scc");
 #else
   asm("v_add_co_u32 v" QH_X1 ", %2, v" QH_X3 ", %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 v" QH_X4 ", %3, v" QH_X0 ", %7, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %0, %4, v" QH_X4 ", %8, %9\n\t"
       "v_cndmask_b32_e64 v" QH_X4 ", 0, 1, %2\n\t"
       "v_cndmask_b32_e64 %1, 0, -1, %3\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %1, v" QH_X1 ", v" QH_X4 ", %1\n\t"
       "v_cndmask_b32_e64 v" QH_X4 ", 0, -1, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add_nc_u32 %1, %1, v" QH_X4 "\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(l), "=v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
       : "v"(qh_lo(D)), "v"(qh_hi(D)), "s"(k)
       : QH_XYCLOB);
@@ -707,32 +761,32 @@ __device__ __forceinline__ u64 qh_tail_x(u64 D, qh_lm k) {
 // %2-%6 lane masks, %7 and %8 D's words, %9 k. QH_TAIL1_TEXT is QH_SALU 1's order, QH_TAIL2_TEXT QH_TAIL 2's.
 #define QH_TAIL1_TEXT(W0, W1, T1, T4)                                    \
   "v_add_co_u32 v" T1 ", %2, v" W1 ", %7\n\t"                           \
-  "s_delay_alu instid0(VALU_DEP_1)\n\t"                                  \
+  QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")                                  \
   "v_sub_co_ci_u32_e64 v" T4 ", %3, v" W0 ", %7, %2\n\t"                \
   QH_VSWA "s_xor" QH_SB " %5, %2, %3\n\t"                                \
-  "s_and_not1" QH_SB " %6, %3, %2\n\t"                                   \
-  "s_delay_alu instid0(VALU_DEP_1)\n\t"                                  \
+  QH_ANDN QH_SB " %6, %3, %2\n\t"                                   \
+  QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")                                  \
   "v_sub_co_ci_u32_e64 %0, %4, v" T4 ", %8, %9" QH_SAW QH_VSWB "\n\t"   \
-  "s_and_not1" QH_SB " %2, %4, %5\n\t"                                   \
+  QH_ANDN QH_SB " %2, %4, %5\n\t"                                   \
   "s_xor" QH_SB " %5, %5, %4" QH_SAW "\n\t"                              \
   "s_xor" QH_SB " %6, %6, %2\n\t"                                        \
   "v_cndmask_b32_e64 v" T4 ", 0, 1, %5\n\t"                             \
   "v_cndmask_b32_e64 %1, 0, -2, %6\n\t"                                  \
-  "s_delay_alu instid0(VALU_DEP_1)\n\t"                                  \
+  QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")                                  \
   "v_add3_u32 %1, v" T1 ", v" T4 ", %1\n\t"                             \
-  "s_delay_alu instid0(VALU_DEP_1)"
+  QH_DL("s_delay_alu instid0(VALU_DEP_1)")
 #define QH_TAIL2_TEXT(W0, W1, T1, T4)                                    \
   "v_sub_co_ci_u32_e64 v" T1 ", %3, v" W0 ", %7, %9\n\t"                \
   QH_VSWA "s_not" QH_SB " %5, %3" QH_VSWB "\n\t"                         \
-  "s_delay_alu instid0(VALU_DEP_1)\n\t"                                  \
+  QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")                                  \
   "v_add_co_ci_u32_e64 v" T4 ", %2, v" W1 ", %7, %5\n\t"                \
-  "s_delay_alu instid0(VALU_DEP_1)\n\t"                                  \
+  QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")                                  \
   "v_sub_co_ci_u32_e64 %0, %4, v" T1 ", %8, %2\n\t"                     \
   "v_cndmask_b32_e64 v" T1 ", -1, 0, %2\n\t"                            \
   "v_cndmask_b32_e64 %1, 0, -1, %4\n\t"                                  \
-  "s_delay_alu instid0(VALU_DEP_1)\n\t"                                  \
+  QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")                                  \
   "v_add3_u32 %1, v" T4 ", v" T1 ", %1\n\t"                             \
-  "s_delay_alu instid0(VALU_DEP_1)"
+  QH_DL("s_delay_alu instid0(VALU_DEP_1)")
 
 #if QH_KX || QH_SQD
 // qh_tail_x for a product whose word 0 is in Y0 (QH_KX's and QH_SQD's blocks); w1 is in X3 and the scratch
@@ -741,7 +795,9 @@ __device__ __forceinline__ u64 qh_tail_s(u64 D, qh_lm k) {
   u32 l, h;
   qh_lm c1, b1, b2, m6, m7;
 #if defined(__HIP_DEVICE_COMPILE__)
-#if QH_TAIL == 2
+#if QH_TAIL == 4
+  asm(QH_TAIL4_TEXT(QH_Y0, QH_X3, QH_X1, QH_X4)
+#elif QH_TAIL == 2
   asm(QH_TAIL2_TEXT(QH_Y0, QH_X3, QH_X1, QH_X4)
 #else
   asm(QH_TAIL1_TEXT(QH_Y0, QH_X3, QH_X1, QH_X4)
@@ -768,43 +824,43 @@ __device__ __forceinline__ u64 qh_tail_y(u64 D, qh_lm k) {
   // b2 & ~(c1 ^ b1) in c1's register, read by then); h = h1 + T2 - 2 T1. The scalar
   // instructions write SCC.
   asm("v_add_co_u32 v" QH_Y1 ", %2, v" QH_Y3 ", %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 v" QH_Y4 ", %3, v" QH_Y0 ", %7, %2\n\t"
       QH_VSWA "s_xor" QH_SB " %5, %2, %3\n\t"
-      "s_and_not1" QH_SB " %6, %3, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_ANDN QH_SB " %6, %3, %2\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %0, %4, v" QH_Y4 ", %8, %9" QH_SAW QH_VSWB "\n\t"
-      "s_and_not1" QH_SB " %2, %4, %5\n\t"
+      QH_ANDN QH_SB " %2, %4, %5\n\t"
       "s_xor" QH_SB " %5, %5, %4" QH_SAW "\n\t"
       "s_xor" QH_SB " %6, %6, %2\n\t"
 #if QH_SALU2
       "v_cndmask_b32_e64 v" QH_Y4 ", 0, -2, %6\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add_co_ci_u32_e64 %1, null, v" QH_Y1 ", v" QH_Y4 ", %5\n\t"
 #else
       "v_cndmask_b32_e64 v" QH_Y4 ", 0, 1, %5\n\t"
       "v_cndmask_b32_e64 %1, 0, -2, %6\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %1, v" QH_Y1 ", v" QH_Y4 ", %1\n\t"
 #endif
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(l), "=v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
       : "v"(qh_lo(D)), "v"(qh_hi(D)), "s"(k)
       : QH_XYCLOB, "scc");
 #else
   asm("v_add_co_u32 v" QH_Y1 ", %2, v" QH_Y3 ", %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 v" QH_Y4 ", %3, v" QH_Y0 ", %7, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %0, %4, v" QH_Y4 ", %8, %9\n\t"
       "v_cndmask_b32_e64 v" QH_Y4 ", 0, 1, %2\n\t"
       "v_cndmask_b32_e64 %1, 0, -1, %3\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %1, v" QH_Y1 ", v" QH_Y4 ", %1\n\t"
       "v_cndmask_b32_e64 v" QH_Y4 ", 0, -1, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add_nc_u32 %1, %1, v" QH_Y4 "\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(l), "=v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
       : "v"(qh_lo(D)), "v"(qh_hi(D)), "s"(k)
       : QH_XYCLOB);
@@ -823,13 +879,13 @@ __device__ __forceinline__ u64 qh_mul_x(u32 a0, u32 a1, u32 b0, u32 b1) {
   qh_lm k = 0;
 #if defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], null, %2, %4, 0\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %2, %5, v[" QH_X1 ":" QH_X2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %1, %3, %4, v[" QH_X3 ":" QH_X4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 %0, null, %3, %5, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(D), "=&s"(k)
       : "v"(a0), "v"(a1), "v"(b0), "v"(b1)
       : QH_XYCLOB);
@@ -859,31 +915,31 @@ __device__ __forceinline__ u64 qh_mul_e_x(u32 a0, u32 a1, u32 b0, u32 b1, u64 e)
 #if defined(__HIP_DEVICE_COMPILE__) && QH_KX
   // A = a0 b0 + e in Y0:Y1 (carry kA), Y2 = kA, X = a0 b1 + (A1, kA), C = a1 b0 + X in place (carry k), D = a1 b1 + C1.
   asm("v_mad_u64_u32 v[" QH_Y0 ":" QH_Y1 "], %2, %3, %5, %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_cndmask_b32_e64 v" QH_Y2 ", 0, 1, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %3, %6, v[" QH_Y1 ":" QH_Y2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %1, %4, %5, v[" QH_X3 ":" QH_X4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 %0, null, %4, %6, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(D), "=&s"(k), "=&s"(kA)
       : "v"(a0), "v"(a1), "v"(b0), "v"(b1), "s"(e)
       : QH_XYCLOB);
   return qh_tail_s(D, k);
 #elif defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], %2, %3, %5, %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %3, %6, v[" QH_X1 ":" QH_X2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %1, %4, %5, v[" QH_X3 ":" QH_X4 "]\n\t"
       "v_cndmask_b32_e64 v" QH_X1 ", 0, 1, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add_nc_u32 v" QH_X4 ", v" QH_X4 ", v" QH_X1 "\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 %0, null, %4, %6, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(D), "=&s"(k), "=&s"(kA)
       : "v"(a0), "v"(a1), "v"(b0), "v"(b1), "s"(e)
       : QH_XYCLOB);
@@ -913,41 +969,41 @@ __device__ __forceinline__ u64 qh_sqr_x(u32 a0, u32 a1) {
   qh_lm ca, c1, b1, b2, m6, m7;
 #if defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], null, %8, %9, 0\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_lshlrev_b32 v" QH_X3 ", 1, v" QH_X0 "\n\t"
       "v_alignbit_b32 v" QH_X0 ", v" QH_X1 ", v" QH_X0 ", 31\n\t"
       "v_lshrrev_b32 v" QH_X1 ", 31, v" QH_X1 "\n\t"
-      "s_delay_alu instid0(VALU_DEP_3)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_3)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %2, %8, %8, v[" QH_X2 ":" QH_X3 "]\n\t"
       "v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], null, %9, %9, v[" QH_X0 ":" QH_X1 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add_co_ci_u32_e64 v" QH_X4 ", %3, v" QH_X4 ", v" QH_X0 ", %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 v" QH_X3 ", %4, v" QH_X3 ", v" QH_X0 ", %3\n\t"
 #if QH_SALU == 1
       QH_VSWA "s_xor" QH_SB " %6, %3, %4\n\t"
-      "s_and_not1" QH_SB " %7, %4, %3\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_ANDN QH_SB " %7, %4, %3\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %0, %5, v" QH_X3 ", v" QH_X1 ", %2" QH_SAW QH_VSWB "\n\t"
-      "s_and_not1" QH_SB " %3, %5, %6\n\t"
+      QH_ANDN QH_SB " %3, %5, %6\n\t"
       "s_xor" QH_SB " %6, %6, %5" QH_SAW "\n\t"
       "s_xor" QH_SB " %7, %7, %3\n\t"
       "v_cndmask_b32_e64 v" QH_X0 ", 0, 1, %6\n\t"
       "v_cndmask_b32_e64 %1, 0, -2, %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %1, v" QH_X4 ", v" QH_X0 ", %1\n\t"
 #else
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_sub_co_ci_u32_e64 %0, %5, v" QH_X3 ", v" QH_X1 ", %2\n\t"
       "v_cndmask_b32_e64 v" QH_X0 ", 0, 1, %3\n\t"
       "v_cndmask_b32_e64 %1, 0, -1, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %1, v" QH_X4 ", v" QH_X0 ", %1\n\t"
       "v_cndmask_b32_e64 v" QH_X0 ", 0, -1, %5\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add_nc_u32 %1, %1, v" QH_X0 "\n\t"
 #endif
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(l), "=v"(h), "=&s"(ca), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
       : "v"(a0), "v"(a1)
       : QH_XYCLOB, "scc");
@@ -967,13 +1023,13 @@ __device__ __forceinline__ u64 qh_sqr_d(u32 a0, u32 a1) {
 #if defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_Y0 ":" QH_Y1 "], null, %3, %3, 0\n\t"
       "v_add_co_u32 v" QH_Y3 ", %2, %4, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_cndmask_b32_e64 v" QH_Y2 ", 0, %3, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %1, %3, v" QH_Y3 ", v[" QH_Y1 ":" QH_Y2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 %0, null, %4, %4, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=&v"(D), "=&s"(k), "=&s"(t)
       : "v"(a0), "v"(a1)
       : QH_XYCLOB);
@@ -993,15 +1049,15 @@ __device__ __forceinline__ u64 qh_muladd_x(u64 s, u64 diag, u64 alo, u32 ah, u32
   qh_lm k = 0, kA;
 #if defined(__HIP_DEVICE_COMPILE__) && QH_KX
   asm("v_mad_u64_u32 v[" QH_Y0 ":" QH_Y1 "], %2, %3, %5, %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_cndmask_b32_e64 v" QH_Y2 ", %8, %9, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %3, %6, v[" QH_Y1 ":" QH_Y2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %1, %4, %5, v[" QH_X3 ":" QH_X4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 %0, null, %4, %6, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(D), "=&s"(k), "=&s"(kA)
       : "v"(qh_lo(s)), "v"(qh_hi(s)), "s"(qh_lo(diag)), "s"(qh_hi(diag)), "v"(alo), "v"(ah), "v"(ah1)
       : QH_XYCLOB);
@@ -1009,21 +1065,21 @@ __device__ __forceinline__ u64 qh_muladd_x(u64 s, u64 diag, u64 alo, u32 ah, u32
 #elif defined(__HIP_DEVICE_COMPILE__)
   (void)ah1;
   asm("v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], %2, %3, %5, %7\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %3, %6, v[" QH_X1 ":" QH_X2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %1, %4, %5, v[" QH_X3 ":" QH_X4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
 #if QH_MA3
       "v_cndmask_b32_e64 v" QH_X1 ", 0, 1, %2\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 v" QH_X4 ", v" QH_X4 ", %8, v" QH_X1 "\n\t"
 #else
       "v_add_co_ci_u32_e64 v" QH_X4 ", null, v" QH_X4 ", %8, %2\n\t"
 #endif
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 %0, null, %4, %6, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(D), "=&s"(k), "=&s"(kA)
       : "v"(qh_lo(s)), "v"(qh_hi(s)), "s"(qh_lo(diag)), "s"(qh_hi(diag)), "v"(alo), "v"(ah)
       : QH_XYCLOB);
@@ -1042,19 +1098,19 @@ __device__ __forceinline__ void qh_mul2_x(u64 a, u64 b, u64 c, u64 d, u64 &r1, u
 #if defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], null, %4, %6, 0\n\t"
       "v_mad_u64_u32 v[" QH_Y0 ":" QH_Y1 "], null, %8, %10, 0\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %4, %7, v[" QH_X1 ":" QH_X2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_Y3 ":" QH_Y4 "], null, %8, %11, v[" QH_Y1 ":" QH_Y2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %2, %5, %6, v[" QH_X3 ":" QH_X4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_Y3 ":" QH_Y4 "], %3, %9, %10, v[" QH_Y3 ":" QH_Y4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 %0, null, %5, %7, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 %1, null, %9, %11, v[" QH_Y4 ":" QH_Y5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)")
       : "=&v"(D1), "=&v"(D2), "=&s"(k1), "=&s"(k2)
       : "v"(qh_lo(a)), "v"(qh_hi(a)), "v"(qh_lo(b)), "v"(qh_hi(b)),
         "v"(qh_lo(c)), "v"(qh_hi(c)), "v"(qh_lo(d)), "v"(qh_hi(d))
@@ -1074,23 +1130,23 @@ __device__ __forceinline__ void qh_muladd2_x(u64 s, u64 diag, u64 alo, u32 ah, u
 #if defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], %4, %6, %8, %10\n\t"
       "v_mad_u64_u32 v[" QH_Y0 ":" QH_Y1 "], %5, %12, %14, %16\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %6, %9, v[" QH_X1 ":" QH_X2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_Y3 ":" QH_Y4 "], null, %12, %15, v[" QH_Y1 ":" QH_Y2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %2, %7, %8, v[" QH_X3 ":" QH_X4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_Y3 ":" QH_Y4 "], %3, %13, %14, v[" QH_Y3 ":" QH_Y4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_add_co_ci_u32_e64 v" QH_X4 ", null, v" QH_X4 ", %11, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_add_co_ci_u32_e64 v" QH_Y4 ", null, v" QH_Y4 ", %17, %5\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 %0, null, %7, %9, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 %1, null, %13, %15, v[" QH_Y4 ":" QH_Y5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)")
       : "=&v"(D1), "=&v"(D2), "=&s"(k1), "=&s"(k2), "=&s"(kA), "=&s"(kB)
       : "v"(qh_lo(s)), "v"(qh_hi(s)), "s"(qh_lo(diag)), "s"(qh_hi(diag)), "v"(alo), "v"(ah),
         "v"(qh_lo(t)), "v"(qh_hi(t)), "s"(qh_lo(diag2)), "s"(qh_hi(diag2)), "v"(blo), "v"(bh)
@@ -1223,24 +1279,24 @@ __device__ __forceinline__ u64 qh_mads_y_tail_x(u64 a, u64 b, u64 D, qh_lm k, u6
 #if defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_Y0 ":" QH_Y1 "], null, %9, %11, 0\n\t"
       "v_add_co_u32 v" QH_X1 ", %4, v" QH_X3 ", %13\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_Y3 ":" QH_Y4 "], null, %9, %12, v[" QH_Y1 ":" QH_Y2 "]\n\t"
       "v_sub_co_ci_u32_e64 v" QH_X4 ", %5, v" QH_X0 ", %13, %4\n\t"
       "s_xor" QH_SB " %7, %4, %5\n\t"
-      "s_and_not1" QH_SB " %8, %5, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_ANDN QH_SB " %8, %5, %4\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_Y3 ":" QH_Y4 "], %1, %10, %11, v[" QH_Y3 ":" QH_Y4 "]\n\t"
       "v_sub_co_ci_u32_e64 %2, %6, v" QH_X4 ", %14, %15" QH_SAW "\n\t"
-      "s_and_not1" QH_SB " %4, %6, %7\n\t"
+      QH_ANDN QH_SB " %4, %6, %7\n\t"
       "s_xor" QH_SB " %7, %7, %6" QH_SAW "\n\t"
       "s_xor" QH_SB " %8, %8, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 %0, null, %10, %12, v[" QH_Y4 ":" QH_Y5 "]\n\t"
       "v_cndmask_b32_e64 v" QH_X4 ", 0, 1, %7\n\t"
       "v_cndmask_b32_e64 %3, 0, -2, %8\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %3, v" QH_X1 ", v" QH_X4 ", %3\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)")
       : "=&v"(Dn), "=&s"(kn), "=&v"(l), "=&v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
       : "v"(qh_lo(a)), "v"(qh_hi(a)), "v"(qh_lo(b)), "v"(qh_hi(b)), "v"(qh_lo(D)), "v"(qh_hi(D)), "s"(k)
       : QH_XYCLOB, "scc");
@@ -1261,24 +1317,24 @@ __device__ __forceinline__ u64 qh_mads_x_tail_y(u64 a, u64 b, u64 D, qh_lm k, u6
 #if defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], null, %9, %11, 0\n\t"
       "v_add_co_u32 v" QH_Y1 ", %4, v" QH_Y3 ", %13\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %9, %12, v[" QH_X1 ":" QH_X2 "]\n\t"
       "v_sub_co_ci_u32_e64 v" QH_Y4 ", %5, v" QH_Y0 ", %13, %4\n\t"
       "s_xor" QH_SB " %7, %4, %5\n\t"
-      "s_and_not1" QH_SB " %8, %5, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_ANDN QH_SB " %8, %5, %4\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %1, %10, %11, v[" QH_X3 ":" QH_X4 "]\n\t"
       "v_sub_co_ci_u32_e64 %2, %6, v" QH_Y4 ", %14, %15" QH_SAW "\n\t"
-      "s_and_not1" QH_SB " %4, %6, %7\n\t"
+      QH_ANDN QH_SB " %4, %6, %7\n\t"
       "s_xor" QH_SB " %7, %7, %6" QH_SAW "\n\t"
       "s_xor" QH_SB " %8, %8, %4\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)\n\t")
       "v_mad_u64_u32 %0, null, %10, %12, v[" QH_X4 ":" QH_X5 "]\n\t"
       "v_cndmask_b32_e64 v" QH_Y4 ", 0, 1, %7\n\t"
       "v_cndmask_b32_e64 %3, 0, -2, %8\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_add3_u32 %3, v" QH_Y1 ", v" QH_Y4 ", %3\n\t"
-      "s_delay_alu instid0(VALU_DEP_2)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_2)")
       : "=&v"(Dn), "=&s"(kn), "=&v"(l), "=&v"(h), "=&s"(c1), "=&s"(b1), "=&s"(b2), "=&s"(m6), "=&s"(m7)
       : "v"(qh_lo(a)), "v"(qh_hi(a)), "v"(qh_lo(b)), "v"(qh_hi(b)), "v"(qh_lo(D)), "v"(qh_hi(D)), "s"(k)
       : QH_XYCLOB, "scc");
@@ -1296,13 +1352,13 @@ __device__ __forceinline__ void qh_mads_x(u64 a, u64 b, u64 &D, qh_lm &k) {
   qh_lm kn = 0;
 #if defined(__HIP_DEVICE_COMPILE__)
   asm("v_mad_u64_u32 v[" QH_X0 ":" QH_X1 "], null, %2, %4, 0\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], null, %2, %5, v[" QH_X1 ":" QH_X2 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 v[" QH_X3 ":" QH_X4 "], %1, %3, %4, v[" QH_X3 ":" QH_X4 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)\n\t"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)\n\t")
       "v_mad_u64_u32 %0, null, %3, %5, v[" QH_X4 ":" QH_X5 "]\n\t"
-      "s_delay_alu instid0(VALU_DEP_1)"
+      QH_DL("s_delay_alu instid0(VALU_DEP_1)")
       : "=v"(Dn), "=&s"(kn)
       : "v"(qh_lo(a)), "v"(qh_hi(a)), "v"(qh_lo(b)), "v"(qh_hi(b))
       : QH_XYCLOB);
