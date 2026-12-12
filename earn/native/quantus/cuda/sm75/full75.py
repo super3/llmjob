@@ -64,7 +64,7 @@ OPT = patch75.OPT
 STATS = {}
 RBITS = None      # {instruction index: reuse mask}, set by ub75.py's probes in place of reuse=1's flags
 OPT.update(sqmul=0, imx=0, plimit=4, sbatch=3, anch=0, ldcs=1, slow=0, bra=5, land=9, lend=1, ulat=1, dmx=0, sq2=0,
-           sum2=0, kf=0, sm=0, smc=2, ylast=0, kt=0, dl=0, ep=0, reuse=0, rgap=2, bank=0, rpair=0, nmul=0, nsq=0, xpa=0, wf=0, hx=0, fr=0, sq3=0)
+           sum2=0, kf=0, sm=0, smc=2, ylast=0, kt=0, dl=0, ep=0, reuse=0, rgap=2, swap=0, swapb=15, bank=0, rpair=0, nmul=0, nsq=0, xpa=0, wf=0, hx=0, fr=0, sq3=0)
 P = ref.P
 RC_SEQ = [ref._arr('QC_RC_SEQ')[12 * i:12 * i + 12] for i in range(9)]
 RC_P22 = ref._arr('QC_RC_P22')
@@ -1321,7 +1321,7 @@ def reuse_bits(code, idx):
     return bits
 
 
-def reuse_bits2(code, idx, gap):
+def reuse_bits2(code, idx, gap, nobc=None):
     """reuse=2: flags kept over up to gap instructions. Measured on an RTX 4090 with ub75.py's probes (11 Dec 2026):
     a slot's cached register survives instructions between that read the other bank in that slot (or nothing there),
     on the ALU and the multiplier alike, and is dropped by a read of the same slot from the same bank. So slot k of
@@ -1341,11 +1341,13 @@ def reuse_bits2(code, idx, gap):
         except Exception:
             ops.append(None)
     n = len(code)
+    gaps = gap if isinstance(gap, list) else [gap] * n
     bits = [0] * n
     for i in range(n):
         a = ops[i]
         if a is None or a.pred:
             continue
+        gap = gaps[i]
         for k in range(min(3, len(a.srcs))):
             x = a.srcs[k]
             if x.kind != 'r' or x.n == 255:
@@ -1354,6 +1356,8 @@ def reuse_bits2(code, idx, gap):
             regs = {x.n, x.n + 1} if wa else {x.n}
             if regs & set(a.dregs):
                 continue
+            if k == 2 and bits[i] & 2 and (nobc is None or nobc[i]):
+                continue          # b and c both flagged has no encoding without the yield bit (nvdisasm: undefined opex)
             for j in range(i + 1, min(n, i + gap + 2)):
                 c = ops[j]
                 if j in starts or c is None or c.pred:
@@ -1399,7 +1403,26 @@ def finish(cubin, out, info, code, cpatch=None):
             struct.pack_into('<Q', b, coff + o, v)
     off, _size = P89.text_section(b)
     base = rows[0]['addr']
-    rbits = (reuse_bits2(code, idx, OPT['rgap']) if OPT['reuse'] >= 2 else reuse_bits(code, idx)) if OPT['reuse'] \
+    # rgapS, rgapP, rgapE: the gap for one kind of block (S and Sx, the partial rounds, E and Ex)
+    gaps = [OPT.get('rgap' + x[2][0], OPT['rgap']) for x in code]
+    # Ada (nvdisasm 12.8, 11 Dec 2026): flags on both b and c are an undefined encoding unless the yield bit is set
+    nobc = [max(stalls[i], OPT['stall']) > OPT['ybit'] for i in range(len(code))]
+    if OPT['swap']:
+        # swap=N (with reuse=2): commutative operands into the slots that let the reuse cache serve them (reuse75.py)
+        import collections
+        import reuse75
+        mult = collections.Counter(PATH)
+        def ok(t):
+            try:
+                T.get(t)
+                return True
+            except Exception:
+                return False
+        # swapb: which blocks get swaps, 1 S, 2 the partial rounds, 4 E, 8 the rest
+        sel = lambda b: OPT['swapb'] >> {'S': 0, 'P': 1, 'E': 2}.get(b[0], 3) & 1
+        code, nsw, tot = reuse75.swap(code, idx, gaps, [mult[x[2]] * sel(x[2]) for x in code], ok, OPT['swap'], nobc)
+        STATS['swapped'], STATS['read_cost'] = nsw, tot
+    rbits = (reuse_bits2(code, idx, gaps, nobc) if OPT['reuse'] >= 2 else reuse_bits(code, idx)) if OPT['reuse'] \
         else [0] * len(code)
     STATS['reuse_flags'] = sum(bin(b).count('1') for b in rbits)
     if RBITS is not None:      # ub75.py's reuse probes: the flags each instruction asks for, as written
