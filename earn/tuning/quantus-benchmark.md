@@ -564,6 +564,47 @@ Files: `scratchpad/qwf1/` (race/split.py and split.json; rtx40/ub/res.txt and
 verify.log; rtx2050/hist_sm_*.json; asm/reuse.py and sm89.lst; mulpipe/;
 partial/wide.py; amd/dyn.py).
 
+## RDNA 2 on QH_ARITH 4, 12 Dec (Workflow 2)
+
+RX 6600 and RX 6800 now build the arithmetic RDNA 3 and 4 use (goal/qwf2-amd). Not
+yet timed on an RDNA 2 card: Chedr's rig was mining with SRBMiner 3.9.4 on every
+card, and Salad has no RX 6000 class.
+
+What changed in `amd/qh_kernel.h`:
+- gfx103x defaults to QH_ARITH 4, wave32. The asm blocks' `s_delay_alu` lines are
+  left out there (QH_DL), and `s_and_not1` is spelled `s_andn2` (QH_ANDN).
+- On RDNA 2 a carry instruction takes one cycle, as any other. Two gfx11 choices
+  that turn carries into values cost an extra instruction there, so RDNA 2 gets
+  its own defaults: QH_TAIL 4 ends each reduction with two carry instructions
+  (where QH_TAIL 2 takes two `v_cndmask` and a `v_add3`), and QH_HC 1 adds a wide
+  add's carry with one carry instruction. Same results bit for bit.
+- gfx11 and gfx12 code is unchanged: the same ISA md5 on gfx1100, 1101, 1102,
+  1200 and 1201. `-DQH_ARITH=2` still builds the old RDNA 2 code byte for byte.
+
+Instruction counts per nonce, gfx1032 (fully unrolled build, ROCm 7.2 clang;
+gfx1030 the same):
+
+| Build | `v_mad_u64_u32` | Other VALU | Clocks (4 x mad + other) | VGPRs, waves a SIMD |
+|---|---|---|---|---|
+| #339 (QH_ARITH 2) | 5,278 | 21,469 | 42,581 | 62, 16 |
+| QH_ARITH 4 as on gfx11 | 5,278 | 15,834 | 36,946 (-13.2%) | 94, 10 |
+| + QH_TAIL 4 | 5,278 | 14,402 | 35,514 (-16.6%) | 94, 10 |
+| + QH_HC 1 (new default) | 5,278 | 13,508 | 34,620 (-18.7%) | 94, 10 |
+
+What it should give: SRBMiner 3.9.4 on Chedr's rig showed 94.0-95.3 MH/s on each
+RX 6600 and 201.6 on the RX 6800 at about 1,750 MHz (its own API, 12 Dec 02:50
+UTC), so it spends at most about 33,200 clocks a nonce. Our 13 Nov RX 6600 rate
+scaled to 1,750 MHz is 66.6, 70.5% of that. If we keep the same share of our own
+count, the new build is about 70.5% x 42,581 / 34,620 = 87% of SRBMiner. A model,
+not a measurement. Still over SRB's budget by about 1,400 clocks a nonce: the five
+VALU a reduction and three a wide add look like the floor of this formulation.
+
+Tried and dropped: QH_LAST1 on RDNA 2 (20 bytes of scratch), QH_FX 74 (86 VGPRs,
+still 10 waves) and 66 (12 bytes of scratch).
+
+Files: `scratchpad/qwf2a/` (port.py, cnt.sh, run.sh); ISA and counts in
+`~/qwf2a/asm/` on Chedr's rig (compiled there at nice 19, CPU only).
+
 ## Ceilings: how much room each card has
 
 Before tuning, each agent counts the integer instructions per nonce (theirs, and quantus-miner's open
