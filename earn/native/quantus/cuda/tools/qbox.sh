@@ -27,7 +27,7 @@
 # flags, raced as alt1 .. alt5), VERIFY_ALTS (1: also build each alt as a quantus_cuda.node and run verify-core
 # on it), CUDA13 (1: also install CUDA 13.3.1's compiler in /opt/cuda13; a build whose flags start with "@13" is
 # made with it, e.g. OURS_ALT2="@13 -DQC_SQRF=1" or DEFS="@13"). A CUDA 13 build needs driver 580 or newer.
-# CUBIN1 .. CUBIN9 (on an RTX 30 or 40 card: patched kernels made by sm86/build.py with these extra flags, "-"
+# CUBIN1 .. CUBIN24 (on an RTX 30 or 40 card: patched kernels made by sm86/build.py with these extra flags, "-"
 # for none; each runs through QUANTUS_CUDA_CUBIN_FILE in verify, whose startup check must pass, and is raced as cub1,
 # cub2 .. cub9). A flag -DQC_ALUFIX=<mask> also runs sm86/alufix.py on the result. On an RTX 50 card, "@13" first
 # builds it with CUDA 13.3 (needs CUDA13=1; run with DEFS="@13" so the core that loads it is a CUDA 13 build too).
@@ -190,14 +190,18 @@ build() {
   # CUBIN1..5: patched kernels (sm86/build.py --arch sm_$cc with these extra flags), run by $B/ours through
   # QUANTUS_CUDA_CUBIN_FILE. A hash not listed in the .ref leaves the file as .unverified: that is the one tried.
   CUBS=""
-  for k in 1 2 3 4 5 6 7 8 9; do
+  for k in $(seq 1 24); do
     v=CUBIN$k
     [ -n "${!v:-}" ] || continue
     if [ "$cc" != 75 ] && [ "$cc" != 86 ] && [ "$cc" != 89 ] && [ "$cc" != 120 ]; then say "cub$k: no patched kernel for sm_$cc"; continue; fi
     local d=$B/cub$k.d f x=${!v}
     [ "$x" = - ] && x=""
     rm -rf $d
-    if [ "$cc" = 75 ] || [ "${x#h:}" != "$x" ]; then
+    if [ "${x#hx:}" != "$x" ]; then
+      # "hx:<key=value ...>": sm86/build.py's own hand body (RTX 20-40) with these options after HAND's
+      # (QC_HAND_EXTRA), embedded whatever its hash (QC_TRIAL_UNLISTED); "hx:" alone is the shipped body.
+      QC_HAND_EXTRA="${x#hx:}" QC_TRIAL_UNLISTED=1 python3 $Q/sm86/build.py $CUDA/bin/nvcc $CUDA/bin/nvdisasm $d         --arch sm_$cc > $B/cub$k.log 2>&1
+    elif [ "$cc" = 75 ] || [ "${x#h:}" != "$x" ]; then
       # The hand-written body (sm75/build75.py): on RTX 20 CUBINk holds its key=value options; on RTX 30 or 40 a
       # value that starts with "h:" asks for it (the compact kernel with the hand body) in place of sm86/build.py.
       # "options // -D flags" also passes flags to the compile (e.g. "imx=7 // -DQC_DESYNC=8")
@@ -312,8 +316,19 @@ race() {
   local r legs="ours official"
   legs="ours$ALTS"
   [ "${OFFICIAL:-1}" = 1 ] && legs="$legs official"
+  # RACE_LEGS: only these legs. ROTATE=1: each round starts one leg later and every other round runs backwards.
+  [ -n "${RACE_LEGS:-}" ] && legs=$RACE_LEGS
+  local arr n i k
+  read -ra arr <<< "$legs"; n=${#arr[@]}
   for r in $(seq 1 "${ROUNDS:-2}"); do
-    for l in $legs; do leg "$l" "${SECS:-60}"; done
+    if [ "${ROTATE:-0}" = 1 ]; then
+      for i in $(seq 0 $((n - 1))); do
+        k=$(( (r - 1 + i) % n )); [ $((r % 2)) = 0 ] && k=$(( (r - 1 + n - 1 - i) % n ))
+        leg "${arr[$k]}" "${SECS:-60}"
+      done
+    else
+      for l in $legs; do leg "$l" "${SECS:-60}"; done
+    fi
   done
 }
 

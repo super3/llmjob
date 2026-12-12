@@ -67,7 +67,13 @@ FLAGS_SM75 = ["-cubin", "-O3", "-std=c++17", "-arch=sm_75", "-DQC_HAND75=2"]
 # negated addend (one ALU op fewer a square, +1.4% on an RTX 3070 and an RTX 2060); RTX 20 and 30 drop the anchors
 # (nsq needs the registers). RTX 40 also takes nmul=1, the multiply done the same way (+1.5% for both on an RTX
 # 4070 Ti; level on RTX 20 and 30, where its register-addend WIDEs cost what the saved add did).
-HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1 nsq=1 sq3=1", "sm_86": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1 nsq=1 sq3=1", "sm_89": "imx=63 dmx=1 sq2=1 sum2=1 kf=1 kt=1 sq3=1 sm=1 sbatch=6 bank=1 nsq=1 nmul=1 fr=1"}
+# Since 12 Dec 2026 (Workflow 2) RTX 40 also sets operand reuse flags (full75.py reuse=2 rgap=4: a read stays cached
+# over up to four instructions that read the other bank in its slot) and puts commutative operands in the slots that
+# let the cache serve them (swap=1, sneg=1, sm75/reuse75.py). Same instructions, order and registers: +6.5% a clock
+# and +4.6% displayed at the 450 W cap on rig01's RTX 4090 (quantus-benchmark.md). RTX 20 and 30 do not take it:
+# raced on an RTX 3070 and an RTX 2080 it was level or slower (swaps -0.7%). They take ybit=1 instead, the yield
+# bit only on instructions that stall one cycle or less (was three): +1.0% a clock on both cards in pool races.
+HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=1 bank=1 nsq=1 sq3=1", "sm_86": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=1 bank=1 nsq=1 sq3=1", "sm_89": "imx=63 dmx=1 sq2=1 sum2=1 kf=1 kt=1 sq3=1 sm=1 sbatch=6 bank=1 nsq=1 nmul=1 fr=1 reuse=2 rgap=4 swap=1 sneg=1"}
 # RTX 50's body: the diagonal products' carry on IMAD.WIDE.U32.X (dmx) and q5-nv40's 18-instruction sum (sum2); since
 # 28 Nov 2026 also bank, nsq and nmul as above (5.4% fewer instructions a nonce), and x1 + pt on the ALU (xpa); and
 # kf and kt, the round and terminal constants folded into the tables as on RTX 20-40 (1.7% fewer again).
@@ -209,10 +215,12 @@ def main():
         sys.path.insert(0, os.path.join(CUDA_DIR, "sm75"))
         os.environ["NVDISASM"] = a.nvdisasm
         import full75  # noqa: E402
-        opts = dict(x.split("=") for x in HAND[a.arch].split())
+        # QC_HAND_EXTRA (environment, for trials on a box through qrace.sh): more key=value options after HAND's
+        hand = (HAND[a.arch] + " " + os.environ.get("QC_HAND_EXTRA", "")).strip()
+        opts = dict(x.split("=") for x in hand.split())
         code, _stalls, _per, steps = full75.run(out + ".unverified", out + ".unverified",
                                                 **{k: int(v) for k, v in opts.items()})
-        print("hand body (%s): %d instructions, %d run a nonce" % (HAND[a.arch], len(code), steps))
+        print("hand body (%s): %d instructions, %d run a nonce" % (hand, len(code), steps))
     # QC_HAND120_EXTRA=control (environment, a box trial): the function as compiled, as -DQC_HAND120=2
     control = os.environ.get("QC_HAND120_EXTRA", "") == "control"
     if hand120 and "-DQC_HAND120=2" not in a.defs and not control:      # 2: the function as compiled, for a control run
@@ -277,7 +285,11 @@ def main():
     toff, tsize = carryfix.text_section(b, kernel)
     th = hashlib.sha256(bytes(b[toff:toff + tsize])).hexdigest()[:16]
     print("%s, %d tails fixed, kernel %s, hash %s (code alone %s)" % (version, len(fixes), kernel, h, th))
-    if h not in listed(ref, version):
+    # QC_TRIAL_UNLISTED=1 (environment, trials on a box only): embed a kernel whose hash is not listed, so a race can
+    # run two unlisted builds side by side. verify-core.js still checks it on the card before it is raced.
+    if h not in listed(ref, version) and os.environ.get("QC_TRIAL_UNLISTED") == "1":
+        print("trial: %s is not in %s; embedded anyway (QC_TRIAL_UNLISTED=1)" % (h, os.path.basename(ref)))
+    elif h not in listed(ref, version):
         sys.exit("%s is not in %s for %s: left as %s. Run it on an %s card first (QUANTUS_CUDA_CUBIN_FILE, "
                  "verify-core.js), then add the line." % (h, os.path.basename(ref), version, out + ".unverified", cards))
     os.replace(out + ".unverified", out)

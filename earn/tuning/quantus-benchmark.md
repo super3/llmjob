@@ -564,6 +564,158 @@ Files: `scratchpad/qwf1/` (race/split.py and split.json; rtx40/ub/res.txt and
 verify.log; rtx2050/hist_sm_*.json; asm/reuse.py and sm89.lst; mulpipe/;
 partial/wide.py; amd/dyn.py).
 
+## Reuse-cache probe on the 4090, 11 Dec (Workflow 2)
+
+Answer to Workflow 1's open question: yes, an operand reuse-cache entry survives instructions that read the other
+bank, so the reuse pass has room. Even with no operand swaps, flags alone make the sm_89 body 5.8-6.1% faster per
+clock on rig01's 4090. $0, rig01 only. Mining stopped 23:20 UTC, back 23:57 UTC.
+
+How: `sm75/ub75.py` probes (new `PROBES`, "<name>n" is the same kernel with every reuse flag off) and full kernels
+timed with `tools/qcdrv.cu` time mode, every rate divided by its sampled clock. Probe figures are SMSP-cycles a
+warp-instruction with the empty loop taken off. Probes ran at 2,685-2,700 MHz, 310-420 W, 65-79 C (not capped).
+
+### What the cache keeps (ALU and multiplier alike)
+
+| Probe | Flags on | Flags off | Reading |
+|---|---|---|---|
+| 3 bank-0 reads an add (p_b3) | | 3.04 | one read a bank a cycle; 2 banks |
+| X cached every add (p_rall) | 2.04 | 3.04 | reuse works at 6 warps a scheduler |
+| X cached for the next add (p_r1) | 2.54 | 3.04 | |
+| 1 add between, slot a reads bank 1 (p_g1o) | 2.36 | 2.71 | kept |
+| 1 add between, slot a reads RZ (p_g1z) | 2.38 | 2.71 | kept |
+| 1 add between, slot a reads bank 0 (p_g1s) | 2.71 | 2.71 | dropped |
+| 2 adds between, bank 1 (p_g2o) | 2.28 | 2.53 | kept |
+| 2 adds between, bank 0 (p_g2s) | 2.53 | 2.53 | dropped |
+| X in slot b, 1 add between reading bank 1 there (p_g1ob) | 2.37 | 2.71 | kept |
+| WIDE X.reuse, add (bank 1), WIDE (pw_1o) | 3.04 | 3.54 | kept across pipes |
+| the same, add reads bank 0 (pw_1s) | 3.54 | 3.54 | dropped |
+| WIDE, 2 adds (bank 1), WIDE (pw_2o) | 2.71 | 3.03 | kept |
+
+So the model in `qwf1/asm/reuse.py` holds: one entry per operand slot and bank, replaced only by a read of that slot
+from that bank. Probes where the add between reads two or three bank-1 registers (p_g1b, p_g1c, p_g1t, p_g1w) showed
+no difference, but their flags-off kernels were already at about 2.37, so they can't show one. The addend pair
+(slot c) kept over two adds (pw_2v) gained nothing.
+
+The addend in the real 1:2 mix, same session, per clock: w_2a3 2.03, wa_2a3 2.37, wai_2a3 2.36 a warp-instruction.
+So a register addend costs +1.02 cycles a WIDE whether b is a register or an immediate (2w_2a3 2.14 against 2wa_2a3
+2.65 gives +1.02 again). pw_1o and pw_2o take one bank-0 read off the same mix through the cache and win back the
+same 1.0 cycle. The cost is register reads, not the addend path, so the cache can remove it.
+
+### Full sm_89 kernel, flags only (full75.py reuse=2 rgap=N)
+
+New option `reuse=2`: flag slot k of an instruction when a later one within rgap+1 places reads the same register
+in slot k, with no write to it, no label, branch or load, and no read of slot k from the same bank between. Same
+instructions, same order, same registers. Off by default; the shipped sm_89 build is byte-identical
+(e84ef079...). Every variant passed verify-core in full on the 4090 (QUANTUS_CUDA_CUBIN_FILE).
+
+4 rounds × 20 s each, rotating order. All legs at the 449 W cap, 75-78 C.
+
+| Build | Flags hit a nonce | MH/s | MHz | Per clock vs shipped |
+|---|---|---|---|---|
+| shipped | 0 | 1,298.3-1,299.4 | 2,573 | 0 |
+| A/A twin (same file) | 0 | 1,297.2-1,297.6 | 2,570-2,571 | -0.07%, +0.06% |
+| reuse=1 (next instruction) | 979 | 1,303.1 | 2,567 | +0.54% |
+| reuse=2 rgap=1 | 1,844 | 1,318.4 | 2,559 | +2.05% |
+| reuse=2 rgap=2 | 2,446 | 1,317.9 | 2,557 | +2.07% |
+| reuse=2 rgap=3 | 2,551 | 1,356.6 | 2,537 | +5.99% |
+| reuse=2 rgap=4 | 2,598 | 1,357.2-1,357.5 | 2,537 | +5.95%, +6.05% |
+| reuse=2 rgap=5 | 2,763 | 1,356.0 | 2,539 | +5.85% |
+| reuse=2 rgap=6 (= 8, 12) | 2,793 | 1,355.6 | 2,538 | +5.86% |
+| reuse=2 rgap=32 | 2,837 | 1,355.9 | 2,540 | +5.79% |
+| dl=1 Psm=0 | 0 | 1,289.2 | 2,580 | -1.04% |
+| dl=0 Psm=0 (dl's control) | 0 | 1,279.3 | 2,585 | -1.98% |
+
+- Displayed rate (qcdrv) +4.5% at the cap (1,357 vs 1,298), the clock 1.4% lower. The A/A spread is 0.07% per clock.
+- The step from rgap 2 to 3 (+105 hits, mostly in the S-boxes) is worth +3.9%, far more than 105 saved reads
+  (under 0.5% of a warp's cycles). Some hit there breaks a stall that costs much more than one read. Not yet
+  explained; worth finding before the swap pass, as it may show which conflicts matter.
+- dl=1 gains 1% over its own control but needs Psm=0, which costs 2%: net -1%. Not worth taking.
+- Not yet tried: commutative slot swaps (Workflow 1's sim: 3,985 hits with swaps against 979), sm_86, sm_75,
+  sm_120, other RTX 40 cards, the miner's displayed rate.
+
+## Reuse pass with slot swaps, 12 Dec (Workflow 2)
+
+The RTX 40 kernel now sets operand reuse flags and swaps commutative operands into the slots that hit the cache
+(full75.py `reuse=2 rgap=4 swap=1 sneg=1`, new `sm75/reuse75.py`). Same instructions, same order, same registers.
+It is the sm_89 default in `sm86/build.py` (hash 02bae7eb..., listed in `qc_sm89.ref`), on branch
+`goal/qwf2-build`. $0, rig01 only. Mining stopped 00:01 UTC, back 02:44 UTC.
+
+### Result on rig01's 4090 (qcdrv time mode, 4 rounds x 20 s, rotating order)
+
+| Build | MH/s | MHz | W | C | MH/s per MHz | Per clock |
+|---|---|---|---|---|---|---|
+| shipped (e84ef079) | 1,288.9 | 2,555 | 448 | 76 | 0.5045 | 0 |
+| A/A twin of shipped | 1,287.6 | 2,554 | 448 | 77 | 0.5042 | -0.05% |
+| new (02bae7eb) | 1,348.8 | 2,512 | 449 | 77 | 0.5370 | +6.44% |
+| A/A twin of new | 1,348.1 | 2,511 | 449 | 78 | 0.5370 | +6.45% |
+
+- Displayed +4.7% at the 450 W cap (1,348 vs 1,288). The clock drops 1.7% because more work runs a cycle.
+- Against SRBMiner 3.9.5 on the 11 Dec Salad 4090 (1,426.7 MH/s at 2,474 MHz; ours 1,331.5 at 2,515, 93.3%,
+  91.8% per clock), the same gains give about 97.7% of SRB, both displayed and per clock.
+- verify-core: all five checks PASS (1.36 GH/s). qcdrv `check` gives the same hit lists as the shipped kernel.
+  Its 10-round check shows 1-hit differences against the compiled-in kernel in 5 rounds, the same for the shipped
+  kernel (the hand fold's known 2^-27 case).
+
+### What the swaps add, and what did not help
+
+All per clock against shipped, 2-3 rounds each, same sessions. Twin spread 0.05-0.1%.
+
+- Flags alone at rgap 4: +6.0%. Swaps on top (sneg=1): +6.4 to +6.6% in five sessions. Nearly all of the extra
+  comes from swaps in the S-boxes (S only: +6.43%; partial rounds only +6.05%; E only +5.93%). No single quarter of
+  the S block gives it: it is spread thin.
+- Longer gaps lose: swaps at rgap 6 +5.60%, rgap 32 +5.65%; E's gap at 8 +5.82%. rgap 3 +6.29%.
+- Negated sources kept to their slots (sneg=0): +5.18%. That rule is what sm_75 and sm_86 use (below).
+- Pair search (swap=2) +6.18%; other objectives (reads first, or a sum) built the same kernel.
+- Random slot orders in the partial rounds (6 seeds): +5.98 to +6.32%, about what the optimizer's partial-round
+  swaps give (+6.05 to +6.23%).
+- Other options with the pass on: Esm=0 +6.3%, sbatch 3/4/5/8 +6.2 to +6.6%, ybit 1/3 +6.3/+6.4%, imx 47/31/55
+  +6.2/+6.0/+5.2%, rpair 2/4 +5.5%, bank=0 +3.7%, Psm=0 +3.5%, nmul=0 +5.3%, nsq=0 nmul=0 +3.9%.
+- dl=1 (needs Psm=0) with the pass: +4.0%, 0.4% over its own Psm=0 control and 2.4% under the kept build. Still
+  not worth taking.
+
+### Why rgap 3 was worth +3.9%
+
+Two flags in block E do it: IMAD.X slot c at E's 27th instruction (`IMAD.X R43, R15, 0x1, R42` then `IMAD.X R15,
+R43, 0x1, R42`) and IADD3.X slot b at its 36th (R25, read again 4 instructions later). With only those two flags
+set the kernel gains +5.46%. With all of E's other flags but either one of them: no gain. Flags at those two
+instructions in a slot that does not hit gain nothing, and one or two extra stall cycles there change nothing. So it
+is the two cached reads, not the bits and not timing. Why two reads are worth about 1,700 cycles a warp is still not
+known. At 2 warps a scheduler (qcdrv grid 128, 400 W, 2,685 MHz) the gain is +0.4%; at 4 warps +3.2%.
+
+nvdisasm prints `.reuse` only on instructions with the yield bit set. These two have it clear, so their flags do
+not show in the listing, though the bits are there and act.
+
+### Encodings found on the way
+
+- Reuse flags on both b and c are an undefined encoding unless the yield bit is set (nvdisasm: undefined value for
+  TABLES_opex_7). reuse_bits2 drops c there.
+- The 4090 ran `IADD3.X R, P, P, ~R, ~R, R` (an sm_86 build's swap) as an illegal instruction. nvdisasm read it back
+  fine and the simulation passed. sneg=1 builds are only safe once they run on the card: the kept sm_89 build runs
+  every instruction of the body each nonce, and passed.
+
+### sm_86 and sm_75 builds (not shipped)
+
+Built from the same generator with their shipped options plus `reuse=2 rgap=4 swap=1` (sneg=0). Both pass full75's
+simulation and read back through nvdisasm. Neither has run on an RTX 30 or RTX 20 card, so build.py keeps their
+options.
+
+| Body | Instructions | Run a call | Flags | Hits a call | Swaps | Hash |
+|---|---|---|---|---|---|---|
+| sm_86 shipped | 1,017 | 16,203 | 0 | 0 | 0 | dcb22034... |
+| sm_86 flags (rgap 4) | 1,017 | 16,203 | 152 | 2,323 | 0 | ee9ed19e... |
+| sm_86 flags + swaps | 1,017 | 16,203 | 221 | 3,404 | 71 | 4773410c... |
+| sm_75 shipped | 1,017 | 16,203 | 0 | 0 | 0 | 032233ef... |
+| sm_75 flags (rgap 4) | 1,017 | 16,203 | 152 | 2,323 | 0 | 77b80c89... |
+| sm_75 flags + swaps | 1,017 | 16,203 | 221 | 3,404 | 71 | 91a6a274... |
+| sm_89 kept | 1,124 | 16,058 | 332 | 4,717 | 160 | 02bae7eb... |
+
+Mix a call, sm_75 and sm_86: 483 one-input, 4,456 two-input and 3,960 three-input ALU adds, 1,866 other IMAD,
+2,320 WIDE without an addend, 2,928 with one, 180 loads, 90 uniform, 119 branches.
+
+An sm_86 cubin also runs on Ada, so the sm_86 bodies ran on the 4090 as a check (Ada's timing, not Ampere's):
+verify-core PASS for flags and for flags + swaps (sneg=0). Per clock against the sm_86 shipped body on the 4090:
+flags +3.3%, flags + swaps +2.7%.
+
 ## Ceilings: how much room each card has
 
 Before tuning, each agent counts the integer instructions per nonce (theirs, and quantus-miner's open
@@ -1303,3 +1455,25 @@ it means.
     block, the yield bit past stall 3 (slower from 4 up), the loop's compare ahead of its branch (`ep`), and a
     WIDE with an odd destination register, which the card rejects as an illegal instruction.
   - Boxes about $1.
+- **12 Dec, rig01's RTX 4090, reuse pass with slot swaps (Workflow 2, goal/qwf2-build).** qcdrv time mode, 2-4
+  rounds of 20 s a build in rotating order, every rate divided by its sampled clock; A/A twins within 0.05%.
+  Kept: full75.py reuse=2 rgap=4 swap=1 sneg=1 as the sm_89 default, +6.44% per clock and +4.7% displayed
+  (1,348.8 vs 1,288.9 MH/s at 2,512 vs 2,555 MHz, 449 W, 77 C), verify-core PASS. Details, the options that lost,
+  and the sm_86 / sm_75 builds in "Reuse pass with slot swaps, 12 Dec". Some legs in two sessions ran while
+  something else loaded the card (power fell to 413-440 W, the rate by up to half); those legs are dropped
+  (every clean leg sat at 447.6-449.6 W). $0.
+- **12 Dec, RTX 3070 and RTX 2080 SUPER on Salad, reuse pass and yield bit (Workflow 2, goal/qwf2-2030).** Pool
+  races through qrace.sh, 90 s legs in the order ref ours alt twin srb, three times; ref is #339 (3a971dfa), twin
+  is a second copy of ref. Rates are displayed MH/s, then per clock against ref.
+  - The RTX 40 reuse pass does not carry over. reuse=2 rgap=4 swap=1: -0.8% (3070), -0.7% (2080) a clock; flags
+    alone +0.2% and +0.4%, inside the spread. Twelve more reuse and swap settings in qbox screens: none above 0.5%.
+  - Kept: ybit=1 for sm_75 and sm_86 (the yield bit only where the stall is one cycle or less).
+    RTX 3070 (240 W cap, 68 C): ref 352.4 at 1,903 MHz, ybit=1 355.5 at 1,897 (+1.18% a clock), twin -0.10%;
+    SRBMiner 3.9.5 393.5 at 1,860. Ours 90.3% of SRB displayed (was 89.6%).
+    RTX 2080 SUPER (290 W, 36 C): ref 404.7 at 2,116 MHz, ybit=1 408.4 at 2,113 (+1.04%), twin 0.00%;
+    SRBMiner 3.9.5 446.9 at 2,105. Ours 91.4% of SRB displayed (was 90.6%). verify-core PASS on both.
+  - Why the rest of the gap stays: ub75 shows an IMAD.WIDE with a register addend costs one cycle more when the
+    op beside it reads three registers or is another such WIDE (free beside two-register adds). That is most of
+    what the S block (859 vs 792 cycles) and partial rounds (333 vs 284) lose. A scheduler option that keeps such
+    pairs apart (hv=1..3) cut the pairs by up to 60% but gained nothing in races (-0.4 to +0.2%).
+  - Boxes about $0.75 (four Salad boxes, 6.2 box-hours).

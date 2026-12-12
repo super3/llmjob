@@ -57,3 +57,7 @@ V12.8.93 94cf54e23c12d1c82eb7b7d2dfe5f744ee787a4a2af27ba727256bae751ae16e RTX 40
 # q7-nv, 28 Nov 2026: QC_HAND75 3 (full75.py fr=1: the first round and the last layer's element 0 by hand too). qrace.sh CUBIN_TRY=1 at
 # 201ff716 on an RTX 4060 Ti (Salad t6-q7nv-4060ti-1): startup check passed in a separate process, verify-core all five PASS (377.95 MH/s).
 V12.8.93 e84ef0792cf663aeb172bf5be51888b3fb0a493fcdda3b23114f405a1328ce3b RTX 4060 Ti, 28 Nov
+# qwf2-build, 12 Dec 2026: operand reuse flags and commutative slot swaps in the hand body (full75.py reuse=2 rgap=4
+# swap=1 sneg=1, sm75/reuse75.py). QUANTUS_CUDA_CUBIN_FILE on rig01's RTX 4090: startup check passed in a separate
+# process, verify-core all five PASS (1.36 GH/s); qcdrv check gives the same hit lists as the shipped e84ef079 kernel.
+V12.8.93 02bae7eb516741e45efb7f6394574852570eedbf1b76d10a57e64e486fdb08df RTX 4090 (rig01), 12 Dec
