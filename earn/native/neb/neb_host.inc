@@ -87,6 +87,25 @@ extern "C" {
 #ifndef NB_SP_C1
 #define NB_SP_C1 65u
 #endif
+// Heavy models (cuda/neb_heavy_w.inc, NVIDIA only): in a combined scan, a slot with no triple table evaluates its
+// attempts with 3 live rows, or 3 and 4, in full on the card when that gives more attempts a second than leaving them.
+// NB_HV_C3 and NB_HV_C4 are what nb_heavy_pick takes such an attempt to cost, in hundredths of a nonce screened:
+// measured on an RTX 4090 (12 Dec 2026) with a 50%-live Kepler model, where an attempt with 4 live rows took 1.8 ns and
+// a nonce screened 0.053.
+#ifndef NB_HEAVY
+#define NB_HEAVY 0
+#endif
+#ifndef NB_HV_C3
+#define NB_HV_C3 3300u
+#endif
+#ifndef NB_HV_C4
+#define NB_HV_C4 3500u
+#endif
+// 1: a heavy model's slot keeps g2 over all its live rows when the card has room (nb_set_model). Off: on an RTX 4090
+// it took 2 to 3 GB of the card and gave 0.4% more attempts a second (12 Dec 2026).
+#ifndef NB_HEAVY_G2
+#define NB_HEAVY_G2 0
+#endif
 // A sparse row's description must fit a block's shared memory (words), and the gathered rows and buckets the card.
 #define NB_META_MAX 8192u
 #define NB_GT_MAX (3ull << 30)
@@ -284,36 +303,109 @@ __global__ void nbk_lean(NebScan S, const unsigned short *live, const unsigned c
 // first (S, the slot with fewer candidates, ChaCha8 block ctrA), and only for the few that pass slot B's (S2, the
 // other block). Both slots' live bytes are in the block's shared memory. A thread that finds its block's list full
 // does its candidate itself.
-__device__ static nu32 nb_comb_finish(const NebScan &S, const NebScan &S2, nu32 ctrA, nu32 nonce, const nu32 *key,
-                                      const unsigned short *liveA, const nu32 *pairsA, const unsigned short *liveB,
-                                      const nu32 *pairsB, const nu32 *triples, nu32 *hits) {
-  nu32 u[16];
-  NebCand ca, cb;
-  nebk_chacha8c(key, ctrA, S.one, u);
-  if (!nebk_cand(nonce, key, u, &S, liveA, &ca)) return 0;
-  nebk_chacha8c(key, 1u - ctrA, S.one, u);
-  if (!nebk_cand(nonce, key, u, &S2, liveB, &cb)) return 0;
-  const nu32 *dA = nebk_digest(ca.entry, pairsA, triples), *dB = nebk_digest(cb.entry, pairsB, triples);
-  if (ctrA == 0u) nebk_ticket2(&S, nonce, key, dA, dB, hits);
-  else nebk_ticket2(&S, nonce, key, dB, dA, hits);
+//
+// A slot with S.heavy (a heavy model: about half its samples live) lets attempts with up to that many live rows
+// through too. Those are not in a table: the attempt goes to its block's records (hrec, hcap a block) with its rows,
+// and nbk_heavy (cuda/neb_heavy_w.inc) makes that slot's digest a warp an attempt, then the ticket. A block whose
+// records are full drops the attempt, which is then not tried and not counted (hcap is about twice what a block fills).
+struct NebHvRec {
+  nu32 d[16];         // the digests nbk_heavy makes, slot s's at 8 s (16-byte aligned: a lane writes 4 words at once)
+  nu32 key[8];
+  nu32 nonce, flags;  // flags: bit s, slot s's digest is made from its rows (x[s]) by nbk_heavy
+  nu32 x[2][2];       // slot s's table entry (x[s][0]), or its 4 rows, two to a word, 0 for none
+  nu32 pad[2];
+};
+
+// Where one slot of an attempt is: 0 in no table and not heavy (not evaluated), 1 in a table (x[0] is its entry), 2 for
+// nbk_heavy (x: its rows).
+__device__ static int nb_comb_slot(const NebScan &Sx, nu32 nonce, const nu32 *key, const nu32 *u, const unsigned short *live,
+                                   nu32 *x) {
+  if (Sx.heavy) {
+    nu32 a = 0, b = 0, c = 0, d = 0, cnt = 0;
+    for (int j = 0; j < NEBK_NB; j++) {
+      const nu32 r = live[NEB_MULHI(u[j], Sx.n)];
+      if (r) {
+        if (cnt == 0) a = r;
+        else if (cnt == 1) b = r;
+        else if (cnt == 2) c = r;
+        else d = r;
+        cnt++;
+      }
+    }
+    if (cnt <= 2u) {
+      x[0] = nebk_entry(a < b ? a : b, a < b ? b : a);
+      return 1;
+    }
+    if (cnt > Sx.heavy) return 0;
+    x[0] = a | (b << 16);
+    x[1] = c | (d << 16);
+    return 2;
+  }
+  NebCand cc;
+  if (!nebk_cand(nonce, key, u, &Sx, live, &cc)) return 0;
+  x[0] = cc.entry;
   return 1;
 }
 
+__device__ static nu32 nb_comb_finish(const NebScan &S, const NebScan &S2, nu32 ctrA, nu32 nonce, const nu32 *key,
+                                      const unsigned short *liveA, const nu32 *pairsA, const unsigned short *liveB,
+                                      const nu32 *pairsB, const nu32 *triples, nu32 *hits, NebHvRec *hrec, nu32 *nh,
+                                      nu32 hcap) {
+  nu32 u[16], xa[2] = {0u, 0u}, xb[2] = {0u, 0u};
+  nebk_chacha8c(key, ctrA, S.one, u);
+  const int ka = nb_comb_slot(S, nonce, key, u, liveA, xa);
+  if (!ka) return 0;
+  nebk_chacha8c(key, 1u - ctrA, S.one, u);
+  const int kb = nb_comb_slot(S2, nonce, key, u, liveB, xb);
+  if (!kb) return 0;
+  if (ka == 1 && kb == 1) {
+    const nu32 *dA = nebk_digest(xa[0], pairsA, triples), *dB = nebk_digest(xb[0], pairsB, triples);
+    if (ctrA == 0u) nebk_ticket2(&S, nonce, key, dA, dB, hits);
+    else nebk_ticket2(&S, nonce, key, dB, dA, hits);
+    return 1;
+  }
+  const nu32 at = NEB_ATOMIC_INC(nh);
+  if (at >= hcap) return 0;
+  NebHvRec *r = hrec + at;
+  const nu32 *x0 = ctrA == 0u ? xa : xb, *x1 = ctrA == 0u ? xb : xa;
+  const int k0 = ctrA == 0u ? ka : kb, k1 = ctrA == 0u ? kb : ka;
+  r->nonce = nonce;
+  r->flags = (k0 == 2 ? 1u : 0u) | (k1 == 2 ? 2u : 0u);
+  r->x[0][0] = x0[0];
+  r->x[0][1] = x0[1];
+  r->x[1][0] = x1[0];
+  r->x[1][1] = x1[1];
+  for (int i = 0; i < 8; i++) r->key[i] = key[i];
+  return 1;
+}
+
+// 1: a thread looks at slot B's samples as soon as slot A's pass, in the screen. 0: only slot A's screen is in the
+// loop, and slot B's is done for the listed candidates afterwards, shared out (nb_comb_finish). A warp's 32 threads step
+// together, so in the loop one thread's slot B costs the 31 others too: with 8% of nonces passing slot A (a light Kepler
+// model) 93% of a warp's steps had one, and the screen of a combined scan was 15.9 G nonces/s against 25.6 for Kepler
+// alone (RTX 4090, 12 Dec 2026).
+#ifndef NB_COMB_B_INLINE
+#define NB_COMB_B_INLINE 0
+#endif
+
 __global__ void nbk_comb(NebScan S, NebScan S2, nu32 ctrA, const unsigned short *liveA, const unsigned char *aliveA,
                          const nu32 *pairsA, const unsigned short *liveB, const unsigned char *aliveB, const nu32 *pairsB,
-                         const nu32 *triples, NebCand *cand, nu32 *hits, nu64 *total) {
-  __shared__ nu32 n, sum;
+                         const nu32 *triples, NebCand *cand, nu32 *hits, nu64 *total, NebHvRec *hrec, nu32 *hcount,
+                         nu32 hcap) {
+  __shared__ nu32 n, sum, nh;
   NB_SHARED_AT_LAUNCH(unsigned char, bytes);
   unsigned char *bytesB = bytes + ((S.n + 15u) & ~15u);
   if (threadIdx.x == 0) {
     n = 0;
     sum = 0;
+    nh = 0;
   }
   for (nu32 i = threadIdx.x; i < S.n; i += NB_THREADS) bytes[i] = aliveA[i];
   for (nu32 i = threadIdx.x; i < S2.n; i += NB_THREADS) bytesB[i] = aliveB[i];
   __syncthreads();
   const nu32 gid = NB_GID, ctrB = 1u - ctrA;
   NebCand *list = cand + (nu64)blockIdx.x * S.cap;
+  NebHvRec *mine_h = hrec ? hrec + (nu64)blockIdx.x * hcap : (NebHvRec *)0;
   nu32 mine = 0;
   if (gid < S.threads) {
     for (nu32 it = 0; it < S.iters; it++) {
@@ -322,25 +414,35 @@ __global__ void nbk_comb(NebScan S, NebScan S2, nu32 ctrA, const unsigned short 
       nebk_key(S.pre, S.tail, nonce, S.one, key);
       nebk_chacha8c(key, ctrA, S.one, u);
       if (!nebk_pass(nebk_count(u, &S, bytes), &S)) continue;
+#if NB_COMB_B_INLINE
       nebk_chacha8c(key, ctrB, S.one, u);
       if (!nebk_pass(nebk_count(u, &S2, bytesB), &S2)) continue;
+#endif
       const nu32 at = NEB_ATOMIC_INC(&n);
       if (at < S.cap) {
         list[at].nonce = nonce;
         for (int i = 0; i < 8; i++) list[at].key[i] = key[i];
       } else {
-        mine += nb_comb_finish(S, S2, ctrA, nonce, key, liveA, pairsA, liveB, pairsB, triples, hits);
+        mine += nb_comb_finish(S, S2, ctrA, nonce, key, liveA, pairsA, liveB, pairsB, triples, hits, mine_h, &nh, hcap);
       }
     }
   }
   __syncthreads();
   const nu32 have = n < S.cap ? n : S.cap;
   for (nu32 at = threadIdx.x; at < have; at += NB_THREADS)
-    mine += nb_comb_finish(S, S2, ctrA, list[at].nonce, list[at].key, liveA, pairsA, liveB, pairsB, triples, hits);
+    mine += nb_comb_finish(S, S2, ctrA, list[at].nonce, list[at].key, liveA, pairsA, liveB, pairsB, triples, hits, mine_h, &nh,
+                           hcap);
   if (mine) NEB_ATOMIC_ADD(&sum, mine);
   __syncthreads();
-  if (threadIdx.x == 0 && sum) NB_ATOMIC_ADD64(total, (nu64)sum);
+  if (threadIdx.x == 0) {
+    if (sum) NB_ATOMIC_ADD64(total, (nu64)sum);
+    if (hcount) hcount[blockIdx.x] = nh < hcap ? nh : hcap;
+  }
 }
+
+#if NB_HEAVY
+#include "cuda/neb_heavy_w.inc"
+#endif
 
 // The buckets nbk_lean filled: S.bcap / NB_THREADS blocks a sparse row, block b of a row taking its records
 // b * NB_THREADS on, a thread a record. The blocks of a row run one after another, so its gathered rows are read
@@ -549,6 +651,12 @@ struct NbSlot {
   nu32 *d_tag = NULL;
   signed char *d_d5 = NULL, *d_x5 = NULL;
   nu32 *d_zero5 = NULL, *d_table = NULL;
+  // Heavy models (cuda/neb_heavy_w.inc): live rows an attempt may have for nbk_heavy (0: none), the direct values a
+  // byte each, each row's wide entries, and out1.
+  uint32_t heavy = 0;
+  nu32 *d_c8 = NULL, *d_woff = NULL, *d_out1 = NULL;
+  unsigned short *d_wide = NULL;
+  nu32 *d_g2 = NULL, *d_off2 = NULL;   // every pair of live rows' shared outputs (nbk_g2), when they fit
 };
 
 struct nb_core {
@@ -565,6 +673,10 @@ struct nb_core {
   // turns in it, and each can have as large a table as the card holds. The slot whose table it holds has t_rows > 0.
   nu32 *d_tri;
   uint64_t tri_bytes;
+  // nbk_comb's records for nbk_heavy, every block's, and their counts.
+  NebHvRec *d_hrec;
+  uint64_t hrec_bytes;
+  nu32 *d_hcount;
 };
 
 typedef G(Error_t) nb_err;
@@ -625,6 +737,9 @@ static void nb_free_model(NbSlot *s) {
   G(Free)(s->d_live); G(Free)(s->d_alive); G(Free)(s->d_conv); G(Free)(s->d_tag); G(Free)(s->d_lw);
   s->d_lw = NULL;
   G(Free)(s->d_d5); G(Free)(s->d_x5); G(Free)(s->d_zero5); G(Free)(s->d_table);
+  G(Free)(s->d_c8); G(Free)(s->d_woff); G(Free)(s->d_out1); G(Free)(s->d_wide); G(Free)(s->d_g2); G(Free)(s->d_off2);
+  s->d_c8 = NULL; s->d_woff = NULL; s->d_out1 = NULL; s->d_wide = NULL; s->d_g2 = NULL; s->d_off2 = NULL;
+  s->heavy = 0;
   G(Free)(s->d_mask); G(Free)(s->d_meta); G(Free)(s->d_moff); G(Free)(s->d_bcount); G(Free)(s->d_gt); G(Free)(s->d_recs);
   s->d_mask = NULL; s->d_meta = NULL; s->d_moff = NULL; s->d_bcount = NULL; s->d_gt = NULL; s->d_recs = NULL;
   s->nsparse = 0;
@@ -641,6 +756,7 @@ extern "C" void nb_close(nb_core *c) {
     if (G(SetDevice)(c->index) == G(Success)) {
       for (int i = 0; i < NB_SLOTS; i++) nb_free_model(&c->slot[i]);
       G(Free)(c->d_total); G(Free)(c->d_hits); G(Free)(c->d_keys); G(Free)(c->d_out); G(Free)(c->d_cand); G(Free)(c->d_tri);
+      G(Free)(c->d_hrec); G(Free)(c->d_hcount);
     }
     G(GetLastError)();
   }
@@ -666,6 +782,9 @@ extern "C" nb_core *nb_open(int index, char *err, int errlen) {
   c->cand_bytes = 0;
   c->d_tri = NULL;
   c->tri_bytes = 0;
+  c->d_hrec = NULL;
+  c->hrec_bytes = 0;
+  c->d_hcount = NULL;
   if (nb_open_buffers(c, err, errlen) != 0) {
     nb_close(c);
     return NULL;
@@ -858,6 +977,35 @@ static nu32 nb_sparse_pick(const std::vector<std::unique_ptr<NbRow>> &rows, cons
     }
   }
   *third = pick_share;
+  return pick;
+}
+
+// Attempts with exactly k of 16 samples live, a share of all, for a share p of samples live.
+static double nb_exact(double p, int k) {
+  double choose = 1;
+  for (int i = 0; i < k; i++) choose = choose * (16 - i) / (i + 1);
+  return choose * pow(p, k) * pow(1 - p, 16 - k);
+}
+
+// The live rows nbk_heavy takes on a model with a share p of its samples live: 0, 3 or 4, whichever gives the most
+// attempts evaluated for the time, by what NB_HV_C3 and NB_HV_C4 say one costs. On the pool's models of 11 Dec (30% to
+// 35% live) the pair table alone is best; from about 40% live the heavy attempts pay.
+static uint32_t nb_heavy_pick(double p) {
+#ifdef NB_HEAVY_FORCE
+  return NB_HEAVY ? NB_HEAVY_FORCE : 0u;
+#endif
+  if (!NB_HEAVY) return 0;
+  double num = nb_exact(p, 0) + nb_exact(p, 1) + nb_exact(p, 2), den = 1, best = num;
+  uint32_t pick = 0;
+  const double cost[2] = {NB_HV_C3 / 100.0, NB_HV_C4 / 100.0};
+  for (int k = 3; k <= 4; k++) {
+    num += nb_exact(p, k);
+    den += nb_exact(p, k) * cost[k - 3];
+    if (num / den > best) {
+      best = num / den;
+      pick = (uint32_t)k;
+    }
+  }
   return pick;
 }
 
@@ -1150,6 +1298,78 @@ extern "C" int nb_set_model(nb_core *c, int slot, const int8_t *weights, uint32_
     nb_free_model(s);
     return nb_fail(err, errlen, "building the model's table", e);
   }
+  // Heavy models: the rows for nbk_heavy, when the model is one (nb_heavy_pick) and the layout is KEP1's.
+  uint32_t heavy = 0;
+  if (pairs && !nsparse && s->n <= NB_LEAN_SAMPLES && F.cin == 768 && F.cout == 32 && (base & 3u) == 3u && nc % 16 == 0 &&
+      nc <= 32u * 16u * 3u)
+    heavy = nb_heavy_pick((double)nlive / s->n);
+  if (heavy) {
+    std::vector<int8_t> c8((size_t)m1 * nc);
+    std::vector<nu32> woff(m1 + 1, 0);
+    std::vector<unsigned short> wide;
+    for (uint32_t r = 0; r < m1; r++) {
+      woff[r] = (nu32)wide.size();
+      for (uint32_t e = 0; e < nc; e++) {
+        const int v = conv[(size_t)r * nc + e];
+        const bool w = v < -127 || v > 127;
+        c8[(size_t)r * nc + e] = (int8_t)(w ? -128 : v);
+        if (w) wide.push_back((unsigned short)e);
+      }
+    }
+    woff[m1] = (nu32)wide.size();
+    if (nb_upload(&s->d_c8, c8.data(), c8.size(), err, errlen, "memory for the heavy rows") != 0 ||
+        nb_upload(&s->d_woff, woff.data(), woff.size() * 4, err, errlen, "memory for the heavy rows") != 0 ||
+        nb_upload(&s->d_wide, wide.data(), wide.size() * 2, err, errlen, "memory for the heavy rows") != 0 ||
+        G(Malloc)((void **)&s->d_out1, (size_t)m1 * F.cout * 32) != G(Success)) {
+      nb_free_model(s);
+      return nb_say(err, errlen, "memory for the heavy rows");
+    }
+    nbk_out1<<<nb_blocks(m1 * F.cout), NB_THREADS>>>(R, m1 * F.cout, s->d_d5, s->d_x5, s->d_out1);
+    e = G(DeviceSynchronize)();
+    if (e != G(Success)) {
+      nb_free_model(s);
+      return nb_fail(err, errlen, "building the heavy rows", e);
+    }
+    // g2 over every pair of live rows, as the triple build makes it for its rows (nbk_g2), when it fits beside the
+    // rest: an output where exactly two of an attempt's rows have an error is then a look-up. On a heavy Kepler model
+    // it is 2 to 3 GB. Without it nbk_heavy sums those outputs entry by entry.
+    const uint64_t npairs = (uint64_t)nlive * (nlive + 1) / 2;
+    std::vector<nu32> off2(npairs + 1);
+    uint64_t outs = 0, k = 0;
+    for (uint32_t b0 = 0; b0 < nlive; b0++) {
+      const nu32 mb = mask[b0 + 1];
+      for (uint32_t a0 = 0; a0 <= b0; a0++) {
+        off2[k++] = (nu32)outs;
+        outs += (uint64_t)NB_POPCOUNT(mask[a0 + 1] & mb);
+      }
+    }
+    off2[npairs] = (nu32)outs;
+    size_t fb = 0, tb = 0;
+    const uint64_t g2_bytes = outs * 32 + 32, off_bytes = (npairs + 1) * 4;
+    if (NB_HEAVY_G2 && outs < 0xffffffffull && G(MemGetInfo)(&fb, &tb) == G(Success) &&
+        fb > NB_TRIPLE_RESERVE + g2_bytes + off_bytes) {
+      if (G(Malloc)((void **)&s->d_g2, (size_t)g2_bytes) != G(Success) ||
+          nb_upload(&s->d_off2, off2.data(), (size_t)off_bytes, err, errlen, "memory for the heavy rows") != 0) {
+        G(GetLastError)();
+        G(Free)(s->d_g2);
+        G(Free)(s->d_off2);
+        s->d_g2 = NULL;
+        s->d_off2 = NULL;
+      } else {
+        for (uint64_t done = 0; done < npairs; done += NB_BUILD_CHUNK) {
+          const nu32 part = (nu32)(npairs - done < NB_BUILD_CHUNK ? npairs - done : NB_BUILD_CHUNK);
+          nbk_g2<<<nb_blocks(part), NB_THREADS>>>(R, (nu32)done, part, s->d_mask, s->d_off2, s->d_d5, s->d_x5, s->d_g2);
+          if ((done / NB_BUILD_CHUNK) % 16 == 15) G(DeviceSynchronize)();
+        }
+        e = G(DeviceSynchronize)();
+        if (e != G(Success)) {
+          nb_free_model(s);
+          return nb_fail(err, errlen, "building the heavy pairs", e);
+        }
+      }
+    }
+  }
+  s->heavy = heavy;
   s->R = R;
   s->mask.swap(mask);
   s->live.swap(live);
@@ -1172,6 +1392,7 @@ extern "C" int nb_set_model(nb_core *c, int slot, const int8_t *weights, uint32_
     info->sparse = nsparse;
     info->sparse_max = sparse_max;
     info->max_live = s->max_live;
+    info->heavy = s->heavy;
     info->entries = entries;
     info->table_bytes = entries * 32;
     info->cpu_ms = cpu_ms;
@@ -1356,6 +1577,18 @@ static double nb_plain(const NbSlot *s) {
   return plain + cover * choose * pow(pd, 3) * pow(q, 13);
 }
 
+// The live rows nbk_heavy takes for a slot in a combined scan: its model's, when the slot has no triple table.
+static uint32_t nb_heavy_now(const NbSlot *s) {
+  return s->heavy && !s->t_rows && !s->nsparse && s->max_live == 2 ? s->heavy : 0u;
+}
+
+// The share of a slot's attempts a combined scan evaluates: the tables', and nbk_heavy's.
+static double nb_comb_share(const NbSlot *s) {
+  double share = nb_plain(s);
+  for (uint32_t k = 3; k <= nb_heavy_now(s); k++) share += nb_exact((double)s->live_rows / s->n, (int)k);
+  return share;
+}
+
 // The scan of a job whose ticket covers two slots: w->slot is the job's slot 0, w->slot2 its slot 1. S has the
 // header's constants already. The slot with fewer candidates is screened first.
 static int nb_scan_comb(nb_core *c, const nb_work *w, NebScan S, uint32_t *hits, uint32_t *stored, uint64_t *found,
@@ -1365,7 +1598,7 @@ static int nb_scan_comb(nb_core *c, const nb_work *w, NebScan S, uint32_t *hits,
   if (!s1->ready) return nb_say(err, errlen, "the second slot has no model");
   if (s0->nsparse || s1->nsparse) return nb_say(err, errlen, "sparse rows are not in the combined scan");
   if (nb_alive_sync(s1, err, errlen) != 0) return -1;
-  const bool first0 = nb_plain(s0) <= nb_plain(s1);
+  const bool first0 = nb_comb_share(s0) <= nb_comb_share(s1);
   NbSlot *a = first0 ? s0 : s1, *b = first0 ? s1 : s0;
   const nu32 ctrA = first0 ? 0u : 1u;
   const size_t shared = ((a->n + 15u) & ~15u) + ((b->n + 15u) & ~15u);
@@ -1379,11 +1612,42 @@ static int nb_scan_comb(nb_core *c, const nb_work *w, NebScan S, uint32_t *hits,
   S2.max_live = b->max_live;
   S2.t_rows = b->t_rows;
   S2.dense = b->dense;
-  const double share = nb_plain(a) * nb_plain(b);
+  S.heavy = nb_heavy_now(a);
+  S2.heavy = nb_heavy_now(b);
+  const double share = nb_comb_share(a) * nb_comb_share(b);
   const nu32 each = NB_THREADS * (NB_CHUNK / NB_LEAN);
+  // The list holds the attempts slot A's screen passes (and slot B's too with NB_COMB_B_INLINE).
+  const double listed = NB_COMB_B_INLINE ? share : nb_comb_share(a);
   nu32 cap = NB_THREADS;
-  while (cap < NB_CAP_MOST && cap < each && (double)cap < (double)each * share * 1.5 + 64) cap *= 2;
+  while (cap < NB_CAP_MOST && cap < each && (double)cap < (double)each * listed * 1.5 + 64) cap *= 2;
   S.cap = cap;
+  // nbk_heavy's records: twice what a block fills on average, and 64 more.
+  const bool heavy = S.heavy || S2.heavy;
+  nu32 hcap = 0;
+  if (heavy) {
+    const double hshare = share - nb_plain(a) * nb_plain(b);
+    hcap = 64;
+    while (hcap < each && (double)hcap < (double)each * hshare * 2 + 64) hcap *= 2;
+    const uint64_t hneed = (uint64_t)nb_blocks(NB_LEAN) * hcap * sizeof(NebHvRec);
+    if (hneed > c->hrec_bytes) {
+      G(Free)(c->d_hrec);
+      c->d_hrec = NULL;
+      c->hrec_bytes = 0;
+      NB_TRY(G(Malloc)((void **)&c->d_hrec, (size_t)hneed), "memory for the heavy records");
+      c->hrec_bytes = hneed;
+    }
+    if (!c->d_hcount) NB_TRY(G(Malloc)((void **)&c->d_hcount, (size_t)nb_blocks(NB_LEAN) * 4), "memory for the heavy records");
+  }
+#if NB_HEAVY
+  const auto rows_of = [](const NbSlot *x) {
+    NebHeavy H;
+    H.c8 = (const nu32 *)x->d_c8; H.woff = x->d_woff; H.wide = x->d_wide; H.out1 = x->d_out1; H.d5 = x->d_d5;
+    H.x5 = x->d_x5; H.zero5 = x->d_zero5; H.conv = x->d_conv; H.tag = x->d_tag; H.nc = x->R.nc; H.base = x->R.base;
+    H.g2 = x->d_g2; H.off2 = x->d_off2;
+    return H;
+  };
+  const NebHeavy H0 = rows_of(s0), H1 = rows_of(s1);
+#endif
   S.cap2 = 0;
   S.bcap = 0;
   const uint64_t need = (uint64_t)nb_blocks(NB_LEAN) * cap * sizeof(NebCand);
@@ -1407,7 +1671,12 @@ static int nb_scan_comb(nb_core *c, const nb_work *w, NebScan S, uint32_t *hits,
       S2.threads = S.threads;
       S2.iters = S.iters;
       nbk_comb<<<S.blocks, NB_THREADS, shared>>>(S, S2, ctrA, a->d_live, a->d_alive, a->d_table, b->d_live, b->d_alive,
-                                                 b->d_table, c->d_tri, c->d_cand, c->d_hits, c->d_total);
+                                                 b->d_table, c->d_tri, c->d_cand, c->d_hits, c->d_total,
+                                                 heavy ? c->d_hrec : (NebHvRec *)0, heavy ? c->d_hcount : (nu32 *)0, hcap);
+#if NB_HEAVY
+      if (heavy)
+        nbk_heavy<<<S.blocks, NB_THREADS>>>(S, H0, H1, s0->d_table, s1->d_table, c->d_tri, c->d_hrec, c->d_hcount, hcap, c->d_hits);
+#endif
     }
     NB_TRY(G(GetLastError)(), "the combined scan kernel");
   }
@@ -1445,6 +1714,8 @@ extern "C" int nb_scan(nb_core *c, const nb_work *w, uint32_t *hits, uint32_t *s
   S.n = s->n;
   S.max_live = s->max_live;
   S.t_rows = s->t_rows;
+  S.heavy = 0;
+  S.dense = 0;
   S.one = 1;
   S.max_hits = w->max_hits > NB_MAX_HITS ? NB_MAX_HITS : w->max_hits;
   NB_TRY(G(SetDevice)(c->index), "selecting the card");

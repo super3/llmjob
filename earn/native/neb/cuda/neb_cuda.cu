@@ -114,4 +114,9 @@
 // where the compiler cannot see it. Each moves an instruction off the adder for two on the multiply-adder, but
 // IMAD.HI takes two of its slots and the issue stayed at 0.75 a clock: 24.28 G nonces/s on Kepler against 23.67 with
 // BLAKE3's rotations by 16 done so, 23.14 with ChaCha8's too, and 21.9-22.2 with more.
+// Heavy models: attempts with 3 or 4 live rows of a slot with no triple table, evaluated in full a warp an attempt in
+// a combined scan (cuda/neb_heavy_w.inc).
+#ifndef NB_HEAVY
+#define NB_HEAVY 1
+#endif
 #include "../neb_host.inc"

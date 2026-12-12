@@ -1050,6 +1050,19 @@ describe('the combined ticket (NEB 1.1.0, from block 30420)', () => {
     t.engine.stop();
   });
 
+  test('a heavy model\'s slot gets no table: the card evaluates its attempts with 3 or 4 live samples in full', async () => {
+    const t = setup({ triples: true });
+    await combined(t);
+    t.cores[0].loaded({ live: 1024, heavy: 4 });
+    await flush();
+    t.cores[0].loaded({ live: 300 });
+    await flush();
+    // Slot 0 would help more, but it is heavy: the table goes to slot 1.
+    expect(t.cores[0].triples.map((x) => x.slot)).toEqual([1]);
+    expect(t.logs.find((l) => l.includes('1024 of 2048 samples live'))).toMatch(/% of attempts evaluated \(up to 4 live in full\) · table/);
+    t.engine.stop();
+  });
+
   test('the first slot\'s table when it helps more; none when no slot\'s would pay or fit', async () => {
     let t = setup({ triples: true });
     await combined(t);

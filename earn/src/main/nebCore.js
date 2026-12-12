@@ -18,7 +18,7 @@ const hdr = require('../shared/neb/header');
 //   core.device                   { index, name, vendor }
 //   core.setDataset(slot, arch, values, labels)
 //   core.setModel(slot, weights)  Promise<{ samples, live, maxLive, entries, tableBytes, cpuMs, gpuMs,
-//                                 freeBytes, totalBytes, tripleBytes, sparse, sparseMax }>
+//                                 freeBytes, totalBytes, tripleBytes, sparse, sparseMax, heavy }>
 //   core.buildTriples(slot, rows, maxBytes)   Promise<{ rows, entries, tableBytes, ms }>
 //   core.scan(work)               Promise<{ hits: Buffer, overflow, evaluated }>
 //   core.evalKeys(slot, keys)     Promise<Buffer>: digest and ticket (64 bytes) for each 32-byte key
@@ -43,7 +43,10 @@ const hdr = require('../shared/neb/header');
 // triple table's rows count the others, the dense ones, in dataset order. The
 // rest are skipped, which costs no luck: a nonce not tried is not a lost
 // ticket. `evaluated` counts the attempts evaluated, and that is the rate that
-// earns. A hit is a nonce (4 bytes, little-endian) whose attempt was evaluated
+// earns. In a scan with the combined ticket, a slot whose model has `heavy`
+// above 0 and no triple table also has its attempts with up to that many live
+// samples evaluated (a heavy model: about half its samples live, where the
+// pair table answers few attempts). A hit is a nonce (4 bytes, little-endian) whose attempt was evaluated
 // and whose ticket is at or under the target. The host evaluates every hit
 // again on the reference before it sends it.
 
@@ -82,7 +85,9 @@ const SPARSE_ROW = 0xffff;
 // dataset order), `rows` the dense rows, `sparse` the sparse ones, maxLive the
 // dense rows an attempt may have, tripleRows the rows the triple table covers.
 // `sparse` marks the live samples a core keeps as sparse rows (none without it).
-function coverage(live, maxLive, tripleRows, sparse) {
+// `heavy`: the live samples an attempt may have in a combined scan when the
+// slot has no triple table (0: no more than the tables).
+function coverage(live, maxLive, tripleRows, sparse, heavy = 0) {
   const rowOf = new Uint16Array(live.length);
   let rows = 0;
   let kept = 0;
@@ -95,7 +100,7 @@ function coverage(live, maxLive, tripleRows, sparse) {
       rowOf[i] = ++rows;
     }
   }
-  return { rowOf, rows, sparse: kept, maxLive, tripleRows };
+  return { rowOf, rows, sparse: kept, maxLive, tripleRows, heavy: heavy || 0 };
 }
 
 // The live samples of a model whose gradient has at most `max` entries that
@@ -117,11 +122,18 @@ function sparseSamples(m, ds, max) {
 
 // Whether a core with this coverage evaluates the attempt of `key`: at most
 // maxLive live samples, or exactly 3 that are all among the rows the triple
-// table covers or that have a sparse one among them.
-function evaluates(cover, key, slot = 0) {
+// table covers or that have a sparse one among them. In a combined scan
+// (`comb`), also up to cover.heavy live samples when the slot has no triple table.
+function evaluates(cover, key, slot = 0, comb = false) {
   const rows = nh.shareIndices(key, cover.rowOf.length, slot).map((i) => cover.rowOf[i]).filter((r) => r > 0);
   if (rows.length <= cover.maxLive) return true;
+  if (comb && heavyNow(cover) && rows.length <= cover.heavy) return true;
   return rows.length === 3 && (rows.includes(SPARSE_ROW) || rows.every((r) => r <= cover.tripleRows));
+}
+
+// The live samples a combined scan takes for a slot with this coverage beyond the tables' (0: none).
+function heavyNow(cover) {
+  return cover.heavy && !cover.tripleRows && !cover.sparse && cover.maxLive === 2 ? cover.heavy : 0;
 }
 
 // The share of attempts a core with this coverage evaluates. A sample is
@@ -144,15 +156,18 @@ function coveredShare(cover) {
 
 // The reference scan: of the nonces in [from, to), the ones a core would
 // evaluate, and of those the hits.
+// With out.tickets an array, each evaluated attempt's { nonce, ticket } goes there too.
 function scanRange(w, model, from, to, out, model2) {
+  const comb = !!model2;
   for (let nonce = from; nonce < to; nonce++) {
     const key = hdr.attemptKey(w.header, nonce);
-    if (!evaluates(model.cover, key)) continue;
-    if (model2 && !evaluates(model2.cover, key, 1)) continue;
+    if (!evaluates(model.cover, key, 0, comb)) continue;
+    if (model2 && !evaluates(model2.cover, key, 1, comb)) continue;
     out.evaluated++;
     const ticket = model2 ? nh.combinedEval([model.m, model2.m], [model.ds, model2.ds], key).ticket
       : nh.shareEval(model.m, model.ds, key).ticket;
     if (nh.meetsTarget(ticket, w.target)) out.hits.push(nonce);
+    if (out.tickets) out.tickets.push({ nonce, ticket });
   }
 }
 
@@ -172,9 +187,12 @@ function hitList(res) {
 // The CPU core. A few hundred nonces a second: for tests, not for mining.
 class CpuCore {
   // sparseMax: keep the live samples with at most that many gradient entries as sparse rows, as a card's core may.
-  constructor({ device, sparseMax } = {}) {
+  // heavy: in a combined scan, evaluate up to that many live samples of a slot with no triple table, as a card does
+  // on a heavy model.
+  constructor({ device, sparseMax, heavy } = {}) {
     this.device = { index: Number.isInteger(device) ? device : 0, name: 'CPU (reference)', vendor: 'cpu' };
     this.sparseMax = sparseMax > 0 ? sparseMax : 0;
+    this.heavy = heavy > 0 ? heavy : 0;
     this.closed = false;
     this.slots = [];
   }
@@ -195,10 +213,11 @@ class CpuCore {
   async setModel(slot, weights) {
     const s = this._slot(slot, false);
     s.m = { arch: s.ds.arch, w: int8(weights) };
-    s.cover = coverage(nh.liveSamples(s.m, s.ds), CPU_MAX_LIVE, 0, this.sparseMax ? sparseSamples(s.m, s.ds, this.sparseMax) : null);
+    s.cover = coverage(nh.liveSamples(s.m, s.ds), CPU_MAX_LIVE, 0, this.sparseMax ? sparseSamples(s.m, s.ds, this.sparseMax) : null,
+      this.heavy);
     return {
       samples: s.ds.n, live: s.cover.rows + s.cover.sparse, maxLive: CPU_MAX_LIVE, entries: 0, tableBytes: 0, cpuMs: 0, gpuMs: 0,
-      freeBytes: 0, totalBytes: 0, tripleBytes: 0, sparse: s.cover.sparse, sparseMax: this.sparseMax,
+      freeBytes: 0, totalBytes: 0, tripleBytes: 0, sparse: s.cover.sparse, sparseMax: this.sparseMax, heavy: this.heavy,
     };
   }
 
@@ -416,7 +435,7 @@ async function verifyCore(core, opts) {
   const info = await core.setModel(slot, Buffer.from(m.w.buffer, m.w.byteOffset, m.w.length));
   // The core says how sparse a row it keeps apart; which samples those are is the reference's to work out.
   const kept = info.sparseMax > 0 ? sparseSamples(m, ds, info.sparseMax) : null;
-  const model = { m, ds, cover: coverage(nh.liveSamples(m, ds), info.maxLive, 0, kept) };
+  const model = { m, ds, cover: coverage(nh.liveSamples(m, ds), info.maxLive, 0, kept, info.heavy) };
   const liveRows = model.cover.rows + model.cover.sparse;
 
   // full
@@ -486,16 +505,40 @@ async function verifyCore(core, opts) {
   const m2 = { arch: ds2.arch, w: int8(opts.weights2 || opts.weights) };
   core.setDataset(slot + 1, ds2.arch, ds2.values, ds2.labels);
   const info2 = await core.setModel(slot + 1, Buffer.from(m2.w.buffer, m2.w.byteOffset, m2.w.length));
-  const model2 = { m: m2, ds: ds2, cover: coverage(nh.liveSamples(m2, ds2), info2.maxLive, 0, info2.sparseMax > 0 ? sparseSamples(m2, ds2, info2.sparseMax) : null) };
+  const model2 = { m: m2, ds: ds2, cover: coverage(nh.liveSamples(m2, ds2), info2.maxLive, 0, info2.sparseMax > 0 ? sparseSamples(m2, ds2, info2.sparseMax) : null, info2.heavy) };
+  // With opts.ticketCount: that many of the attempts evaluated, the ones with the most live samples first, each scanned
+  // alone with its own ticket as the target (a hit) and one less (no hit). The core's ticket is then the reference's,
+  // bit for bit.
   const combined = async (name, start, count, second) => {
     const parts = [];
+    let tickets = [];
     for (const target of [ALL_ONES, half]) {
-      const want = { hits: [], evaluated: 0 };
+      const want = { hits: [], evaluated: 0, tickets: target === ALL_ONES ? [] : null };
       scanRange({ header, target }, model, start, start + count, want, second);
+      if (want.tickets) tickets = want.tickets;
       const res = await core.scan({ slot, slot2: slot + 1, header, target, start, count, maxHits: count });
       const mine = hitList(res);
       const same = mine.length === want.hits.length && mine.every((n, i) => n === want.hits[i]) && res.evaluated === want.evaluated;
       parts.push({ same, text: mine.length + ' hits, the reference has ' + want.hits.length + ' (' + res.evaluated + ' evaluated)' });
+    }
+    if (opts.ticketCount) {
+      const liveIn = (key, cover, s) => nh.shareIndices(key, cover.rowOf.length, s).filter((i) => cover.rowOf[i]).length;
+      const most = (t) => {
+        const key = hdr.attemptKey(header, t.nonce);
+        return liveIn(key, model.cover, 0) + liveIn(key, second.cover, 1);
+      };
+      const pick = tickets.map((t) => ({ t, n: most(t) })).sort((x, y) => y.n - x.n).slice(0, opts.ticketCount).map((x) => x.t);
+      const le = (v) => Buffer.from(v.toString(16).padStart(64, '0'), 'hex').reverse();
+      let wrong = 0;
+      for (const t of pick) {
+        const at = BigInt('0x' + Buffer.from(t.ticket).reverse().toString('hex'));
+        const one = (target) => core.scan({ slot, slot2: slot + 1, header, target, start: t.nonce, count: 1, maxHits: 1 });
+        const hit = await one(le(at));
+        // A ticket of 0 would have no target below it: one in 2^256.
+        const miss = await one(le(at - 1n));
+        if (hit.hits.length !== 4 || miss.hits.length !== 0) wrong++;
+      }
+      parts.push({ same: !wrong, text: (pick.length - wrong) + ' of ' + pick.length + ' tickets bit for bit' });
     }
     record(name, parts.every((p) => p.same), parts.map((p) => p.text).join(' · '));
   };
@@ -527,14 +570,14 @@ async function verifyCore(core, opts) {
     model.cover.tripleRows = again.rows;
     await exact('rebuilt', 2 ** 26 - (exactCount >> 1));
     // Slot 1 now holds the first model again (the rebuild above), with no table: slot 0's table answers its rows.
-    await combined('combined3', 2 ** 28 - (combCount >> 1), combCount, { m, ds, cover: coverage(nh.liveSamples(m, ds), info.maxLive, 0, kept) });
+    await combined('combined3', 2 ** 28 - (combCount >> 1), combCount, { m, ds, cover: coverage(nh.liveSamples(m, ds), info.maxLive, 0, kept, info.heavy) });
   }
 
   return Object.assign({ ok: checks.every((c) => c.ok), checks }, out);
 }
 
 module.exports = {
-  API, FILES, VENDOR_FILES, CPU_CHUNK, ALL_ONES, SPARSE_ROW, CpuCore, cpuAddon, readWork, coverage, sparseSamples, evaluates, coveredShare,
+  API, FILES, VENDOR_FILES, CPU_CHUNK, ALL_ONES, SPARSE_ROW, CpuCore, cpuAddon, readWork, coverage, sparseSamples, evaluates, heavyNow, coveredShare,
   scanRange,
   packHits, hitList, nebCoreFactory, parseVectors, checkDataset, targetFor, verifyCore,
 };
