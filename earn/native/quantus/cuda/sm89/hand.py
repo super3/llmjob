@@ -164,6 +164,8 @@ def schedule_block(ops, carried):
     for i in range(n):
         for p, _c in preds[i]:
             succ[p].append(i)
+    # JIT (a trial, sm120/full120.py sjit=N): a fixed random offset on each op's height, to try other orders
+    jit = [JIT[0][0].random() * JIT[0][1] for _ in range(n)] if JIT[0] else [0] * n
     height = [0] * n
     for i in reversed(range(n)):
         h = 0
@@ -227,11 +229,11 @@ def schedule_block(ops, carried):
             net = (gr - sh) + (0 if usesp else 4 * (pg - ps))
             adj = 1 if HV[0] and last_reads + nreads[i] > 6 else 0
             if HV[0] == 2:
-                key = (over, net if over else 0, adj, stall > 0, stall, bal > 1.5, -height[i], bal)
+                key = (over, net if over else 0, adj, stall > 0, stall, bal > 1.5, -height[i] - jit[i], bal)
             elif HV[0] == 3:
-                key = (over, net if over else 0, stall > 0, adj, stall, bal > 1.5, -height[i], bal)
+                key = (over, net if over else 0, stall > 0, adj, stall, bal > 1.5, -height[i] - jit[i], bal)
             else:
-                key = (over, net if over else 0, stall > 0, stall, adj, bal > 1.5, -height[i], bal)
+                key = (over, net if over else 0, stall > 0, stall, adj, bal > 1.5, -height[i] - jit[i], bal)
             if bkey is None or key < bkey:
                 best, bkey = i, key
         i = best
@@ -439,6 +441,7 @@ LIMIT = [30]
 # and 30: an IMAD.WIDE with a register addend beside a three-register add or another such WIDE costs a cycle more).
 # 1: after the stall terms, 2: before them, 3: between stall > 0 and the stall.
 HV = [0]
+JIT = [None]         # (random.Random, amplitude) or None
 PLIMIT = [5]         # the scheduler's cap on live carry predicates (sm75/full75.py lowers it)
 LATW = {'A': 4, 'W': 6, 'M': 5, 'U': 4, 'B': 1, 'L': 8}
 

@@ -20,6 +20,9 @@ needs done differently:
 
 On an RTX 50 a nonce's time is its instruction count, an IMAD.WIDE counting about 3.5 and anything else 1
 (quantus-ledger.md, 28 Nov), so the options that move work to the multiplier pipe (imx, anch, sq2) stay off.
+mx and mxa (12 Dec) are the exception: an add with one carry in and no carry out written as IMAD.X in place of IADD.X,
+so the count stays; with sbatch=4 and limit=26 that ran 1.4% faster a clock on an RTX 5070 and an RTX 5060 Ti.
+RTX 40's reuse pass (reuse=2, swap=N, reuse2 below) lost 0.1-1.3% on both: the cache does not pay here.
 Latencies: ptxas's own shortest distances in sm_120 code are 4 (add to add), 3 (WIDE to add), 5 (add to WIDE),
 4 (WIDE to WIDE), 6 after a three-input add; lat=6 keeps every one of them, and with six warps a scheduler a
 longer wait costs nothing.
@@ -568,6 +571,22 @@ def enc_imadx(t):
     return lo, hi
 
 
+def enc_imadx2(t):
+    """mx=1: full75.py's imx adds kept on the multiplier as IMAD.X d, a, 0x1, c, [!]P or IMAD.X d, RZ, RZ, c, [!]P.
+    enc_imadx's fields, with the immediate form's opcode 0x824 (b at 32..63), as IADD and IMAD.WIDE take theirs."""
+    m = re.fullmatch(r"IMAD\.X R(\d+), (R\d+|RZ), (0x[0-9a-f]+|RZ), (R\d+|RZ), (!?)P([0-6T])", t)
+    assert m, t
+    reg = lambda s: 255 if s == "RZ" else int(s[1:])
+    ci = 7 if m[6] == "T" else int(m[6])
+    if m[3] == "RZ":
+        lo = 0x224 | 255 << 32
+    else:
+        lo = 0x824 | int(m[3], 16) << 32
+    lo |= 7 << 12 | int(m[1]) << 16 | reg(m[2]) << 24
+    hi = reg(m[4]) | 0x600 | 7 << 17 | ci << 23 | (1 << 26 if m[5] else 0)
+    return lo, hi
+
+
 def enc_imad(t):
     """IMAD / IMAD.HI.U32 words for sm_120 (CUDA 13's own: opcode 0x224 with bit 73, 0x227; c at 64)."""
     m = re.fullmatch(r"(IMAD|IMAD\.HI\.U32) R(\d+), R(\d+), R(\d+), (R\d+|RZ)", t)
@@ -746,6 +765,70 @@ def mov_words(text, T):
     return w & ((1 << 64) - 1), w >> 64
 
 
+def reuse2(code, idx, stalls, T):
+    """reuse=2 (full75.py's, Workflow 2): flags kept over up to rgap instructions that read the other bank in the
+    slot, and with swap=N the commutative operands put in the slots that let the cache serve them (sm75/reuse75.py).
+    The cache model is Ada's (ub75.py's probes on an RTX 4090, 11 Dec 2026). What sm_120 does differently here:
+      * Ada's IMAD.X d, a, 0x1, c (imx) is written as the IADD3.X that i2/i4 turn into IADD.X d, a, c, so the pass
+        sees the slots the card reads; RZ keeps its slot, so a two-source add is still an IADD after a swap.
+      * Flags only on IADD3 and IMAD.WIDE, in slots a and b (q8-nv's rule for reuse=1); rc=1 also allows slot c of an
+        add that stays three-input, rcw=1 a WIDE's addend pair.
+    Changes code in place (slot orders only) and returns the flags."""
+    import collections
+    import reuse75
+    for x in code:
+        if x[0].startswith("IMAD.X ") and not OPT.get("mx", 0):
+            y = to_iadd4(x[0])
+            if y is not None:
+                x[0] = from_iadd4(y)
+
+    def two(t):
+        return bool(OPT.get("i4", 0)) and to_iadd4(t) is not None
+
+    def allowed(t):
+        if t.startswith("IADD3"):
+            return 3 if two(t) else 3 | (4 if OPT.get("rc", 0) else 0)
+        if t.startswith("IMAD.WIDE"):
+            return 3 | (4 if OPT.get("rcw", 0) else 0)
+        return 0
+
+    def ok(t):
+        if two(t):
+            return True
+        try:
+            T.get(t)
+            return True
+        except Exception:
+            return False
+    gaps = [OPT.get("rgap" + x[2][0], OPT["rgap"]) for x in code]
+    nobc = [max(stalls[i], OPT["stall"]) > OPT["ybit"] for i in range(len(code))]
+    mult = collections.Counter(F.PATH)
+    reuse75.FIXRZ[0] = True
+    reuse75.MASK[0] = [allowed(x[0]) for x in code]
+    reuse75.RAND[0] = OPT.get("srand", 0) or None
+    try:
+        if OPT["swap"]:
+            sel = lambda b: OPT["swapb"] >> {"S": 0, "P": 1, "E": 2}.get(b[0], 3) & 1
+            reuse75.OBJ[0] = OPT["sobj"]
+            new, nsw, tot = reuse75.swap(code, idx, gaps, [mult[x[2]] * sel(x[2]) for x in code], ok, OPT["swap"],
+                                         nobc, OPT["sneg"])
+            for x, y in zip(code, new):
+                x[0] = y[0]
+            F.STATS["swapped"], F.STATS["read_cost"] = nsw, tot
+        m = reuse75.MASK[0]
+        if OPT.get("rkeep", 0):
+            # a probe: the slot orders above with reuse=1's flags, to time the orders alone
+            rbits = [b & 3 if x[0].startswith(("IADD3", "IMAD.WIDE")) else 0
+                     for b, x in zip(F.reuse_bits(code, idx), code)]
+        else:
+            rbits = [b & m[i] for i, b in enumerate(F.reuse_bits2(code, idx, gaps, nobc))]
+    finally:
+        reuse75.FIXRZ[0], reuse75.MASK[0], reuse75.RAND[0] = False, None, None
+    F.STATS["reuse_flags"] = sum(bin(b).count("1") for b in rbits)
+    F.STATS["reuse_hits"] = sum(bin(b).count("1") * mult[code[i][2]] for i, b in enumerate(rbits))
+    return rbits
+
+
 def run(cubin, out, **opt):
     OPT.update(DEFAULTS)
     OPT.update(opt)
@@ -762,6 +845,8 @@ def run(cubin, out, **opt):
     hand.LIMIT[0] = OPT["limit"]
     hand.PLIMIT[0] = OPT["plimit"]
     hand.LATW = WriteAfterWrite()
+    # sjit=N (a trial): the scheduler's order nudged by seed N, sjamp cycles at most (hand.JIT)
+    hand.JIT[0] = (random.Random(OPT["sjit"]), OPT.get("sjamp", 3)) if OPT.get("sjit", 0) else None
     g, S = build(c, info["cbase"])
     F.g_pairs[0] = g.pairs
     avail = [r for r in info["clob"] if r != 1]
@@ -850,9 +935,10 @@ def run(cubin, out, **opt):
     stalls, wait, wsb = F.timing(code, idx)
     # reuse=1 (full75.py's, q8-nv on sm_120): operand reuse flags where the next instruction reads the same register
     # in the same slot (the IADD3.X forms here keep their slots when i2 / i4 write them as IADD)
-    rbits = F.reuse_bits(code, idx) if OPT.get("reuse", 0) else [0] * len(code)
+    rbits = F.reuse_bits(code, idx) if OPT.get("reuse", 0) == 1 else [0] * len(code)
     # sm_120: slots a and b only, and only on IADD3 and IMAD.WIDE (a WIDE's c flag and a MOV's do not read back)
     rbits = [r & 3 if x[0].startswith(("IADD3", "IMAD.WIDE")) else 0 for r, x in zip(rbits, code)]
+    # reuse=2: set below (reuse2), once the templates are read, before i2 writes the adds as IADD
     stalls[-1] = max(stalls[-1], 9)
     # A constant load reads its pointer when it runs, not when it is issued: the partial rounds' pointer was
     # stepped a few instructions after its LDC.64, and on an RTX 5070 some warps then loaded a later round's
@@ -899,6 +985,8 @@ def run(cubin, out, **opt):
     ldc0_t = next(((r["lo"], r["hi"] & ~enc.CTRL_MASK) for r in rows
                    if re.fullmatch(r"LDC\.64 R\d+, c\[0x0\]\[0x[0-9a-f]+\]", r["text"])), None)
     bra_t = dict(zip(("lo", "hi"), T.raw("BRA")))
+    if OPT.get("reuse", 0) >= 2:
+        rbits = reuse2(code, idx, stalls, T)
     b = bytearray(open(cubin, "rb").read())
     if OPT.get("kf", 0):
         assert OPT["sum2"] and OPT.get("kt", 0), "kf=1 here needs sum2=1 and kt=1"
@@ -922,8 +1010,19 @@ def run(cubin, out, **opt):
         n2 = 0
         for x in code:
             if OPT.get("sp", 0) or OPT.get("i4", 0):
+                if OPT.get("mx", 0) and x[0].startswith("IMAD.X "):
+                    continue        # mx=1: the add stays on the multiplier (enc_imadx2)
                 y = to_iadd4(x[0])
                 if y is None:
+                    continue
+                # mxa=mask (with mx=1): an IADD.X with no carry out and two plain sources as IMAD.X d, a, 0x1, b, P
+                # on the multiplier, in the blocks of the mask (1 S, 2 E, 4 the partial rounds, 8 the rest)
+                mm = re.fullmatch(r"IADD\.X (R\d+), (R\d+|RZ), (R\d+|RZ), (!?P[0-6T])", y)
+                bm = {"S": 1, "E": 2, "P": 4}.get(x[2][0], 8)
+                if mm and OPT.get("mx", 0) and OPT.get("mxa", 0) & bm:
+                    d, a, bb, ci = mm.groups()
+                    x[0] = "IMAD.X %s, %s, %s, %s, %s" % ((d, a, "0x1", bb, ci) if a != "RZ" else (d, "RZ", "RZ", bb, ci))
+                    n2 += 1
                     continue
                 x[0] = y
                 n2 += 1
@@ -953,6 +1052,8 @@ def run(cubin, out, **opt):
                 special[a] = x
             elif x.startswith("MOV "):
                 lo, hi = mov_words(x, T)
+            elif x.startswith("IMAD.X ") and OPT.get("mx", 0):
+                lo, hi = enc_imadx2(x)
             elif x.startswith("IMAD.X ") and OPT.get("xc", 0):
                 lo, hi = enc_imadx(x)
             elif x.startswith(("IMAD R", "IMAD.HI.U32 ")) and OPT.get("hl", 0):

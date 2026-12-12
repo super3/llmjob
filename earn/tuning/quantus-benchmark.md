@@ -716,6 +716,66 @@ An sm_86 cubin also runs on Ada, so the sm_86 bodies ran on the 4090 as a check 
 verify-core PASS for flags and for flags + swaps (sneg=0). Per clock against the sm_86 shipped body on the 4090:
 flags +3.3%, flags + swaps +2.7%.
 
+## RTX 50: the reuse pass ported, and what paid instead, 12 Dec (Workflow 2)
+
+The reuse pass (full75.py `reuse=2`, `swap=1`) now builds for sm_120 too (`sm120/full120.py`, function `reuse2`), but
+on RTX 50 it loses, so it stays off. What gained, with the same instructions: adds with one carry in and no carry out
+kept on the multiplier as IMAD.X (new options `mx=1`, `mxa=15`, encoder `enc_imadx2`), four S-boxes scheduled
+together (`sbatch=4`) and the scheduler's register cap at 26 (`limit=26`). That is the new HAND120 default on
+`goal/qwf2-50` (c5ec5e69): +1.4 to +1.5% a clock on an RTX 5070 and an RTX 5060 Ti. Listed in `qc_sm120.ref`
+(V13.3.73, Linux 26dbf61f..., Windows e13f9e3a..., code alone 9d322416f6daade6). Salad llmjob2, slot 9, about $0.8.
+
+### Live race (qrace.sh CU13=1, HeroMiners, 30 s warm-up + 90 s legs, ref = #339 at 3a971dfa)
+
+| Card (PC) | New (c5ec5e69) | #339 build (A/A: its 3 legs) | SRBMiner 3.9.5 | New vs #339 | New / SRB | #339 / SRB |
+|---|---|---|---|---|---|---|
+| RTX 5070 (9cfc35e6, 250 W limit) | 565.44, 565.38, 564.51 at 2,887 MHz, 151-153 W, 68-69 C | 557.02, 556.71, 556.45 (spread 0.10%) at 2,887 MHz, 150-151 W | 627.44, 627.52 at 2,887 MHz, 165 W, 70-71 C | +1.51% | 90.1% | 88.7% |
+| RTX 5060 Ti (514aa3e9, 180 W limit) | 414.44, 413.00, 412.68 at 2,761-2,773 MHz, 176-177 W, 75-76 C | 407.84, 407.13, 408.27 (spread 0.28%; 0.08% a clock) at 2,765-2,775 MHz, 175 W | 449.95, 449.78 at 2,738-2,739 MHz, 180 W, 77 C | +1.38% (+1.53% a clock) | 91.9% (91.0% a clock) | 90.6% (89.6% a clock) |
+
+Shares: new 4+7+9 and 2+2+4 accepted, none refused; #339 build one OK-STALE on the 5070; SRBMiner none refused.
+verify-core all five PASS on the CUDA 13 core with the embedded kernel (563.94 and 415.70 MH/s), and the core's
+startup check passed in a separate process on both cards.
+
+### Screening (qbox.sh qcbench, 30 s legs in turn, 2-3 rounds; cubins through QUANTUS_CUDA_CUBIN_FILE)
+
+All on the 5070 PC above (2,887 MHz flat, 147-152 W, 66-68 C), against the shipped body (557.7-557.9 MH/s, twin
+within 0.02% in every run). The 5060 Ti PC gave the same ratios within about 0.05 points where both ran the same build.
+
+| Build | vs shipped |
+|---|---|
+| reuse=2 flags only, rgap 4 | -0.14% |
+| reuse=2 + swap=1 at rgap 2 / 4 / 8 | -0.91% / -0.94% / -1.02% |
+| + slot c flags on adds (rc) / and on WIDEs (rcw) / sneg=1 | -1.28% / -1.13% / -0.96% |
+| no reuse flags at all (reuse=0) | -0.01% |
+| the swap pass's slot orders with today's reuse=1 flags | -0.25% |
+| the slot orders the model scores worst, today's flags | +0.05% |
+| random slot orders, today's flags | +0.04% |
+| mx=1 (imx adds stay IMAD.X) / mx + mxa=15 / mx + imx=47 | +0.24% / +0.30% / -0.38% |
+| sbatch=4 alone | +0.19% |
+| mx + mxa + sbatch 4 / 5 / 6 / 8 | +0.91% / +0.31% / +0.80% / +0.68% |
+| mx + mxa + ybit 3 / 1 / lat 5 / lat 8 (sbatch 3) | +0.47% / -0.13% / +0.13% / -0.22% |
+| mx + mxa + sbatch 4 + ybit 3 / 4 / 6 | +1.10% / +0.60% / +0.78% |
+| mx + mxa + sbatch 4 + ybit 3 + plimit 3 / stall floor 2 | +0.66% / -0.55% |
+| mx + mxa + sbatch 4 + ybit 3 + limit 20 / 25 / 26 / 27 | +0.37% / +0.81% / +1.40% / +1.35% |
+| **kept: mx + mxa + sbatch 4 + limit 26** (twice in one run) | **+1.45%, +1.45%** (5060 Ti +1.44%, +1.44%) |
+| kept + ybit 3 / waw 5 / limit 27 | +1.41% / +1.46% / +1.28% |
+| kept with sbatch 3 / 8, and with ybit 3 at sbatch 5 / 6 | +0.57% / +0.94% / +0.45% / +0.67% |
+| scheduler orders nudged by seed (sjit 1-6, on the sbatch 4 + ybit 3 build) | -0.2 to -0.8% against that build |
+| xc=1 (a correction's second carry as an extra IMAD.X), with mx + mxa + sbatch 4, in S / in P | -3.5% / -3.7% |
+
+What it says about sm_120:
+
+- The reuse cache does not pay here. Flags alone are level, and slot swaps cost about 1%. The swaps' slot orders
+  alone, with today's flags, cost 0.25% (they give those flags more hits), while the orders the Ada model calls
+  worst and random orders (fewer hits) are level. So it looks like the extra cached reads cost, not the order.
+- An instruction that is added costs its slot, even on the idle multiplier (xc lost 4.5% against its own base).
+  Moving an add there without adding one gains a little (mx, +0.3%), more once the scheduler is changed too.
+- The scheduler's settings interact: sbatch 4 alone +0.19%, mx alone +0.30%, both +0.91%. Orders differ by up to
+  1.5% with the same instructions. sjit, which nudges the order by a seed, found nothing better than the plain
+  heuristic in six seeds.
+- An RTX 5080 PC (676fe17e) swung 822-935 MH/s from leg to leg for the same build, while SRBMiner held 938-951;
+  its legs are not used.
+
 ## Ceilings: how much room each card has
 
 Before tuning, each agent counts the integer instructions per nonce (theirs, and quantus-miner's open
@@ -1477,3 +1537,10 @@ it means.
     what the S block (859 vs 792 cycles) and partial rounds (333 vs 284) lose. A scheduler option that keeps such
     pairs apart (hv=1..3) cut the pairs by up to 60% but gained nothing in races (-0.4 to +0.2%).
   - Boxes about $0.75 (four Salad boxes, 6.2 box-hours).
+- **12 Dec, RTX 5070 and RTX 5060 Ti on Salad, RTX 50 body (Workflow 2, goal/qwf2-50).** The RTX 40 reuse pass,
+  ported to full120.py, lost 0.1-1.3% a clock and stays off. Kept instead: mx=1 mxa=15 sbatch=4 limit=26, same
+  instructions, +1.44% a clock in qcbench on both cards (twins within 0.02%) and +1.51% / +1.38% displayed in the
+  live race against #339's build (its legs within 0.10% / 0.28%). Against SRBMiner 3.9.5 on the same PCs: 5070
+  90.1% (from 88.7%), 5060 Ti 91.9% displayed and 91.0% a clock (from 90.6% / 89.6%). verify-core PASS. Details
+  in "RTX 50: the reuse pass ported, and what paid instead". About $0.8 of Salad (llmjob2, slot 9); every box
+  deleted.

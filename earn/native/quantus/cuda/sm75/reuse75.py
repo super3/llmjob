@@ -21,6 +21,9 @@ import re
 import sass
 
 OBJ = [0]          # sobj: 0 read cycles then reads, 1 reads then cycles, 2 the two summed (cycles twice)
+FIXRZ = [False]    # sm_120 (full120.py): RZ stays in its slot, so a two-source add still becomes an IADD
+RAND = [None]      # a probe (full120.py srand=N): random slot orders, seed N, after the search
+MASK = [None]      # sm_120: per instruction, the slots a flag may be set on (bit k for slot k); None: all
 SKIP = ('LDC', 'ULDC', 'UMOV', 'UIADD3', 'ISETP')
 REG = re.compile(r'[-~]?(R\d+|RZ)$')
 
@@ -55,7 +58,7 @@ class Ins:
         self.srcs = args[k:k + 3]
         self.tail = args[k + 3:]
         self.kind = opname
-        movable = [i for i, s in enumerate(self.srcs) if REG.match(s)]
+        movable = [i for i, s in enumerate(self.srcs) if REG.match(s) and not (FIXRZ[0] and s == 'RZ')]
         if opname.startswith('IADD3'):
             pos = movable
         elif opname.startswith(('IMAD.WIDE', 'IMAD.X')):
@@ -108,6 +111,7 @@ def flags(ins, sl, lo, hi, gap, starts, n, nobc):
     """reuse_bits2's rule over instructions lo..hi-1 (flag owners), reading ahead up to gap + 1 places (not past n).
     sl[i]: slots of instruction i. Returns {i: mask}, {j: set of slots served from the cache}."""
     bits, served = {}, {}
+    mask = MASK[0]
     for i in range(lo, hi):
         a = ins[i]
         if a.barrier or a.pred:
@@ -115,7 +119,7 @@ def flags(ins, sl, lo, hi, gap, starts, n, nobc):
         g = gap[i]
         for k in range(3):
             r, pair = sl[i][k]
-            if r is None:
+            if r is None or (mask is not None and not mask[i] >> k & 1):
                 continue
             regs = {r, r + 1} if pair else {r}
             if regs & a.dregs:
@@ -170,6 +174,8 @@ def window_score(ins, sl, lo, hi, gaps, starts, n, w, gmax, nobc):
         return r, c
     if OBJ[0] == 2:
         return 2 * c + r, 0
+    if OBJ[0] == 3:       # a probe: the slot orders the model calls worst
+        return -c, -r
     return c, r
 
 
@@ -236,7 +242,7 @@ def swap(code, idx, gaps, weight, ok, rounds=1, nobc=None, sneg=0):
                     sl[j] = ins[j].slots(ins[j].perms[bj])
         if not changed:
             break
-    seed = os.environ.get('REUSE75_RAND')     # experiments: random slot orders where weight is set
+    seed = RAND[0] or os.environ.get('REUSE75_RAND')     # experiments: random slot orders where weight is set
     if seed:
         import random
         rnd = random.Random(int(seed))
