@@ -842,6 +842,8 @@ def run(cubin, out, **opt):
     hand.LIMIT[0] = OPT["limit"]
     hand.PLIMIT[0] = OPT["plimit"]
     hand.LATW = WriteAfterWrite()
+    # sjit=N (a trial): the scheduler's order nudged by seed N, sjamp cycles at most (hand.JIT)
+    hand.JIT[0] = (random.Random(OPT["sjit"]), OPT.get("sjamp", 3)) if OPT.get("sjit", 0) else None
     g, S = build(c, info["cbase"])
     F.g_pairs[0] = g.pairs
     avail = [r for r in info["clob"] if r != 1]

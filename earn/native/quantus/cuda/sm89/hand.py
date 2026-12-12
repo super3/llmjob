@@ -164,6 +164,8 @@ def schedule_block(ops, carried):
     for i in range(n):
         for p, _c in preds[i]:
             succ[p].append(i)
+    # JIT (a trial, sm120/full120.py sjit=N): a fixed random offset on each op's height, to try other orders
+    jit = [JIT[0][0].random() * JIT[0][1] for _ in range(n)] if JIT[0] else [0] * n
     height = [0] * n
     for i in reversed(range(n)):
         h = 0
@@ -223,7 +225,7 @@ def schedule_block(ops, carried):
             over = (press + gr - sh > LIMIT[0]) or (plive + pg - ps > PLIMIT[0])
             usesp = any(gn.startswith('$') and gn in live for gn in set(grp(c) for c in u_))
             net = (gr - sh) + (0 if usesp else 4 * (pg - ps))
-            key = (over, net if over else 0, stall > 0, stall, bal > 1.5, -height[i], bal)
+            key = (over, net if over else 0, stall > 0, stall, bal > 1.5, -height[i] - jit[i], bal)
             if bkey is None or key < bkey:
                 best, bkey = i, key
         i = best
@@ -426,6 +428,7 @@ def timing(texts, units, blocks):
 
 
 LIMIT = [30]
+JIT = [None]         # (random.Random, amplitude) or None
 PLIMIT = [5]         # the scheduler's cap on live carry predicates (sm75/full75.py lowers it)
 LATW = {'A': 4, 'W': 6, 'M': 5, 'U': 4, 'B': 1, 'L': 8}
 
