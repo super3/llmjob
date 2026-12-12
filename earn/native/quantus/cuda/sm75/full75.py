@@ -64,7 +64,7 @@ OPT = patch75.OPT
 STATS = {}
 RBITS = None      # {instruction index: reuse mask}, set by ub75.py's probes in place of reuse=1's flags
 OPT.update(sqmul=0, imx=0, plimit=4, sbatch=3, anch=0, ldcs=1, slow=0, bra=5, land=9, lend=1, ulat=1, dmx=0, sq2=0,
-           sum2=0, kf=0, sm=0, smc=2, ylast=0, kt=0, dl=0, ep=0, reuse=0, rgap=2, swap=0, swapb=15, sneg=0, sobj=0, bank=0, rpair=0, nmul=0, nsq=0, xpa=0, wf=0, hx=0, fr=0, sq3=0)
+           sum2=0, kf=0, sm=0, smc=2, ylast=0, kt=0, dl=0, ep=0, reuse=0, rgap=2, swap=0, swapb=15, sneg=0, sobj=0, bank=0, rpair=0, nmul=0, nsq=0, xpa=0, wf=0, hx=0, fr=0, sq3=0, hv=0)
 P = ref.P
 RC_SEQ = [ref._arr('QC_RC_SEQ')[12 * i:12 * i + 12] for i in range(9)]
 RC_P22 = ref._arr('QC_RC_P22')
@@ -1491,6 +1491,7 @@ def body_code(cubin):
     hand.cells = cells
     hand.LIMIT[0] = OPT['limit']
     hand.PLIMIT[0] = OPT['plimit']
+    hand.HV[0] = OPT['hv']
     CONSTS[0] = c
     assert not OPT['dl'] or (OPT['sum2'] and OPT['kf'] and OPT['kt'] and OPT['dmx']), 'dl=1 needs sum2, kf, kt, dmx'
     layout()

@@ -189,6 +189,8 @@ def schedule_block(ops, carried):
     order, t, fma, alu = [], 0, 0.0, 0.0
     remaining = set(range(n))
     branch = [i for i in range(n) if ops[i].unit == 'B']
+    nreads = [len([c for c in u if not c.startswith('$')]) for (_op, _d, u) in info]
+    last_reads = 0
     while remaining:
         best, bkey = None, None
         for i in remaining:
@@ -223,7 +225,13 @@ def schedule_block(ops, carried):
             over = (press + gr - sh > LIMIT[0]) or (plive + pg - ps > PLIMIT[0])
             usesp = any(gn.startswith('$') and gn in live for gn in set(grp(c) for c in u_))
             net = (gr - sh) + (0 if usesp else 4 * (pg - ps))
-            key = (over, net if over else 0, stall > 0, stall, bal > 1.5, -height[i], bal)
+            adj = 1 if HV[0] and last_reads + nreads[i] > 6 else 0
+            if HV[0] == 2:
+                key = (over, net if over else 0, adj, stall > 0, stall, bal > 1.5, -height[i], bal)
+            elif HV[0] == 3:
+                key = (over, net if over else 0, stall > 0, adj, stall, bal > 1.5, -height[i], bal)
+            else:
+                key = (over, net if over else 0, stall > 0, stall, adj, bal > 1.5, -height[i], bal)
             if bkey is None or key < bkey:
                 best, bkey = i, key
         i = best
@@ -238,6 +246,7 @@ def schedule_block(ops, carried):
         alu += 1 if u in 'WA' else 0
         done[i] = True
         remaining.discard(i)
+        last_reads = nreads[i]
         op_, d_, u_ = info[i]
         for gn in set(grp(c) for c in u_):
             uses_left[gn] = uses_left.get(gn, 0) - 1
@@ -426,6 +435,10 @@ def timing(texts, units, blocks):
 
 
 LIMIT = [30]
+# HV[0] (sm75/full75.py hv=N): keep apart two ops in a row that read more than six registers between them (RTX 20
+# and 30: an IMAD.WIDE with a register addend beside a three-register add or another such WIDE costs a cycle more).
+# 1: after the stall terms, 2: before them, 3: between stall > 0 and the stall.
+HV = [0]
 PLIMIT = [5]         # the scheduler's cap on live carry predicates (sm75/full75.py lowers it)
 LATW = {'A': 4, 'W': 6, 'M': 5, 'U': 4, 'B': 1, 'L': 8}
 
