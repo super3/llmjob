@@ -70,9 +70,10 @@ FLAGS_SM75 = ["-cubin", "-O3", "-std=c++17", "-arch=sm_75", "-DQC_HAND75=2"]
 # Since 12 Dec 2026 (Workflow 2) RTX 40 also sets operand reuse flags (full75.py reuse=2 rgap=4: a read stays cached
 # over up to four instructions that read the other bank in its slot) and puts commutative operands in the slots that
 # let the cache serve them (swap=1, sneg=1, sm75/reuse75.py). Same instructions, order and registers: +6.5% a clock
-# and +4.6% displayed at the 450 W cap on rig01's RTX 4090 (quantus-benchmark.md). RTX 20 and 30 do not take it yet:
-# their bodies build with it, but no RTX 20 or 30 card has run them.
-HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1 nsq=1 sq3=1", "sm_86": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1 nsq=1 sq3=1", "sm_89": "imx=63 dmx=1 sq2=1 sum2=1 kf=1 kt=1 sq3=1 sm=1 sbatch=6 bank=1 nsq=1 nmul=1 fr=1 reuse=2 rgap=4 swap=1 sneg=1"}
+# and +4.6% displayed at the 450 W cap on rig01's RTX 4090 (quantus-benchmark.md). RTX 20 and 30 do not take it:
+# raced on an RTX 3070 and an RTX 2080 it was level or slower (swaps -0.7%). They take ybit=1 instead, the yield
+# bit only on instructions that stall one cycle or less (was three): +1.0% a clock on both cards in pool races.
+HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=1 bank=1 nsq=1 sq3=1", "sm_86": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=1 bank=1 nsq=1 sq3=1", "sm_89": "imx=63 dmx=1 sq2=1 sum2=1 kf=1 kt=1 sq3=1 sm=1 sbatch=6 bank=1 nsq=1 nmul=1 fr=1 reuse=2 rgap=4 swap=1 sneg=1"}
 # RTX 50's body: the diagonal products' carry on IMAD.WIDE.U32.X (dmx) and q5-nv40's 18-instruction sum (sum2); since
 # 28 Nov 2026 also bank, nsq and nmul as above (5.4% fewer instructions a nonce), and x1 + pt on the ALU (xpa); and
 # kf and kt, the round and terminal constants folded into the tables as on RTX 20-40 (1.7% fewer again).

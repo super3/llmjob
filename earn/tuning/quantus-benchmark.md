@@ -1339,3 +1339,18 @@ it means.
   and the sm_86 / sm_75 builds in "Reuse pass with slot swaps, 12 Dec". Some legs in two sessions ran while
   something else loaded the card (power fell to 413-440 W, the rate by up to half); those legs are dropped
   (every clean leg sat at 447.6-449.6 W). $0.
+- **12 Dec, RTX 3070 and RTX 2080 SUPER on Salad, reuse pass and yield bit (Workflow 2, goal/qwf2-2030).** Pool
+  races through qrace.sh, 90 s legs in the order ref ours alt twin srb, three times; ref is #339 (3a971dfa), twin
+  is a second copy of ref. Rates are displayed MH/s, then per clock against ref.
+  - The RTX 40 reuse pass does not carry over. reuse=2 rgap=4 swap=1: -0.8% (3070), -0.7% (2080) a clock; flags
+    alone +0.2% and +0.4%, inside the spread. Twelve more reuse and swap settings in qbox screens: none above 0.5%.
+  - Kept: ybit=1 for sm_75 and sm_86 (the yield bit only where the stall is one cycle or less).
+    RTX 3070 (240 W cap, 68 C): ref 352.4 at 1,903 MHz, ybit=1 355.5 at 1,897 (+1.18% a clock), twin -0.10%;
+    SRBMiner 3.9.5 393.5 at 1,860. Ours 90.3% of SRB displayed (was 89.6%).
+    RTX 2080 SUPER (290 W, 36 C): ref 404.7 at 2,116 MHz, ybit=1 408.4 at 2,113 (+1.04%), twin 0.00%;
+    SRBMiner 3.9.5 446.9 at 2,105. Ours 91.4% of SRB displayed (was 90.6%). verify-core PASS on both.
+  - Why the rest of the gap stays: ub75 shows an IMAD.WIDE with a register addend costs one cycle more when the
+    op beside it reads three registers or is another such WIDE (free beside two-register adds). That is most of
+    what the S block (859 vs 792 cycles) and partial rounds (333 vs 284) lose. A scheduler option that keeps such
+    pairs apart (hv=1..3) cut the pairs by up to 60% but gained nothing in races (-0.4 to +0.2%).
+  - Boxes about $1.2.
