@@ -599,6 +599,19 @@ count, the new build is about 70.5% x 42,581 / 34,620 = 87% of SRBMiner. A model
 not a measurement. Still over SRB's budget by about 1,400 clocks a nonce: the five
 VALU a reduction and three a wide add look like the floor of this formulation.
 
+Correctness, checked on an RDNA 3 card: no RDNA 2 card was free, so a Salad RX
+7900 XTX (t9-qwf2amd-7900xtx-1, 12 Dec 05:47 UTC, commit 298cbd38) built gfx1100
+with RDNA 2's instruction text (`-DQH_W64=0 -DQH_NODL=1`, wave32, no delay lines)
+and ran `verify-core.js --exact 262144`:
+- QH_TAIL 4 + QH_HC 1 (RDNA 2's default): all five PASS; exact 16,416 hits, the
+  reference 16,416; 2^30 nonces, 0 wrong.
+- QH_TAIL 2 + QH_HC 0: all five PASS (16,419 of 16,419).
+- The shipped gfx1100 build, as control: all five PASS.
+Rates there (307 against the shipped 438-441 MH/s) say nothing about RDNA 2: wave32
+without delay lines is the wrong code for RDNA 3. What this does not cover is the
+gfx10 encoding itself; the code assembles for gfx1030-1032 with no spills. Box
+about $0.10.
+
 Tried and dropped: QH_LAST1 on RDNA 2 (20 bytes of scratch), QH_FX 74 (86 VGPRs,
 still 10 waves) and 66 (12 bytes of scratch).
 
