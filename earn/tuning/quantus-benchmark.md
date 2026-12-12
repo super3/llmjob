@@ -1353,4 +1353,4 @@ it means.
     op beside it reads three registers or is another such WIDE (free beside two-register adds). That is most of
     what the S block (859 vs 792 cycles) and partial rounds (333 vs 284) lose. A scheduler option that keeps such
     pairs apart (hv=1..3) cut the pairs by up to 60% but gained nothing in races (-0.4 to +0.2%).
-  - Boxes about $1.2.
+  - Boxes about $0.75 (four Salad boxes, 6.2 box-hours).
