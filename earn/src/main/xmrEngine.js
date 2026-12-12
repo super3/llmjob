@@ -88,7 +88,35 @@ class XmrEngine extends EventEmitter {
       kill: t.kill == null ? KILL_MS : t.kill,
     };
     this.running = false;
+    // Held off the CPU while the local LLM answers a prompt (hold). Kept across
+    // starts and worker restarts, unlike everything _reset clears.
+    this.held = false;
     this._reset();
+  }
+
+  // Pause hashing while the local LLM answers a prompt, and pick it up again
+  // after. llama-server needs the CPU too, even with every layer on the card:
+  // on a 12-vCPU R9700 box, 8 RandomX threads cut Qwen4's generation from
+  // ~111-121 to ~82 tok/s (pve1, 10 Dec 2026). The worker keeps its dataset,
+  // so a hold costs nothing to start or end. Works beside the pool's own pause
+  // (a job it can't mine): the worker hashes only when neither holds it.
+  // Returns whether the hold changed.
+  hold(on) {
+    on = !!on;
+    if (this.held === on) return false;
+    this.held = on;
+    if (this.child && !this.workerPaused) {
+      if (on) this._send(workerProto.pauseCommand());
+      else if (this.job) this._resumeWorker();
+    }
+    return true;
+  }
+
+  // Resume starts the job over from its start nonce, so the job goes first
+  // with a new one (worker.pauseCommand).
+  _resumeWorker() {
+    this._send(workerProto.jobCommand(this.job));
+    this._send(workerProto.resumeCommand());
   }
 
   _reset() {
@@ -268,6 +296,8 @@ class XmrEngine extends EventEmitter {
     // The pool won't send this job again. jobCommand gives it a new start
     // nonce, so the new worker doesn't find the old one's shares again.
     if (this.job) this._send(workerProto.jobCommand(this.job));
+    // A worker that starts during a prompt starts held.
+    if (this.held) this._send(workerProto.pauseCommand());
     return true;
   }
 
@@ -495,8 +525,8 @@ class XmrEngine extends EventEmitter {
         }
         this._send(workerProto.jobCommand(m));
         if (this.workerPaused) {
-          this._send(workerProto.resumeCommand());
           this.workerPaused = false;
+          if (!this.held) this._send(workerProto.resumeCommand());
         }
         break;
       case 'bad-job':
@@ -505,7 +535,7 @@ class XmrEngine extends EventEmitter {
         this._log('error', 'ignoring a job the CPU miner cannot mine' + (m.jobId ? ' (' + m.jobId + ')' : '') + ': ' + m.reason);
         this.job = null;
         if (!this.workerPaused && this.child) {
-          this._send(workerProto.pauseCommand());
+          if (!this.held) this._send(workerProto.pauseCommand());
           this.workerPaused = true;
         }
         break;

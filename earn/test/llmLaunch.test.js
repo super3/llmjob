@@ -73,8 +73,9 @@ describe('the engines for a model with its own llama.cpp build', () => {
     });
   });
 
-  it('gives any other model the default build, in the LLM folder', () => {
-    expect(llmEngine('/llm', jest.fn(), LLM.model)).toMatchObject({ dir: '/llm', serverDir: '/llm' });
+  it('gives a model that names no build the default one, in the LLM folder', () => {
+    const plain = Object.assign({}, LLM.model, { server: undefined });
+    expect(llmEngine('/llm', jest.fn(), plain)).toMatchObject({ dir: '/llm', serverDir: '/llm' });
   });
 });
 

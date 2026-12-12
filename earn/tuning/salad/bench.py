@@ -295,6 +295,14 @@ def parse(lines):
                 mm["samples"].append({"t": t, "th": th, "acc": s.group(4), "rej": s.group(5),
                                       "w": float(pw) if re.fullmatch(r"\d+(\.\d+)?", pw) else None})
                 out["phase"] = f"{name} {t}s"
+        elif body.startswith("retry "):
+            # "retry ozm: no rate in 300s, restarting it": bench.sh ran that leg again. Its samples so far are kept
+            # apart, and the figure comes from the second leg's.
+            r = re.match(r"retry (\w+): (.*)", body)
+            if r:
+                mm = out["miners"].setdefault(r.group(1), {"samples": []})
+                mm["retry"] = {"why": r.group(2), "first": mm["samples"]}
+                mm["samples"] = []
         elif body.startswith("exited "):
             # "exited srb t=15:" with nothing after it: SRBMiner 3.8.6 quit with no output (9 November).
             e = re.match(r"exited (\w+) t=(\d+):\s*(.*)", body)
@@ -834,7 +842,11 @@ class Bench:
                    "samples": {k: [[x["t"], x["th"]] for x in v.get("samples", [])]
                                for k, v in r["miners"].items()},
                    "means": {k: late_mean(v) for k, v in r["miners"].items()},
-                   "watts": {k: mean_watts(v) for k, v in r["miners"].items()}}
+                   "watts": {k: mean_watts(v) for k, v in r["miners"].items()},
+                   # A leg that showed no rate at all and ran again: the first leg's samples, and why.
+                   "retries": {k: {"why": v["retry"]["why"],
+                                   "first": [[x["t"], x["th"]] for x in v["retry"]["first"]]}
+                               for k, v in r["miners"].items() if v.get("retry")} or None}
             if res["ours"][0] is None and res["ours"][1] in ("didn't start", "no rate", "not run") and ours == 90:
                 res["ours"] = (None, "no build")
             if SET == "amd":
@@ -843,6 +855,10 @@ class Bench:
                     res["ours"] = (None, r["skipped"]["ours"])
                     # bench.sh left ours out of the order too, so SRBMiner went first.
                     res["order"] = ",".join(x for x in (res["order"] or "").split(",") if x and x != "ours") or None
+            for k in COMPETITORS:        # a retried leg that still showed no rate
+                if res[k][0] is None and k in (res["retries"] or {}):
+                    self.note(f"{self.st['machine'][:8]} ({r['card']['name']}): {NAMES[k]} showed no rate in its "
+                              "leg or in its retry")
             for k in COMPETITORS:        # a competitor the box left out, and why ("skip wild: no OpenCL")
                 if res[k][0] is None and r["skipped"].get(k):
                     res[k] = (None, r["skipped"][k])

@@ -92,6 +92,24 @@ const XMR = {
   coinUnits: 1e12,
 };
 
+// Quantus (QTC) on the GPU instead of Pearl: the CLI's --coin quantus, off by
+// default (main/quantusEngine.js). From HeroMiners'
+// https://quantus.herominers.com/api/stats on 2026-11-13: port 1155, 1% fee,
+// coinUnits 1e12, paid hourly from 0.11 QTC. Its API names 1e10 as the port's
+// difficulty, but that is only where a session starts: on 2026-11-19 the pool
+// moved it per session (vardiff) within a minute. Its servers are not Pearl's:
+// none in ca, tr, kr or au, so those take the nearest.
+// Kryptex's /qtc/api/v1/pool/info the same day: qtc-<region>.kryptex.network:7049,
+// a fixed difficulty of 18,253,611,008 and a 3% fee.
+const QUANTUS = {
+  port: 1155,
+  kryptexPort: 7049,
+  heroRegions: {
+    us: 'us', us2: 'us2', ca: 'us', br: 'br', de: 'de', fi: 'fi', fr: 'fr', tr: 'de', sg: 'sg', hk: 'hk', kr: 'jp', au: 'sg',
+  },
+  coinUnits: 1e12,
+};
+
 // Network economics used to estimate earnings. Mirrors the design mock.
 // LLMJob network page: where the app reports its live mining status so it shows
 // up on the public "who's mining now" board, and how often.
@@ -287,21 +305,21 @@ const LLM = {
   // builds one per tag (scripts/build-llama-cuda.sh) and attaches it to each
   // release as `asset`.
   servers: {
-    b12969: {
-      dir: 'vulkan-b12969',
+    b13146: {
+      dir: 'vulkan-b13146',
       serverUrl: {
-        win32: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-vulkan-x64.zip',
-        linux: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-ubuntu-vulkan-x64.tar.gz',
-        darwin: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-macos-arm64.tar.gz',
-        'darwin-x64': 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-macos-x64.tar.gz',
+        win32: 'https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-win-vulkan-x64.zip',
+        linux: 'https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-ubuntu-vulkan-x64.tar.gz',
+        darwin: 'https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-macos-arm64.tar.gz',
+        'darwin-x64': 'https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-macos-x64.tar.gz',
       },
       cudaServer: {
-        dir: 'cuda-b12969',
-        asset: 'llama-b12969-bin-ubuntu-cuda-12.8-x64.tar.gz',
+        dir: 'cuda-b13146',
+        asset: 'llama-b13146-bin-ubuntu-cuda-12.8-x64.tar.gz',
         win32: {
-          url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/llama-b12969-bin-win-cuda-13.5-x64.zip',
+          url: 'https://github.com/ggml-org/llama.cpp/releases/download/b13146/llama-b13146-bin-win-cuda-13.5-x64.zip',
           runtime: {
-            url: 'https://github.com/ggml-org/llama.cpp/releases/download/b12969/cudart-llama-bin-win-cuda-13.5-x64.zip',
+            url: 'https://github.com/ggml-org/llama.cpp/releases/download/b13146/cudart-llama-bin-win-cuda-13.5-x64.zip',
             file: 'cudart64_13.dll',
           },
         },
@@ -341,7 +359,7 @@ const LLM = {
     //   --cache-ram 0          no prompt cache in system RAM
     //   -lm none               no memory map for the weights. The n-gram table
     //                          (per_layer_token_embd, 10,986 MiB) is still
-    //                          mapped and read on demand: b12969's --lazy-mode
+    //                          mapped and read on demand: llama.cpp's --lazy-mode
     //                          auto does that for any tensor over 4 GiB, with
     //                          or without mmap, and it is never copied to the
     //                          card. It was `-lm mmap` until 8 Dec 2026. With
@@ -361,9 +379,9 @@ const LLM = {
     // All layers on one card, and the port, come from the shared arg list
     // (shared/llama.buildServerArgs), as for every model.
     //
-    // Qwen4 needs llama.cpp b12969 (3 Dec 2026, "model: qwen4", #33626). Every
-    // other model stays on b9902, so this tier brings its own llama-server
-    // (`server`, see LLM.servers).
+    // Qwen4 needs llama.cpp b12969 or later (3 Dec 2026, "model: qwen4",
+    // #33626). It runs on b13146 (10 Dec 2026), like every model since then
+    // (`server`, see LLM.servers): see the Gemma entry below for why.
     {
       key: 'qwen4-35b-a3b',
       name: 'Qwen4-35B-A3B-UD-IQ4_XS',
@@ -382,7 +400,7 @@ const LLM = {
           sha256: '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4',
         },
       ],
-      server: 'b12969',
+      server: 'b13146',
       // A reasoning model, like the tier below (see minCompletionTokens there).
       minCompletionTokens: 512,
       ctxSize: 131072,
@@ -424,6 +442,12 @@ const LLM = {
   model: {
     name: 'Gemma-4-E4B-it-Q4_K_M',
     file: 'gemma-4-E4B-it-Q4_K_M.gguf',
+    // The newest llama.cpp, as for Qwen4 (founder, 10 Dec 2026: the fastest
+    // LLM possible, AMD cards first). The default build (b9902, July) stays
+    // only for a model that names none. On an RX 9070-class R9700 under
+    // Linux, b13146 prefilled 5-20% faster than b12969 on new Mesa, with the
+    // same generation speed (pve1, 10 Dec 2026).
+    server: 'b13146',
     url: 'https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/gemma-4-E4B-it-Q4_K_M.gguf',
     // MEASURED, not estimated. On a 4090 running the shipped command line
     // (--n-gpu-layers 999 --ctx-size 6400 --split-mode none) llama-server holds
@@ -521,6 +545,13 @@ function feeShare(pool) {
 function xmrEndpointFor(region, pool) {
   if (poolId(pool) === 'kryptex') return 'xmr-' + liveRegion(pool, region) + '.kryptex.network:' + KRYPTEX.xmrPort;
   return (REGIONS[region] ? region : DEFAULTS.region) + '.monero.herominers.com:' + XMR.port;
+}
+
+// The Quantus pool host for a Pearl region, on the chosen pool, as
+// xmrEndpointFor does for Monero.
+function quantusEndpointFor(region, pool) {
+  if (poolId(pool) === 'kryptex') return 'qtc-' + liveRegion(pool, region) + '.kryptex.network:' + QUANTUS.kryptexPort;
+  return QUANTUS.heroRegions[migrateRegion(region)] + '.quantus.herominers.com:' + QUANTUS.port;
 }
 
 // Normalise a hand-supplied endpoint override into the bare `host:port` the
@@ -644,7 +675,7 @@ function regionLabel(region) {
 
 
 module.exports = {
-  REGIONS, KRYPTEX_REGIONS, LEGACY_REGIONS, DEFAULTS, POOLS, DEFAULT_POOL, KRYPTEX, MINER, XMR, NETWORK, ECON, ECON_API,
-  LLM, NODE, regionFor, endpointFor, xmrEndpointFor, poolId, liveRegion, feeShare, normalizeEndpoint,
+  REGIONS, KRYPTEX_REGIONS, LEGACY_REGIONS, DEFAULTS, POOLS, DEFAULT_POOL, KRYPTEX, MINER, XMR, QUANTUS, NETWORK, ECON, ECON_API,
+  LLM, NODE, regionFor, endpointFor, xmrEndpointFor, quantusEndpointFor, poolId, liveRegion, feeShare, normalizeEndpoint,
   resolveEndpoint, splitEndpoint, parseEndpoint, wireEndpoint, hostPort, regionLabel, migrateRegion,
 };
