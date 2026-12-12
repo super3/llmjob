@@ -77,6 +77,12 @@ TESTS = [
     ('a2_s', 'a2', 's'), ('a2_e', 'a2', 'e'), ('w2a2_s', 'w a2 a2', 's'), ('w2a2_e', 'w a2 a2', 'e'),
     ('wa2mx_s', 'w a2 a2 mx0', 's'), ('wa2mx_e', 'w a2 a2 mx0', 'e'),
     ('ld', 'ld', 'g'), ('ld_a2', 'ld a2', 'g'), ('ld_3a2', 'ld a2 a2 a2', 'g'), ('ld_mx0', 'ld mx0', 'g'),
+    # chain by chain (12 Dec, RTX 20/30): does an addend WIDE cost less when the op after it reads one register?
+    ('wa_a3_c', 'wa a3', 'c'), ('w_a3_c', 'w a3', 'c'), ('wa_a1_c', 'wa a1', 'c'), ('w_a1_c', 'w a1', 'c'),
+    ('wa_a2xi_a3_c', 'wa a2xi a3', 'c'), ('wa_a3_a2xi_c', 'wa a3 a2xi', 'c'), ('w_a2xi_a3_c', 'w a2xi a3', 'c'),
+    ('wa_mx0_a3_c', 'wa mx0 a3', 'c'), ('wa_a3_mx0_c', 'wa a3 mx0', 'c'), ('w_mx0_a3_c', 'w mx0 a3', 'c'),
+    ('wa_a2xi_2a3_c', 'wa a2xi a3 a3', 'c'), ('wa_2a3_a2xi_c', 'wa a3 a3 a2xi', 'c'), ('w_a2xi_2a3_c', 'w a2xi a3 a3', 'c'),
+    ('wa_a2_c', 'wa a2', 'c'), ('w_a2_c', 'w a2', 'c'), ('wai_a3_c', 'wai a3', 'c'), ('wi_a3_c', 'wi a3', 'c'),
 ]
 
 
