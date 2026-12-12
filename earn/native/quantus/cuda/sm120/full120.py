@@ -568,6 +568,22 @@ def enc_imadx(t):
     return lo, hi
 
 
+def enc_imadx2(t):
+    """mx=1: full75.py's imx adds kept on the multiplier as IMAD.X d, a, 0x1, c, [!]P or IMAD.X d, RZ, RZ, c, [!]P.
+    enc_imadx's fields, with the immediate form's opcode 0x824 (b at 32..63), as IADD and IMAD.WIDE take theirs."""
+    m = re.fullmatch(r"IMAD\.X R(\d+), (R\d+|RZ), (0x[0-9a-f]+|RZ), (R\d+|RZ), (!?)P([0-6T])", t)
+    assert m, t
+    reg = lambda s: 255 if s == "RZ" else int(s[1:])
+    ci = 7 if m[6] == "T" else int(m[6])
+    if m[3] == "RZ":
+        lo = 0x224 | 255 << 32
+    else:
+        lo = 0x824 | int(m[3], 16) << 32
+    lo |= 7 << 12 | int(m[1]) << 16 | reg(m[2]) << 24
+    hi = reg(m[4]) | 0x600 | 7 << 17 | ci << 23 | (1 << 26 if m[5] else 0)
+    return lo, hi
+
+
 def enc_imad(t):
     """IMAD / IMAD.HI.U32 words for sm_120 (CUDA 13's own: opcode 0x224 with bit 73, 0x227; c at 64)."""
     m = re.fullmatch(r"(IMAD|IMAD\.HI\.U32) R(\d+), R(\d+), R(\d+), (R\d+|RZ)", t)
@@ -758,7 +774,7 @@ def reuse2(code, idx, stalls, T):
     import collections
     import reuse75
     for x in code:
-        if x[0].startswith("IMAD.X "):
+        if x[0].startswith("IMAD.X ") and not OPT.get("mx", 0):
             y = to_iadd4(x[0])
             if y is not None:
                 x[0] = from_iadd4(y)
@@ -989,8 +1005,19 @@ def run(cubin, out, **opt):
         n2 = 0
         for x in code:
             if OPT.get("sp", 0) or OPT.get("i4", 0):
+                if OPT.get("mx", 0) and x[0].startswith("IMAD.X "):
+                    continue        # mx=1: the add stays on the multiplier (enc_imadx2)
                 y = to_iadd4(x[0])
                 if y is None:
+                    continue
+                # mxa=mask (with mx=1): an IADD.X with no carry out and two plain sources as IMAD.X d, a, 0x1, b, P
+                # on the multiplier, in the blocks of the mask (1 S, 2 E, 4 the partial rounds, 8 the rest)
+                mm = re.fullmatch(r"IADD\.X (R\d+), (R\d+|RZ), (R\d+|RZ), (!?P[0-6T])", y)
+                bm = {"S": 1, "E": 2, "P": 4}.get(x[2][0], 8)
+                if mm and OPT.get("mx", 0) and OPT.get("mxa", 0) & bm:
+                    d, a, bb, ci = mm.groups()
+                    x[0] = "IMAD.X %s, %s, %s, %s, %s" % ((d, a, "0x1", bb, ci) if a != "RZ" else (d, "RZ", "RZ", bb, ci))
+                    n2 += 1
                     continue
                 x[0] = y
                 n2 += 1
@@ -1020,6 +1047,8 @@ def run(cubin, out, **opt):
                 special[a] = x
             elif x.startswith("MOV "):
                 lo, hi = mov_words(x, T)
+            elif x.startswith("IMAD.X ") and OPT.get("mx", 0):
+                lo, hi = enc_imadx2(x)
             elif x.startswith("IMAD.X ") and OPT.get("xc", 0):
                 lo, hi = enc_imadx(x)
             elif x.startswith(("IMAD R", "IMAD.HI.U32 ")) and OPT.get("hl", 0):
