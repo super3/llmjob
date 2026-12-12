@@ -88,3 +88,11 @@ V13.3.73 ea4628d70a8ab7d533e0eeaa2fc2af6eba732cc2142bf0d63e873027a2d24f2b RTX 50
 # (+2.1%) and 334.62 / 334.63 / 334.54 against 329.12 / 328.41 / 328.34 (+1.8%).
 V13.3.73 ce395f45ca3b5aba7abaa4647c524cad65c21be115dfab08f643523ead16d96b RTX 50 (Linux), 29 Nov
 V13.3.73 0a2af03a4fd657c99ae4149889a4bc4fd96ee306ecf00950373e53b74b4108d2 RTX 50 (Windows, same code), 29 Nov
+# Workflow 2, 12 Dec 2026: mx:1, mxa:15, sbatch:4 and limit:26 too (adds with one carry in and no carry out kept on the
+# multiplier as IMAD.X; four S-boxes scheduled together; the scheduler's register cap at 26), code alone
+# 9d322416f6daade6. qbox CUDA 13 cubins (QUANTUS_CUDA_CUBIN_FILE) on an RTX 5070 and an RTX 5060 Ti (Salad
+# t9-qwf250-5070-1, t9-qwf250-5060ti-1): startup check passed in a separate process, verify-core all five PASS
+# (564.53 and 415.70 MH/s); against the kernel above, same card, 30 s legs in turn: 565.85 / 565.85 against
+# 557.72 / 557.82 MH/s (+1.44%, twin 0.02%) and 415.41 / 415.41 against 409.53 / 409.50 (+1.44%, twin 0.01%).
+V13.3.73 26dbf61f3d9f776205af0bc66c1362bbefb2c64fb373a7357368f9d2b879e2bf RTX 50 (Linux), 12 Dec
+V13.3.73 e13f9e3ac0cc039982d647ec7848f2ffd29fa82c186f66f0d7031b6c0f42344a RTX 50 (Windows, same code), 12 Dec

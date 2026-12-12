@@ -20,6 +20,9 @@ needs done differently:
 
 On an RTX 50 a nonce's time is its instruction count, an IMAD.WIDE counting about 3.5 and anything else 1
 (quantus-ledger.md, 28 Nov), so the options that move work to the multiplier pipe (imx, anch, sq2) stay off.
+mx and mxa (12 Dec) are the exception: an add with one carry in and no carry out written as IMAD.X in place of IADD.X,
+so the count stays; with sbatch=4 and limit=26 that ran 1.4% faster a clock on an RTX 5070 and an RTX 5060 Ti.
+RTX 40's reuse pass (reuse=2, swap=N, reuse2 below) lost 0.1-1.3% on both: the cache does not pay here.
 Latencies: ptxas's own shortest distances in sm_120 code are 4 (add to add), 3 (WIDE to add), 5 (add to WIDE),
 4 (WIDE to WIDE), 6 after a three-input add; lat=6 keeps every one of them, and with six warps a scheduler a
 longer wait costs nothing.

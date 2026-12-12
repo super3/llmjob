@@ -88,7 +88,11 @@ HAND = {"sm_75": "imx=47 dmx=1 sq2=1 sum2=1 kf=1 ylast=1 kt=1 dl=1 ybit=3 bank=1
 # Since 29 Nov 2026 also imx:12 (the layer's folds and counts, IMAD.X on Ada, as IADD.X) and sq3 (full rounds' S-box
 # outputs handed to the layer as three words, the fold's corrections made there): fewer carry inputs, which is what
 # the adds' ALU time tracks on sm_120.
-HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1+i3:1+i4:1+reuse:1+imx:12+sq3:1"
+# Since 12 Dec 2026 (Workflow 2) also mx and mxa (the adds with one carry in and no carry out stay on the multiplier as
+# IMAD.X: full75.py's imx adds and the other two-source IADD.X), sbatch:4 (four S-boxes scheduled together) and
+# limit:26 (the scheduler's register cap): same instructions, another order and pipe. +1.4% a clock on an RTX 5070
+# and an RTX 5060 Ti (quantus-benchmark.md). RTX 40's reuse pass (reuse:2, swap) lost 0.1-1.3% here and stays off.
+HAND120 = "dmx:1+sum2:1+bank:1+nsq:1+nmul:1+xpa:1+kf:1+kt:1+i2:1+i3:1+i4:1+reuse:1+imx:12+sq3:1+mx:1+mxa:15+sbatch:4+limit:26"
 ARCHS = {"sm_75": (FLAGS_SM75, "RTX 20"), "sm_86": (FLAGS, "RTX 30"), "sm_89": (FLAGS_SM89, "RTX 40"), "sm_120": (FLAGS_SM120, "RTX 50")}
 
 
