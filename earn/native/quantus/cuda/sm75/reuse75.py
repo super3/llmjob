@@ -22,6 +22,7 @@ import sass
 
 OBJ = [0]          # sobj: 0 read cycles then reads, 1 reads then cycles, 2 the two summed (cycles twice)
 FIXRZ = [False]    # sm_120 (full120.py): RZ stays in its slot, so a two-source add still becomes an IADD
+RAND = [None]      # a probe (full120.py srand=N): random slot orders, seed N, after the search
 MASK = [None]      # sm_120: per instruction, the slots a flag may be set on (bit k for slot k); None: all
 SKIP = ('LDC', 'ULDC', 'UMOV', 'UIADD3', 'ISETP')
 REG = re.compile(r'[-~]?(R\d+|RZ)$')
@@ -173,6 +174,8 @@ def window_score(ins, sl, lo, hi, gaps, starts, n, w, gmax, nobc):
         return r, c
     if OBJ[0] == 2:
         return 2 * c + r, 0
+    if OBJ[0] == 3:       # a probe: the slot orders the model calls worst
+        return -c, -r
     return c, r
 
 
@@ -239,7 +242,7 @@ def swap(code, idx, gaps, weight, ok, rounds=1, nobc=None, sneg=0):
                     sl[j] = ins[j].slots(ins[j].perms[bj])
         if not changed:
             break
-    seed = os.environ.get('REUSE75_RAND')     # experiments: random slot orders where weight is set
+    seed = RAND[0] or os.environ.get('REUSE75_RAND')     # experiments: random slot orders where weight is set
     if seed:
         import random
         rnd = random.Random(int(seed))

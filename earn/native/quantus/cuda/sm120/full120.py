@@ -786,6 +786,7 @@ def reuse2(code, idx, stalls, T):
     mult = collections.Counter(F.PATH)
     reuse75.FIXRZ[0] = True
     reuse75.MASK[0] = [allowed(x[0]) for x in code]
+    reuse75.RAND[0] = OPT.get("srand", 0) or None
     try:
         if OPT["swap"]:
             sel = lambda b: OPT["swapb"] >> {"S": 0, "P": 1, "E": 2}.get(b[0], 3) & 1
@@ -796,9 +797,14 @@ def reuse2(code, idx, stalls, T):
                 x[0] = y[0]
             F.STATS["swapped"], F.STATS["read_cost"] = nsw, tot
         m = reuse75.MASK[0]
-        rbits = [b & m[i] for i, b in enumerate(F.reuse_bits2(code, idx, gaps, nobc))]
+        if OPT.get("rkeep", 0):
+            # a probe: the slot orders above with reuse=1's flags, to time the orders alone
+            rbits = [b & 3 if x[0].startswith(("IADD3", "IMAD.WIDE")) else 0
+                     for b, x in zip(F.reuse_bits(code, idx), code)]
+        else:
+            rbits = [b & m[i] for i, b in enumerate(F.reuse_bits2(code, idx, gaps, nobc))]
     finally:
-        reuse75.FIXRZ[0], reuse75.MASK[0] = False, None
+        reuse75.FIXRZ[0], reuse75.MASK[0], reuse75.RAND[0] = False, None, None
     F.STATS["reuse_flags"] = sum(bin(b).count("1") for b in rbits)
     F.STATS["reuse_hits"] = sum(bin(b).count("1") * mult[code[i][2]] for i, b in enumerate(rbits))
     return rbits
