@@ -268,3 +268,130 @@ legs swung 280 to 428 TH/s on the 4090, so share counts were only a check.
 - On Salad a 4090 at low priority ($0.253/hr) needs about 1.28 times Pearl-only to clear the watcher's 5% margin,
   so at these prices the swap does not bring rented 4090s back. On an owned card it adds $1.0 to $1.3 a day on a
   4090 and $0.1 to $0.2 on a 5070 Ti.
+
+## Full race on #339, 11 Dec
+
+Ours is #339 at ff3db27f, which mines NEB 1.1.0's combined ticket (Kepler slot 0, TESS slot 1). Rivals are
+SRBMiner-MULTI 3.9.5 (MD5 7ba8e96d371eb6a741fd039b34f68b50) and PeakMiner 2.22.5. Every row races SRBMiner 3.9.5.
+Run from 19:00 on 11 Dec to 03:20 UTC on 12 Dec, on Salad (org llmjob2, slot 8) and, until the founder stopped it, a
+few Vast PCs.
+
+Method:
+
+- `nbox.sh` stage `race3` on each PC: 2 rounds of ours, PeakMiner and SRBMiner, 240 s each, the order reversed in the
+  second round. AMD runs ours and SRBMiner only (PeakMiner has no AMD build).
+- Each figure is the miner's own displayed rate: ours from its status line, SRBMiner from its API, PeakMiner from its
+  log. One combined NEB rate per miner, in MH/s. A leg counts only if at least half its samples are above zero.
+- At least 2 PCs per card. One row per PC: the first good race on each machine.
+- Vast PCs drawing under 75% of the card's stock power during our legs are left out: a 3080 at 66%, a 3060 Ti at 65%,
+  a 4070 Ti at 63%, a 4070 Super at 59% and a 4060 Ti at 73%.
+- The pool's Kepler model changes every few blocks and the live-row count moves every miner's rate. Normal models had
+  4,000 to 4,900 live rows, light ones (after 00:18 UTC) 3,600 to 3,900, and heavy ones (00:09 to 00:18 UTC) 6,584
+  to 6,672. Every leg is labelled with the models it ran on, from our own log lines on each PC plus a pool watcher on
+  rig01. "Ours / SRB" compares the two only on the same kind of model. One 3060 Ti had ours only on heavy models and
+  SRBMiner only on light ones, so it is not scored.
+- SRBMiner needs `wget` or it quits at once ("Devfee related operations were blocked"). The AMD image has none, so
+  AMD boxes install it first.
+
+Results (MH/s):
+
+| Series | PCs | Median ours / SRB | Range |
+|---|---:|---:|---|
+| RTX 20 | 13 | 79.6% | 71.2% to 85.6% |
+| RTX 30 | 15 scored | 75.6% | 68.5% to 77.3% |
+| RTX 40 | 18 | 74.8% | 65.9% to 90.8% |
+| RTX 50 | 12 | 56.9% | 48.1% to 68.3% |
+| AMD (9070 XT, 7900 XTX, 7900 XT) | 6 | 90.3% | 73.4% to 98.4% |
+
+No card beats SRBMiner 3.9.5. Ours beats PeakMiner 2.22.5 on every NVIDIA PC, by 2.5 to 10 times.
+
+Findings:
+
+- RTX 50 is the weakest series: 48% to 68% of SRBMiner, against 66% to 91% on RTX 20, 30 and 40.
+- Heavy models: ours only evaluates attempts with 2 or fewer live rows in each slot (plus a triple table). On the
+  6,600-row models that is about 0.22% of attempts, and ours fell to 18 to 56 MH/s on a 3080, 4070, 4070 Ti, 4080
+  and 4090, about 2% to 4% of what SRBMiner did on the next light model. Those legs are not scored here (no SRBMiner
+  leg on a heavy model to match them), but a heavy model for minutes costs us nearly all of that time.
+- SRBMiner 3.9.5 does not mine NEB on the RX 7800 XT or RX 9060 XT. It prints "Algorithm 'neb' not supported on GPU0"
+  and "No suitable GPU devices found", then exits, with wget installed (read on one PC of each). It gave no rate on
+  any of the 4 PCs of either card. Those rows show ours alone.
+- Not raced: RX 6600 and RX 6800 (on Chedr's rig, not Salad) and Intel Arc (none on Salad).
+
+Spend: about $6.3 on Salad and $1.58 on Vast.
+
+| Series | Card | PC | Ours #339 | SRBMiner 3.9.5 | PeakMiner 2.22.5 | Ours / SRB | Pool Kepler model |
+|---|---|---|---:|---:|---:|---:|---|
+| RTX 20 | RTX 2080 Ti | Salad 62b717b6 | 215.4 | 251.5 | 56.8 | 85.6% | normal (4,417, 4,426, 4,448, 4,451, 4,459, 4,463, 4,471 live) |
+| RTX 20 | RTX 2080 Ti | Salad abbc31ce | 257.0 | 325.4 | 68.8 | 79.0% | normal (4,366, 4,417, 4,418, 4,426, 4,451, 4,459 live) |
+| RTX 20 | RTX 2080 | Salad 1265a850 | 208.9 | 293.4 | 33.5 | 71.2% | normal (4,366, 4,417, 4,418, 4,426, 4,451, 4,459, 4,463 live) |
+| RTX 20 | RTX 2080 | Salad 2e2b6266 | 192.4 | 268.6 | 29.0 | 71.6% | normal (4,366, 4,417, 4,418 live) |
+| RTX 20 | RTX 2070 Super | Salad 5a73a8b9 | 164.8 | 224.4 | 27.5 | 73.4% | normal (4,366, 4,417, 4,418, 4,426, 4,451 live) |
+| RTX 20 | RTX 2070 Super | Salad dd8264d1 | 196.3 | 252.7 | 29.4 | 77.7% | normal (4,265, 4,267, 4,277, 4,293, 4,300, 4,302, 4,357, 4,363, 4,365, 4,366, 4,370 live) |
+| RTX 20 | RTX 2070 | Salad 70ce62f9 | 163.9 | 205.9 | 25.8 | 79.6% | normal (4,265, 4,267, 4,277, 4,293, 4,300, 4,356, 4,357, 4,363, 4,365, 4,366, 4,370 live) |
+| RTX 20 | RTX 2070 | Salad 701abaca | 194.2 | 230.3 | 19.5 | 84.3% | normal (4,118, 4,193, 4,199, 4,200, 4,202, 4,221 live) |
+| RTX 20 | RTX 2060 Super | Salad ac4e4d8c | 150.7 | 187.9 | 23.1 | 80.2% | normal (4,366, 4,417, 4,426, 4,451 live) |
+| RTX 20 | RTX 2060 Super | Salad c930f803 | 294.0 | 350.6 | 26.5 | 83.8% | light (3,627, 3,634, 3,635, 3,759, 3,866 live) |
+| RTX 20 | RTX 2060, 6 GB | Salad 008fc84a | 146.8 | 194.4 | 22.3 | 75.5% | normal (4,366, 4,417, 4,418, 4,426, 4,451 live) |
+| RTX 20 | RTX 2060, 6 GB | Salad 6a263139 | 150.6 | 188.7 | 21.1 | 79.9% | normal (4,265, 4,267, 4,277, 4,293, 4,300, 4,357 live) |
+| RTX 20 | RTX 2060, 6 GB | Salad f15ad67e | 147.7 | 182.4 | 20.6 | 81.0% | normal (4,265, 4,267, 4,277, 4,293, 4,300, 4,356, 4,357, 4,363, 4,365, 4,366, 4,370 live) |
+| RTX 30 | RTX 3090 Ti | Salad 2ddb782a | 512.9 | 712.6 | 132.1 | 72.0% | normal (4,366 live) |
+| RTX 30 | RTX 3090 Ti | Salad e2c5c902 | 424.3 | 585.7 | 108.1 | 72.4% | normal (4,366, 4,370 live) |
+| RTX 30 | RTX 3090 | Salad 3ca56016 | 422.1 | 555.5 | 102.5 | 76.0% | normal (4,265, 4,267, 4,277, 4,293, 4,296, 4,297, 4,300, 4,302, 4,356, 4,357, 4,363, 4,365, 4,370 live) |
+| RTX 30 | RTX 3090 | Salad 80199d0c | 444.6 | 583.4 | 99.8 | 76.2% | normal (4,265, 4,267, 4,277, 4,289, 4,293, 4,296, 4,297, 4,300, 4,302, 4,308, 4,356, 4,357, 4,363, 4,365, 4,370 live) |
+| RTX 30 | RTX 3080 Ti | Salad 0320fa1e | 416.6 | 592.3 | 102.6 | 70.3% | normal (4,265, 4,267, 4,277, 4,357, 4,363 live) |
+| RTX 30 | RTX 3080 Ti | Salad 54599701 | 443.2 | 618.9 | 115.3 | 71.6% | normal (4,265, 4,267, 4,277, 4,289, 4,293, 4,296, 4,297, 4,300, 4,302, 4,308, 4,309, 4,356, 4,357, 4,363, 4,365 live) |
+| RTX 30 | RTX 3080 | Vast v154958 | 318.1 | 445.1 | 86.8 | 71.5% | normal (4,289, 4,308, 4,309, 4,508, 4,599, 4,607 live) |
+| RTX 30 | RTX 3080 | Salad a57bb0db | 641.4 | 833.9 | 91.4 | 76.9% | light (3,627, 3,634, 3,759 live) |
+| RTX 30 | RTX 3070 Ti | Vast v151056 | 266.6 | 352.5 | 71.8 | 75.6% | normal (4,289, 4,308, 4,309, 4,508, 4,599, 4,607 live) |
+| RTX 30 | RTX 3070 Ti | Vast v160155 | 235.4 | 306.9 | 64.7 | 76.7% | normal (4,289, 4,309, 4,508, 4,599, 4,607 live) |
+| RTX 30 | RTX 3070 | Vast v141176 | 216.2 | 284.3 | 56.2 | 76.0% | normal (4,289, 4,309, 4,508, 4,599, 4,607 live) |
+| RTX 30 | RTX 3070 | Vast v147428 | 238.9 | 320.9 | 62.0 | 74.5% | normal (4,289, 4,308, 4,309, 4,508, 4,599, 4,607 live) |
+| RTX 30 | RTX 3060 Ti | Salad 18ddc250 | 114.1 | 132.5 | — | — | not scored: ours ran only on heavy models, SRBMiner only on light models |
+| RTX 30 | RTX 3060 Ti | Salad cdd9dfca | 241.7 | 353.0 | 51.4 | 68.5% | normal (4,118, 4,199, 4,200, 4,202, 4,221, 4,400, 4,409 live) |
+| RTX 30 | RTX 3060, 12 GB | Vast v147457 | 123.0 | 161.1 | 28.9 | 76.3% | normal (4,531, 4,545, 4,550, 4,559, 4,611, 4,625, 4,642, 4,646, 4,657 live) |
+| RTX 30 | RTX 3060, 12 GB | Salad 11e5a24d | 310.8 | 401.9 | 33.9 | 77.3% | light (3,627, 3,634, 3,759 live) |
+| RTX 40 | RTX 4090 | Vast v70981 | 852.2 | 1,106 | 207.8 | 77.0% | normal (4,289, 4,308, 4,309, 4,508, 4,599 live) |
+| RTX 40 | RTX 4090 | Salad 56a859ab | 1,677 | 2,545 | 256.7 | 65.9% | light (3,634, 3,635, 3,759 live) |
+| RTX 40 | RTX 4080 Super | Vast v138449 | 454.1 | 581.0 | 143.5 | 78.2% | normal (4,625, 4,642, 4,646, 4,657, 4,734, 4,738 live) |
+| RTX 40 | RTX 4080 Super | Salad 7e75f514 | 1,190 | 1,654 | 175.0 | 71.9% | light (3,627, 3,634, 3,635, 3,759 live) |
+| RTX 40 | RTX 4080 | Vast v160077 | 463.3 | 608.4 | 149.2 | 76.2% | normal (4,625, 4,642, 4,646, 4,657, 4,738 live) |
+| RTX 40 | RTX 4080 | Vast v160136 | 458.0 | 617.2 | 156.8 | 74.2% | normal (4,625, 4,642, 4,646, 4,657, 4,734, 4,738 live) |
+| RTX 40 | RTX 4070 Ti Super | Vast v43741 | 396.2 | 513.8 | 122.0 | 77.1% | normal (4,625, 4,642, 4,646, 4,657, 4,738 live) |
+| RTX 40 | RTX 4070 Ti Super | Salad 8af112ba | 997.6 | 1,333 | 137.7 | 74.8% | light (3,627, 3,634, 3,635, 3,759 live) |
+| RTX 40 | RTX 4070 Ti | Salad 0c078639 | 598.0 | 853.0 | 122.3 | 70.1% | normal (4,118, 4,193, 4,199, 4,200, 4,202, 4,221, 4,409 live) |
+| RTX 40 | RTX 4070 Ti | Salad ba9b81e8 | 552.0 | 830.2 | 129.7 | 66.5% | normal (4,118, 4,199, 4,200, 4,202, 4,221, 4,400, 4,409 live) |
+| RTX 40 | RTX 4070 Super | Salad 9fad7f54 | 822.7 | 1,101 | 139.3 | 74.7% | light (3,627, 3,634, 3,635, 3,759 live) |
+| RTX 40 | RTX 4070 Super | Salad f9cd52a9 | 308.1 | 433.5 | 43.3 | 71.1% | normal (4,118, 4,199, 4,200, 4,202, 4,221, 4,400, 4,409 live) |
+| RTX 40 | RTX 4070 | Vast v160127 | 315.8 | 411.0 | 84.3 | 76.8% | normal (4,228, 4,487, 4,531, 4,540, 4,545, 4,550, 4,559, 4,611, 4,625 live) |
+| RTX 40 | RTX 4070 | Salad cacc3908 | 436.2 | 610.2 | 87.2 | 71.5% | normal (4,118, 4,199, 4,200, 4,202, 4,221, 4,409 live) |
+| RTX 40 | RTX 4060 Ti, 16 GB | Vast v159391 | 259.8 | 286.2 | 57.2 | 90.8% | normal (4,062, 4,093, 4,228, 4,487, 4,505, 4,531, 4,540, 4,545, 4,550, 4,559, 4,611, 4,625 live) |
+| RTX 40 | RTX 4060 Ti, 16 GB | Salad 19f456b0 | 337.2 | 444.4 | 67.6 | 75.9% | normal (4,118, 4,199, 4,200, 4,202, 4,221, 4,409 live) |
+| RTX 40 | RTX 4060 | Vast v68387 | 194.1 | 231.1 | 45.3 | 84.0% | normal (4,062, 4,093, 4,228, 4,487, 4,531, 4,540, 4,545, 4,550, 4,559, 4,611 live) |
+| RTX 40 | RTX 4060 | Salad 50873550 | 233.9 | 313.6 | 50.3 | 74.6% | normal (4,118, 4,199, 4,200, 4,202, 4,221, 4,409 live) |
+| RTX 50 | RTX 5090 | Vast v158156 | 1,297 | 2,158 | 262.9 | 60.1% | normal (4,062, 4,093, 4,154, 4,228 live) |
+| RTX 50 | RTX 5090 | Salad 05621bde | 1,541 | 2,291 | 348.0 | 67.3% | normal (4,118, 4,199, 4,200, 4,202, 4,221, 4,409 live) |
+| RTX 50 | RTX 5080 | Salad a6c34453 | 653.9 | 1,050 | 199.1 | 62.3% | normal (4,118, 4,199, 4,200, 4,202, 4,221, 4,400, 4,409 live) |
+| RTX 50 | RTX 5080 | Salad d9bdcb7c | 747.9 | 1,377 | 200.2 | 54.3% | normal (4,014, 4,043, 4,183, 4,295, 4,407 live) |
+| RTX 50 | RTX 5070 Ti | Salad 62b1d37e | 562.0 | 966.1 | 175.2 | 58.2% | normal (4,014, 4,043, 4,295, 4,400, 4,407 live) |
+| RTX 50 | RTX 5070 Ti | Salad 64a82c61 | 633.6 | 1,127 | 170.9 | 56.2% | normal (4,014, 4,043, 4,183, 4,295, 4,407 live) |
+| RTX 50 | RTX 5070 | Salad 1ca711fc | 386.4 | 803.7 | 128.1 | 48.1% | normal (4,014, 4,043, 4,183, 4,295, 4,407 live) |
+| RTX 50 | RTX 5070 | Salad eb4656db | 440.6 | 784.6 | 117.7 | 56.1% | normal (4,014, 4,043, 4,183, 4,295, 4,407 live) |
+| RTX 50 | RTX 5060 Ti, 16 GB | Salad 1b4fea1a | 241.9 | 497.5 | 97.4 | 48.6% | normal (4,014, 4,043, 4,295, 4,400, 4,407 live) |
+| RTX 50 | RTX 5060 Ti, 16 GB | Salad 75ac4d3f | 325.4 | 476.1 | 96.7 | 68.3% | normal (4,014, 4,043, 4,183, 4,200, 4,295, 4,407 live) |
+| RTX 50 | RTX 5060 | Salad c22bf005 | 253.2 | 444.0 | 82.1 | 57.0% | normal (4,043, 4,295, 4,407 live) |
+| RTX 50 | RTX 5060 | Salad 1ae46a69 | 251.6 | 443.8 | 73.0 | 56.7% | normal (4,014, 4,043, 4,183, 4,295, 4,407 live) |
+| AMD | RX 9070 XT, 16 GB | Salad 4fffebff | 235.0 | 320.2 | — | 73.4% | normal (4,584, 4,868 live) |
+| AMD | RX 9070 XT, 16 GB | Salad 3bb0299d | 262.4 | 266.8 | — | 98.4% | normal (4,584, 4,867, 4,868 live) |
+| AMD | RX 9060 XT, 16 GB | Salad 52f8fdf7 | 129.5 | no NEB | — | — | SRBMiner has no NEB on this card |
+| AMD | RX 9060 XT, 16 GB | Salad 1e4b6d96 | 141.3 | no NEB | — | — | SRBMiner has no NEB on this card |
+| AMD | RX 9060 XT, 16 GB | Salad 227a7de9 | 129.9 | no NEB | — | — | SRBMiner has no NEB on this card |
+| AMD | RX 9060 XT, 16 GB | Salad aa3abc55 | 153.4 | no NEB | — | — | SRBMiner has no NEB on this card |
+| AMD | RX 7900 XTX, 24 GB | Salad d4f90f10 | 335.8 | 379.6 | — | 88.4% | normal (4,584, 4,868 live) |
+| AMD | RX 7900 XTX, 24 GB | Salad 2cb2ca26 | 339.5 | 370.3 | — | 91.7% | normal (4,584, 4,867, 4,868 live) |
+| AMD | RX 7900 XT, 20 GB | Salad 8433b410 | 297.1 | 328.7 | — | 90.4% | normal (4,584, 4,868 live) |
+| AMD | RX 7900 XT, 20 GB | Salad e6d94f95 | 265.6 | 294.4 | — | 90.2% | normal (4,584, 4,867, 4,868 live) |
+| AMD | RX 7800 XT, 16 GB | Salad 59ce3c28 | 210.5 | no NEB | — | — | SRBMiner has no NEB on this card |
+| AMD | RX 7800 XT, 16 GB | Salad ef5e7838 | 240.7 | no NEB | — | — | SRBMiner has no NEB on this card |
+| AMD | RX 7800 XT, 16 GB | Salad 3ec01368 | 164.6 | no NEB | — | — | SRBMiner has no NEB on this card |
+| AMD | RX 7800 XT, 16 GB | Salad 770b1eff | 205.8 | no NEB | — | — | SRBMiner has no NEB on this card |
+
