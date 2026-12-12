@@ -9,6 +9,8 @@
 //
 // The models are vectors/model-kepler-14038.hex and model-tess-14037.hex: what neb.rabidmining.com sent for
 // blocks 14038 (the Kepler dataset) and 14037 (TESS) on 28 Nov 2026. One line each:
+// --kepler FILE and --tess FILE take other models, a path or a name in vectors/ (model-kepler-heavy-syn.hex is a
+// Kepler model with half its samples live, like the pool's of 00:00-00:18 UTC on 12 Dec 2026).
 //   bench <label> kepler: 18.90 G/s screened · 796.1 MH/s evaluated (4.14%) · model 1368 ms
 // and with --triples a second line each, after the triple table:
 //   bench <label> tess+3: ... · triples 1602 rows, 21968 MB in 2100 ms (326 M entries/s)
@@ -25,7 +27,7 @@ function arg(name, fallback) {
   return i > 0 && i + 1 < process.argv.length ? process.argv[i + 1] : fallback;
 }
 
-const MODELS = [['kepler', 0, 'model-kepler-14038.hex'], ['tess', 1, 'model-tess-14037.hex']];
+const MODELS = [['kepler', 0, arg('--kepler', 'model-kepler-14038.hex')], ['tess', 1, arg('--tess', 'model-tess-14037.hex')]];
 const COUNT = 2 ** 30;
 const NEVER = Buffer.alloc(32);
 
@@ -63,7 +65,7 @@ async function main() {
   try {
     datasets.forEach((ds, slot) => core.setDataset(slot, ds.arch, ds.values, ds.labels));
     for (const [name, slot, file] of MODELS) {
-      const packed = Buffer.from(fs.readFileSync(path.join(__dirname, '..', 'vectors', file), 'utf8').trim(), 'hex');
+      const packed = Buffer.from(fs.readFileSync(path.resolve(path.join(__dirname, '..', 'vectors'), file), 'utf8').trim(), 'hex');
       const w = nh.modelFromPacked(datasets[slot].arch, packed).w;
       const weights = Buffer.from(w.buffer, w.byteOffset, w.length);
       const info = await core.setModel(slot, weights);
