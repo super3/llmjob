@@ -81,10 +81,11 @@ hits that are not hits.
 | `cuda/build.sh`, `cuda/build.ps1`, `amd/build.sh` | The builds: NVIDIA on Linux and on Windows, AMD on both |
 | `neb_napi.c` | The N-API face (`NEB_API 1`), the same file for both |
 | `ref/` | The chain's C reference, unchanged (Apache-2.0, see `ref/NOTICE`). The host uses it to evaluate each sample once a model |
-| `vectors/` | The chain's vectors, a trained model for the test dataset, and two recorded pool models |
+| `vectors/` | The chain's vectors, a trained model for the test dataset, recorded pool models (28 Nov, and a light pair from 12 Dec), and `model-kepler-heavy-syn.hex`, a Kepler model with half its samples live (`tools/nebsynheavy.js` makes it) |
 | `verify-core.js` | Checks a core against the reference on a card |
 | `tools/nebbench.js` | Times a core on the recorded models, with no pool |
 | `tools/nebmine.js` | Mines on a pool with the engine alone |
+| `tools/nebcapture.js` | Saves the pool's models to files, mining nothing |
 | `tools/nebwatch.js` | Prints the pool's models and blocks, for reading another miner's rate against its model |
 | `tools/nbox.sh` | The Salad test-box script for both vendors |
 
