@@ -6,8 +6,8 @@ register there, and is dropped by a read of that slot from the same bank or a wr
 reuse_bits2 sets the flags under that model, with the operands where the generator put them.
 
 swap=N also chooses which commutative operand goes in which slot, so more reads come from the cache. It adds no
-instruction and no register and keeps the order: only the slot order of a sum's sources (IADD3, IADD3.X, with their
-negations) and the two factors of a product (IMAD.WIDE.U32[.X], IMAD.X) change. Immediates, constants and uniform
+instruction and no register and keeps the order: only the slot order of a sum's sources (IADD3, IADD3.X; a negated
+source only into a slot that held a negated one) and the two factors of a product (IMAD.WIDE.U32[.X], IMAD.X) change. Immediates, constants and uniform
 registers stay in the slot they are in. A form with no encoding template is left as it is.
 
 Objective, per block and weighted by how often the block runs a call: the register-read cycles left after the cache
@@ -20,6 +20,7 @@ import re
 
 import sass
 
+OBJ = [0]          # sobj: 0 read cycles then reads, 1 reads then cycles, 2 the two summed (cycles twice)
 SKIP = ('LDC', 'ULDC', 'UMOV', 'UIADD3', 'ISETP')
 REG = re.compile(r'[-~]?(R\d+|RZ)$')
 
@@ -28,7 +29,7 @@ class Ins:
     """One instruction, split so its source slots can be permuted."""
     __slots__ = ('text', 'head', 'srcs', 'tail', 'pred', 'wide', 'dregs', 'perms', 'barrier', 'kind')
 
-    def __init__(self, text):
+    def __init__(self, text, sneg=0):
         self.text = text
         self.barrier = True
         self.perms = [(0, 1, 2)]
@@ -69,7 +70,11 @@ class Ins:
                 m = list(range(len(self.srcs)))
                 for a, b in zip(pos, p):
                     m[a] = b
-                perms.add(tuple(m))
+                # a negated source keeps to a slot that was negated: an RTX 4090 ran IADD3.X R, P, P, ~R, ~R, R
+                # from a swap as an illegal instruction (nvdisasm reads it back fine)
+                if sneg or all(self.srcs[m[i]][:1] == self.srcs[i][:1] or
+                       (self.srcs[m[i]][:1] not in '-~' and self.srcs[i][:1] not in '-~') for i in range(len(m))):
+                    perms.add(tuple(m))
             self.perms = sorted(perms)
             self.perms.remove(tuple(range(len(self.srcs))))
             self.perms.insert(0, tuple(range(len(self.srcs))))
@@ -161,14 +166,18 @@ def window_score(ins, sl, lo, hi, gaps, starts, n, w, gmax, nobc):
         x, y = cost(ins, sl, i, served)
         c += x * w[i]
         r += y * w[i]
+    if OBJ[0] == 1:
+        return r, c
+    if OBJ[0] == 2:
+        return 2 * c + r, 0
     return c, r
 
 
-def swap(code, idx, gaps, weight, ok, rounds=1, nobc=None):
+def swap(code, idx, gaps, weight, ok, rounds=1, nobc=None, sneg=0):
     """Returns code with source slots permuted to lower the read cost. weight[i]: how often instruction i runs a
     call; ok(text): an encoding exists."""
     n = len(code)
-    ins = [Ins(x[0]) for x in code]
+    ins = [Ins(x[0], sneg) for x in code]
     starts = {v[0] for v in idx.values() if v}
     choice = [0] * n
     for i, a in enumerate(ins):
@@ -227,6 +236,14 @@ def swap(code, idx, gaps, weight, ok, rounds=1, nobc=None):
                     sl[j] = ins[j].slots(ins[j].perms[bj])
         if not changed:
             break
+    seed = os.environ.get('REUSE75_RAND')     # experiments: random slot orders where weight is set
+    if seed:
+        import random
+        rnd = random.Random(int(seed))
+        for i in range(n):
+            if weight[i] and len(ins[i].perms) > 1 and rnd.random() < 0.5:
+                choice[i] = rnd.randrange(len(ins[i].perms))
+                sl[i] = ins[i].slots(ins[i].perms[choice[i]])
     out = [list(x) for x in code]
     nsw = 0
     only = os.environ.get('REUSE75_ONLY')      # debugging: apply only the swaps at these indices (a:b range)

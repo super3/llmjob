@@ -64,7 +64,7 @@ OPT = patch75.OPT
 STATS = {}
 RBITS = None      # {instruction index: reuse mask}, set by ub75.py's probes in place of reuse=1's flags
 OPT.update(sqmul=0, imx=0, plimit=4, sbatch=3, anch=0, ldcs=1, slow=0, bra=5, land=9, lend=1, ulat=1, dmx=0, sq2=0,
-           sum2=0, kf=0, sm=0, smc=2, ylast=0, kt=0, dl=0, ep=0, reuse=0, rgap=2, swap=0, swapb=15, bank=0, rpair=0, nmul=0, nsq=0, xpa=0, wf=0, hx=0, fr=0, sq3=0)
+           sum2=0, kf=0, sm=0, smc=2, ylast=0, kt=0, dl=0, ep=0, reuse=0, rgap=2, swap=0, swapb=15, sneg=0, sobj=0, bank=0, rpair=0, nmul=0, nsq=0, xpa=0, wf=0, hx=0, fr=0, sq3=0)
 P = ref.P
 RC_SEQ = [ref._arr('QC_RC_SEQ')[12 * i:12 * i + 12] for i in range(9)]
 RC_P22 = ref._arr('QC_RC_P22')
@@ -1420,11 +1420,16 @@ def finish(cubin, out, info, code, cpatch=None):
                 return False
         # swapb: which blocks get swaps, 1 S, 2 the partial rounds, 4 E, 8 the rest
         sel = lambda b: OPT['swapb'] >> {'S': 0, 'P': 1, 'E': 2}.get(b[0], 3) & 1
-        code, nsw, tot = reuse75.swap(code, idx, gaps, [mult[x[2]] * sel(x[2]) for x in code], ok, OPT['swap'], nobc)
+        reuse75.OBJ[0] = OPT['sobj']
+        code, nsw, tot = reuse75.swap(code, idx, gaps, [mult[x[2]] * sel(x[2]) for x in code], ok, OPT['swap'], nobc,
+                                      OPT['sneg'])
         STATS['swapped'], STATS['read_cost'] = nsw, tot
     rbits = (reuse_bits2(code, idx, gaps, nobc) if OPT['reuse'] >= 2 else reuse_bits(code, idx)) if OPT['reuse'] \
         else [0] * len(code)
     STATS['reuse_flags'] = sum(bin(b).count('1') for b in rbits)
+    import collections
+    _m = collections.Counter(PATH)
+    STATS['reuse_hits'] = sum(bin(b).count('1') * _m[code[i][2]] for i, b in enumerate(rbits))   # a call
     if RBITS is not None:      # ub75.py's reuse probes: the flags each instruction asks for, as written
         rbits = [RBITS.get(i, 0) for i in range(len(code))]
     want = {}
