@@ -26,6 +26,9 @@ gen, hand, IF = full75.gen, full75.hand, full75.IF
 FORMS = {
     'a1': 'IADD3 {d}, {x}, RZ, RZ',
     'a2': 'IADD3 {d}, {x}, {y}, RZ',
+    'a1c': 'IADD3 {d}, RZ, RZ, {x}',                                     # the register in slot c
+    'a2c': 'IADD3 {d}, {x}, RZ, {y}',
+    'a2xic': 'IADD3.X {e}, RZ, -0x2, {x}, {p}, {q}',
     'a3': 'IADD3 {d}, {x}, {y}, {a}',
     'a2i': 'IADD3 {d}, {x}, 0x5bd1e995, RZ',
     'a3i': 'IADD3 {d}, {x}, 0x5bd1e995, {y}',
@@ -83,6 +86,12 @@ TESTS = [
     ('wa_mx0_a3_c', 'wa mx0 a3', 'c'), ('wa_a3_mx0_c', 'wa a3 mx0', 'c'), ('w_mx0_a3_c', 'w mx0 a3', 'c'),
     ('wa_a2xi_2a3_c', 'wa a2xi a3 a3', 'c'), ('wa_2a3_a2xi_c', 'wa a3 a3 a2xi', 'c'), ('w_a2xi_2a3_c', 'w a2xi a3 a3', 'c'),
     ('wa_a2_c', 'wa a2', 'c'), ('w_a2_c', 'w a2', 'c'), ('wai_a3_c', 'wai a3', 'c'), ('wi_a3_c', 'wi a3', 'c'),
+    # the same with a register in the add's slot c (a2c, a1c, a2xic): is it slot c beside the WIDE that costs?
+    ('wa_a2c_c', 'wa a2c', 'c'), ('w_a2c_c', 'w a2c', 'c'), ('wa_a1c_c', 'wa a1c', 'c'), ('wa_a2xic_c', 'wa a2xic', 'c'),
+    ('wa_a2xi_c', 'wa a2xi', 'c'), ('wa_a2_a3_a2_c', 'wa a2 a3 a2', 'c'), ('w_a2_a3_a2_c', 'w a2 a3 a2', 'c'),
+    ('wa_a2xi_a3_a2xi_c', 'wa a2xi a3 a2xi', 'c'), ('wa_a3_a2_c', 'wa a3 a2', 'c'), ('wa_a2_a3_c', 'wa a2 a3', 'c'),
+    ('wa_a2_a2c_c', 'wa a2 a2c', 'c'), ('wa_wa_a2_a2_c', 'wa a2 wa a2', 'c'), ('wa_a3x_c', 'wa a3xx', 'c'),
+    ('wa_a3n_c', 'wa a3n', 'c'), ('wa_mm_c', 'wa mm', 'c'), ('wa_mx1_c', 'wa mx1', 'c'),
 ]
 
 
