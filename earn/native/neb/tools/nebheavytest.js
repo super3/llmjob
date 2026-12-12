@@ -17,7 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { nebCoreFactory, coverage, scanRange, hitList, ALL_ONES } = require('../../../src/main/nebCore');
+const { nebCoreFactory, coverage, scanRange, hitList, heavyPick, ALL_ONES } = require('../../../src/main/nebCore');
 const nh = require('../../../src/shared/neb/nebhash2');
 const hdr = require('../../../src/shared/neb/header');
 const { loadDatasets } = require('./pool');
@@ -30,6 +30,8 @@ function arg(name, fallback) {
 const VECTORS = path.join(__dirname, '..', 'vectors');
 const TESS = 'model-tess-light-28bc4740.hex';
 const PAIRS = [['heavy', 'model-kepler-heavy-syn.hex', true], ['light', 'model-kepler-light-16e39aed.hex', false]];
+// Nonces a scan of the stretch: no more hits than a scan keeps, even when every attempt is evaluated and hits.
+const PIECE = 4096;
 const HALF = Buffer.concat([Buffer.alloc(31, 0xff), Buffer.from([0x7f])]);
 
 function weightsOf(ds, file) {
@@ -64,7 +66,10 @@ async function main() {
       const kep = weightsOf(datasets[0], file);
       const info = await core.setModel(0, kep.weights);
       const model = { m: kep.m, ds: datasets[0], cover: coverage(nh.liveSamples(kep.m, datasets[0]), info.maxLive, 0, null, info.heavy) };
-      say(heavy ? info.heavy >= 3 : !info.heavy, name + ' setModel: ' + info.live + ' of ' + info.samples + ' live · heavy ' + (info.heavy || 0));
+      // The card's choice must be nebCore.js heavyPick's, the same model of the costs.
+      const want = heavyPick(info.live, info.samples);
+      say((heavy ? info.heavy >= 3 : !info.heavy) && (info.heavy || 0) === want, name + ' setModel: ' + info.live + ' of ' + info.samples
+        + ' live · heavy ' + (info.heavy || 0) + ', heavyPick ' + want);
       const header = crypto.randomBytes(hdr.HEADER_BYTES);
       const start = 2 ** 24 - (count >> 1);
       let tickets = [];
@@ -72,8 +77,14 @@ async function main() {
         const want = { hits: [], evaluated: 0, tickets: target === ALL_ONES ? [] : null };
         scanRange({ header, target }, model, start, start + count, want, second);
         if (want.tickets) tickets = want.tickets;
-        const res = await core.scan({ slot: 0, slot2: 1, header, target, start, count, maxHits: count });
-        const mine = hitList(res);
+        // A scan keeps at most 4,096 hits (NB_MAX_HITS), so the stretch goes in pieces that have fewer.
+        const res = { evaluated: 0 };
+        let mine = [];
+        for (let at = 0; at < count; at += PIECE) {
+          const part = await core.scan({ slot: 0, slot2: 1, header, target, start: start + at, count: Math.min(PIECE, count - at), maxHits: PIECE });
+          mine = mine.concat(hitList(part));
+          res.evaluated += part.evaluated;
+        }
         const same = mine.length === want.hits.length && mine.every((n, i) => n === want.hits[i]) && res.evaluated === want.evaluated;
         say(same, name + ' ' + (target === ALL_ONES ? 'all' : 'half') + ': ' + mine.length + ' hits, the reference has ' + want.hits.length
           + ' · ' + res.evaluated + ' evaluated, the reference ' + want.evaluated + ' of ' + count);

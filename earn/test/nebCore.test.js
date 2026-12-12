@@ -223,6 +223,27 @@ describe('coverage', () => {
     expect(Object.keys(counts).sort()).toEqual(['few', 'high3', 'low3', 'many']);
   });
 
+  test('heavyPick: the path an RTX 4090 measured fastest at each share of a Kepler model live', () => {
+    // Kepler models of 13,404 samples beside the TESS model of 11 Dec, 12 Dec 2026: attempts evaluated a
+    // second, in millions, with the table alone, with 3 live rows in full and with 3 and 4.
+    const measured = [
+      [4211, 1367, 521, 388], [4850, 743, 489, 369], [5143, 529, 466, 367], [5327, 419, 433, 364],
+      [5439, 361, 415, 360], [5800, 216, 348, 347], [6248, 107, 260, 331], [6723, 47, 167, 278],
+    ];
+    for (const [live, ...rates] of measured) {
+      const pick = nc.heavyPick(live, 13404);
+      const got = rates[[0, 3, 4].indexOf(pick)];
+      // As fast as the best path, within the runs' spread (0.5%).
+      expect(got).toBeGreaterThanOrEqual(Math.max(...rates) * 0.995);
+    }
+    expect([4211, 5143, 5327, 5439, 5800, 6248, 6723].map((live) => nc.heavyPick(live, 13404))).toEqual([0, 0, 3, 3, 3, 4, 4]);
+    // The pool's light models of 11 Dec and the heavy ones of 12 Dec.
+    expect(nc.heavyPick(4193, 13404)).toBe(0);
+    expect(nc.heavyPick(6584, 13404)).toBe(4);
+    // Dearer heavy attempts push the change to more live samples.
+    expect(nc.heavyPick(5327, 13404, Object.assign({}, nc.HEAVY_COST, { three: 200, four: 200 }))).toBe(0);
+  });
+
   test('heavy: in a combined scan, up to that many live samples, while the slot has no table but the pairs', () => {
     const live = nh.liveSamples({ arch: nh.KEP1, w: WEIGHTS }, DS);
     const c = nc.coverage(live, 2, 0, null, 3);

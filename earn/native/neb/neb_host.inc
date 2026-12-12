@@ -89,17 +89,24 @@ extern "C" {
 #endif
 // Heavy models (cuda/neb_heavy_w.inc, NVIDIA only): in a combined scan, a slot with no triple table evaluates its
 // attempts with 3 live rows, or 3 and 4, in full on the card when that gives more attempts a second than leaving them.
-// NB_HV_C3 and NB_HV_C4 are what nb_heavy_pick takes such an attempt to cost, in hundredths of a nonce screened:
-// measured on an RTX 4090 (12 Dec 2026) with a 50%-live Kepler model, where an attempt with 4 live rows took 1.8 ns and
-// a nonce screened 0.053.
+// nb_heavy_pick's costs, in hundredths of a nonce screened (0.038 ns): NB_HV_C0 a nonce's share of the table's attempts
+// (an attempt the pair table answers costs that much more than one screened out), NB_HV_C3 an attempt with 3 live
+// rows taken in full, NB_HV_C4 one with 4. Measured on an RTX 4090 (12 Dec 2026), combined scans beside the TESS
+// model of 11 Dec, Kepler models from 4,211 to 6,723 of 13,404 live: an attempt with 3 live rows took 2.0 ns from 38%
+// live up (2.4 at 31%), one with 4 from 2.9 ns (31%) to 2.4 (50%), 2.6 where 3 and 4 cross. The costs are the ones
+// where the choices are made: there the modeled rates were within 1% of the measured ones.
+// nebCore.js heavyPick makes the same choice; keep the two the same.
 #ifndef NB_HEAVY
 #define NB_HEAVY 0
 #endif
+#ifndef NB_HV_C0
+#define NB_HV_C0 475u
+#endif
 #ifndef NB_HV_C3
-#define NB_HV_C3 3300u
+#define NB_HV_C3 5350u
 #endif
 #ifndef NB_HV_C4
-#define NB_HV_C4 3500u
+#define NB_HV_C4 6800u
 #endif
 // 1: a heavy model's slot keeps g2 over all its live rows when the card has room (nb_set_model). Off: on an RTX 4090
 // it took 2 to 3 GB of the card and gave 0.4% more attempts a second (12 Dec 2026).
@@ -987,15 +994,18 @@ static double nb_exact(double p, int k) {
   return choose * pow(p, k) * pow(1 - p, 16 - k);
 }
 
-// The live rows nbk_heavy takes on a model with a share p of its samples live: 0, 3 or 4, whichever gives the most
-// attempts evaluated for the time, by what NB_HV_C3 and NB_HV_C4 say one costs. On the pool's models of 11 Dec (30% to
-// 35% live) the pair table alone is best; from about 40% live the heavy attempts pay.
+// The live rows nbk_heavy takes on a model with a share p of its samples live: 0, 3 or 4, whichever path the model
+// of the scan's time (NB_HV_C0, C3, C4) says evaluates the most attempts a second. Each path's rate is the attempts it
+// evaluates over the time it takes a nonce: 1 for the screen, NB_HV_C0 for the table's attempts, and the heavy
+// attempts' costs. On a Kepler model (13,404 samples) it picks the table alone up to 5,282 live (39.4%), 3 up to 5,813
+// (43.4%) and 4 above, as an RTX 4090 measured. The costs before 12 Dec took 3 from 4,998 live and 4 from 5,135, and
+// at 5,327 live that ran 13% under the table alone.
 static uint32_t nb_heavy_pick(double p) {
 #ifdef NB_HEAVY_FORCE
   return NB_HEAVY ? NB_HEAVY_FORCE : 0u;
 #endif
   if (!NB_HEAVY) return 0;
-  double num = nb_exact(p, 0) + nb_exact(p, 1) + nb_exact(p, 2), den = 1, best = num;
+  double num = nb_exact(p, 0) + nb_exact(p, 1) + nb_exact(p, 2), den = 1 + num * (NB_HV_C0 / 100.0), best = num / den;
   uint32_t pick = 0;
   const double cost[2] = {NB_HV_C3 / 100.0, NB_HV_C4 / 100.0};
   for (int k = 3; k <= 4; k++) {

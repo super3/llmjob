@@ -136,6 +136,33 @@ function heavyNow(cover) {
   return cover.heavy && !cover.tripleRows && !cover.sparse && cover.maxLive === 2 ? cover.heavy : 0;
 }
 
+// What a card takes a nonce of a combined scan to cost, in nonces screened:
+// `table` more for each attempt the pair table answers, `three` for an
+// attempt with 3 live rows taken in full, `four` for one with 4. RTX 4090,
+// 12 Dec 2026 (neb_host.inc NB_HV_C0, NB_HV_C3, NB_HV_C4).
+const HEAVY_COST = { table: 4.75, three: 53.5, four: 68 };
+
+// The live rows a card's core evaluates in full on a model with `live` of
+// `samples` live (setModel's `heavy`): 0, 3 or 4, whichever path evaluates
+// the most attempts a second by HEAVY_COST. The card decides this itself
+// (neb_host.inc nb_heavy_pick); this is the same choice, for tests and tools.
+function heavyPick(live, samples, cost = HEAVY_COST) {
+  const p = live / samples;
+  let num = nh.candidateShare(p, 2);
+  let den = 1 + num * cost.table;
+  let best = num / den;
+  let pick = 0;
+  for (const [k, c] of [[3, cost.three], [4, cost.four]]) {
+    num += nh.exactShare(p, k);
+    den += nh.exactShare(p, k) * c;
+    if (num / den > best) {
+      best = num / den;
+      pick = k;
+    }
+  }
+  return pick;
+}
+
 // The share of attempts a core with this coverage evaluates. A sample is
 // dead, a dense row or a sparse one.
 function coveredShare(cover) {
@@ -577,7 +604,7 @@ async function verifyCore(core, opts) {
 }
 
 module.exports = {
-  API, FILES, VENDOR_FILES, CPU_CHUNK, ALL_ONES, SPARSE_ROW, CpuCore, cpuAddon, readWork, coverage, sparseSamples, evaluates, heavyNow, coveredShare,
+  API, FILES, VENDOR_FILES, CPU_CHUNK, ALL_ONES, SPARSE_ROW, CpuCore, cpuAddon, readWork, coverage, sparseSamples, evaluates, heavyNow, heavyPick, HEAVY_COST, coveredShare,
   scanRange,
   packHits, hitList, nebCoreFactory, parseVectors, checkDataset, targetFor, verifyCore,
 };
