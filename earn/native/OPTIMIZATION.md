@@ -168,6 +168,9 @@ RTX 40 (Ada):
 - trl=2 fails one tile in six (a race). brr gives wrong results.
 - No cheaper correct form of the readout, the PRMT or the transcript word exists (worked out on paper).
 - ptxas -O1 -6.5%; -O2 builds byte-identical to the shipped -O3. TMA staging -0.24%.
+- The RTX 30 loop on cards at 95 to 99% of their power limit (22 December): +0.25% on one RTX 4080, -0.22% on an RTX 4070 Ti
+  Super, level on two more. It draws 0.8 to 1.3% more watts, so it pays only where they fit.
+- `CUDA_DISABLE_PERF_BOOST=1` under WSL (22 December): memory stays at 10251 MHz.
 
 RTX 50 (Blackwell):
 
