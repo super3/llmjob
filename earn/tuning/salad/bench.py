@@ -754,6 +754,16 @@ class Bench:
         if items:
             self.st["log_t"] = max(self.st["log_t"], w.parse_iso(items[-1]["time"]) - 30)
 
+    def raced_beside(self, machine):
+        """True when another run of the set, in this folder, has recorded this PC. Runs of one PC each (BENCH_HOSTS=1)
+        go side by side with a state file each: on 22 December one was given the RX 7900 XT PC the other had raced."""
+        for f in os.listdir(w.D) if LANE and HOSTS == 1 else []:
+            if re.fullmatch(rf"bench-{SET}-\w+\.json", f) and f != os.path.basename(STATE):
+                for hosts in ((w.load(os.path.join(w.D, f), None) or {}).get("results") or {}).values():
+                    if any(h.get("machine") == machine for h in hosts):
+                        return True
+        return False
+
     def stopped(self):
         s, j = w.http("GET", f"{w.CB}/{self.st['group']}")
         return s == 200 and ((j or {}).get("current_state") or {}).get("status") == "stopped"
@@ -792,7 +802,7 @@ class Bench:
                 self.st.update(machine=m, instance=on[0].get("instance_id") or on[0].get("id"), pc_t=t, lines=[],
                                log_t=t - 120)
                 log(f"PC {self.st['group']}: {m[:8]}" + (f" (was {old[:8]})" if old else ""))
-                if m in self.st["seen"]:
+                if m in self.st["seen"] or self.raced_beside(m):
                     self.move_on(f"PC {m[:8]} was benchmarked already")
                     return True
         elif not self.st.get("pc_t") and t - self.st.get("start_t", 0) >= MIN and self.stopped():
@@ -826,6 +836,12 @@ class Bench:
             self.note(f"{self.st['machine'][:8]}: {r['fail']}")
             self.st["seen"].append(self.st["machine"])
             self.move_on(r["fail"])
+            return True
+        if r["done"] and not r["card"] and not self.st.get("reread") == self.st["machine"]:
+            # Salad can file a box's first lines after later ones, and read() had moved past them by then: two boxes
+            # finished with no card line on 22 December and weren't recorded. Read this PC's log again, from its start.
+            log(f"REREAD {self.st['group']}: done, but its card line never came")
+            self.st.update(reread=self.st["machine"], lines=[], log_t=self.st["pc_t"] - 120)
             return True
         if r["done"] and r["card"]:
             row = row_for(r["card"]["name"], rows + EXTRA.get(cls, []))

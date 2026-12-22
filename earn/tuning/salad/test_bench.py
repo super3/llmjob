@@ -993,6 +993,31 @@ class TestBenchAMD(unittest.TestCase):
         x.st["results"] = {"RX 9070 XT": [{"machine": "m1"}]}
         self.assertEqual(x.order(), "srb,ours")
 
+    def test_a_run_of_one_pc_knows_the_pcs_the_runs_beside_it_raced(self):
+        m = load_bench(BENCH_SET="amd", BENCH_LANE="b", BENCH_PART="2", BENCH_HOSTS="1", BENCH_COMMIT="c0ffee")
+        d = tempfile.mkdtemp()
+        with mock.patch.object(m.w, "D", d), mock.patch.object(m, "STATE", os.path.join(d, "bench-amd-b2.json")):
+            x = self.bench(m)
+            for f, pc in (("bench-amd-b3.json", "m1"), ("bench-amd-b2.json", "own"), ("bench-rtx-40a.json", "m2")):
+                m.w.save(os.path.join(d, f), {"results": {"RX 7900 XT": [{"machine": pc}]}})
+            self.assertEqual([x.raced_beside(p) for p in ("m1", "own", "m2", "m3")], [True, False, False, False])
+            with mock.patch.object(m, "HOSTS", 2):          # a run of two PCs keeps its own list
+                self.assertFalse(x.raced_beside("m1"))
+
+    def test_a_finished_box_with_no_card_line_has_its_log_read_again_once(self):
+        calls = []
+        self.with_salad(self.la, calls, now=30_000)
+        x = self.bench(self.la, cls=0, tries=0, group="bench-a-rx9070xt-1", machine="m1", instance="i1",
+                       pc_t=28_000, log_t=29_900, lines=["2026-12-22T18:33:19Z|[bench] 18:33:19 all done"])
+        with mock.patch.object(x, "read"), mock.patch.object(self.la, "log"), \
+                mock.patch.object(self.la.w, "http", lambda *a, **k: (200, {"instances": [
+                    {"machine_id": "m1", "instance_id": "i1", "state": "running"}]})):
+            x.tick()
+            self.assertEqual((x.st["lines"], x.st["log_t"], x.st["reread"]), ([], 28_000 - 120, "m1"))
+            x.st.update(lines=["2026-12-22T18:33:19Z|[bench] 18:33:19 all done"], log_t=29_900)
+            x.tick()                                         # once a PC: it doesn't read the same log for ever
+            self.assertEqual(x.st["log_t"], 29_900)
+
     def test_after_a_recorded_pc_the_next_one_gets_a_new_group_with_the_other_order(self):
         calls = []
         self.with_salad(self.la, calls, classes=["AMD RX 9070 XT (16GB)"])
