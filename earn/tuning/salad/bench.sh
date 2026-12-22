@@ -256,6 +256,10 @@ if [ -n "$OCL" ] && [ ! -f /etc/OpenCL/vendors/nvidia.icd ]; then
 fi
 if [ -z "$AMD" ]; then
   say "card $(nvidia-smi --query-gpu=name,driver_version,power.limit,power.default_limit,memory.total,compute_cap --format=csv,noheader | head -1)"
+  # Every miner here mines all the cards it finds, and a row is one card. Three PCs with two cards were recorded as one
+  # card's speed: an RTX 2080 (10 November), an RTX 2060 and an RTX 3070 Ti (22 December). bench.py goes to another PC.
+  cards=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | grep -c .)
+  [ "$cards" -le 1 ] || fail "$cards cards on this PC, and a row is one card"
 else
   # The same comma layout as nvidia-smi's: name, driver, power limit, default limit, memory, target.
   test -c /dev/dxg || fail "no /dev/dxg"

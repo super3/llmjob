@@ -357,6 +357,34 @@ class TestBenchRTX(unittest.TestCase):
             self.assertEqual("m1" in x.st["seen"], moved, only)
             self.assertEqual(any(u.endswith("/reallocate") for _, u, _ in calls), moved, only)
 
+    def test_a_pc_with_two_cards_is_left_for_another_and_never_recorded(self):
+        # 22 December: an RTX 2060 PC and an RTX 3070 Ti PC with a second card each gave both cards' speed as one's.
+        card = "[bench] 10:00:00 card NVIDIA GeForce RTX 2060, 610.88, 160.00 W, 160.00 W, 6144 MiB, 7.5"
+        rates = [f"[bench] 10:05:00 sample {k} t={s} hs=50000000000000 acc=1 rej=0 gpu=150.0,1700,70,6800,100,1,900"
+                 for k in ("ours", "srb", "peak", "ozm") for s in range(15, 301, 15)]
+        done = "[bench] 10:30:00 all done"
+        for extra, moved in (
+                (["[bench] 10:00:00 FAIL 2 cards on this PC, and a row is one card"], True),
+                (['[bench] 10:02:00 hitcheck pearl_core.node {"device":{"index":1,"name":"NVIDIA GeForce RTX 2060"}}'], True),
+                (["[bench] 10:07:00 end srb: \x1b[32mGPU0[t0] share accepted [  121ms] \x1b[32mGPU1[t0] share accepted"], True),
+                (["[bench] 10:12:00 end peak: accepted   GPU 1  lat 141ms  diff 281.47 TH"], True),
+                (["[bench] 10:17:00 end ozm: [pearlhash] GPU 1 Share accepted (138 ms)"], True),
+                (['[bench] 10:02:00 hitcheck pearl_core.node {"device":{"index":0,"name":"NVIDIA GeForce RTX 2060"}}',
+                  "[bench] 10:07:00 end srb: GPU0[t0] share accepted [  110ms]",
+                  "[bench] 10:12:00 end peak: accepted   GPU 0  lat 120ms  diff 281.47 TH  GPU 100%  GPU 1710 MHz",
+                  "[bench] 10:17:00 end ozm: [pearlhash] GPU 0 Share accepted (123 ms)"], False)):
+            m = load_bench(BENCH_SET="rtx", BENCH_LANE="20", BENCH_COMMIT="c0ffee", BENCH_CLASSES="RTX 2060 (6 GB)")
+            calls, logs = [], [card, *extra, *rates, done]
+            x = self.bench(m, calls, classes=["RTX 2060 (6 GB)"], cls=0, tries=0, group="t", created=m.w.now(),
+                           machine="m1", instance="i1", pc_t=m.w.now(), log_t=m.w.now(),
+                           lines=[f"x|{l}" for l in logs])
+            m.w.http = salad(calls, instances=[{"machine_id": "m1", "instance_id": "i1", "state": "running"}], logs=[])
+            x.st["results"], x.st["seen"] = {}, []
+            x.tick()
+            self.assertEqual(any(u.endswith("/reallocate") for _, u, _ in calls), moved, extra)
+            self.assertEqual(list(x.st["results"]), [] if moved else ["RTX 2060"], extra)
+            self.assertIn("m1", x.st["seen"])
+
     def test_each_result_keeps_every_miner_s_mean_power_draw(self):
         lines = ["[bench] 10:00:00 sample ours t=15 hs=40000000000000 acc=0 rej=0 gpu=150.5,1800,60,7000,100,90,3000",
                  "[bench] 10:00:15 sample ours t=30 hs=41000000000000 acc=1 rej=0 gpu=152.5,1800,61,7000,100,90,3000",
@@ -1682,6 +1710,15 @@ class TestBenchShDryRun(unittest.TestCase):
         for a, b in self.NO_OPENCL:
             src = src.replace(a, b)
         return src
+
+    def test_an_nvidia_pc_with_two_cards_stops_before_a_miner_is_fetched(self):
+        real = STUBS["nvidia-smi"]
+        self.addCleanup(STUBS.__setitem__, "nvidia-smi", real)
+        STUBS["nvidia-smi"] = real + "\n" + real
+        out, calls = dry_run(self.SRC, amd=False)
+        bodies = [l.split(" ", 2)[2] for l in self.bench_lines(out)]
+        self.assertEqual(bodies[-2:], ["FAIL 2 cards on this PC, and a row is one card", "all done"])
+        self.assertNotIn("SRBMiner", calls)
 
     def test_an_nvidia_box_without_opencl_leaves_wildrig_out(self):
         # Salad's PCs run containers in WSL2, whose NVIDIA driver has no OpenCL (a 3090 Ti, 9 November).

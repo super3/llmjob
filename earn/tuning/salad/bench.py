@@ -236,12 +236,17 @@ def hit_check(body):
     return out
 
 
+# A share from a second card, in the last lines of SRBMiner, PeakMiner and OneZeroMiner (they number from 0):
+# "GPU1[t0] share accepted", "GPU 1  lat 141ms", "GPU 1 Share accepted".
+SECOND_CARD = re.compile(r"GPU ?[1-9]\d*(?:\[t\d+\])?\s+(?:[Ss]hare accepted|lat )")
+
+
 def parse(lines):
     """A box's "[bench]" lines into what it did: the card, each miner's samples, end, exit, and whether it's done.
     On AMD also the PC's copy rate, the hit check, the core's commit and any miner the box left out, and why."""
     out = {"card": None, "miners": {}, "done": False, "fail": None, "phase": None, "copy": None, "hitcheck": None,
            "core": None, "loaded": None, "skipped": {}, "fold": {}, "built": [], "hitchecks": [],
-           "checked": None}
+           "checked": None, "second": False}
     for text in lines:
         m = re.search(r"\[bench\] \S+ (.*)", text)
         if not m:
@@ -254,6 +259,8 @@ def parse(lines):
             # A release box checks up to two cores, and says "hitcheck <core> ..." around each: every result is
             # kept, and the last one stays in "hitcheck".
             h = hit_check(body)
+            if re.match(r'hitcheck \S+ \{"device":\{"index":[1-9]', body):
+                out["second"] = True
             dev = re.match(r'hitcheck \S+ \{"device":\{"index":0,"name":"([^"]+)"', body)
             if dev:
                 out["checked"] = dev.group(1)      # the card the hit check ran on, for a box whose card line is lost
@@ -261,6 +268,8 @@ def parse(lines):
                 out["hitcheck"] = h
             if h is not None:
                 out["hitchecks"].append(h)
+        elif re.match(r"end (srb|peak|ozm):", body):
+            out["second"] = out["second"] or bool(SECOND_CARD.search(body))
         elif body.startswith("skip "):
             s = re.match(r"skip (\w+): (.*)", body)
             if s:
@@ -857,6 +866,8 @@ class Bench:
                                                         else f"not {' or '.join(WANT)} (BENCH_WANT_ONLY)"
                                                         if unwanted else f"{row} has its {HOSTS} hosts"))
                 return True
+        if r["second"] and not r["fail"]:
+            r["fail"] = "more than one card on this PC, and a row is one card"      # bench.sh's own count missed it
         if r["fail"]:
             self.note(f"{self.st['machine'][:8]}: {r['fail']}")
             self.st["seen"].append(self.st["machine"])
