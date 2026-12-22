@@ -493,6 +493,13 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RTX 4080 Super (16 GB) | Salad (250 W) | 09de616c | 207.8 (v0.7.9) | 210.9 (2.22.5) | 212.4 (3.9.5) | 211.5 (1.8.7) | 97.8% |
 | RTX 4080 (16 GB) | Salad (272 W) | 13e2edad | 202.9 (v0.7.9) | 206.1 (2.22.5) | 206.1 (3.9.5) | 205.8 (1.8.7) | 98.4% |
 | RTX 5090 (32 GB) | Salad (575 W) | e9047d89 | 389.4 (v0.7.9) | 396.4 (2.22.5) | 386.8 (3.9.5) | 393.8 (1.8.7) | 98.2% |
+| RX 9070 XT (16 GB) | Salad | 2b7ec2a7 | 139.8 (v0.7.9) | — | 142.9 (3.9.9) | — | 97.8% |
+| RX 7800 XT (16 GB) | Salad | ddec8e3b | 34.6 (v0.7.9) | — | 33.8 (3.9.9) | — | 102.5% |
+
+**The v0.7.9 release against PeakMiner 2.23.0, SRBMiner 3.9.9 and OneZeroMiner 1.8.7, Radeon and RTX 40, 22 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.23.0, SRBMiner 3.9.9 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 68ad87d1. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t5- to t9-r*, five boxes at once. NVIDIA: bench.py in release mode (BENCH_VPOOL=208), every miner on the stand-in pool and the release's cores each pass a 120 s hit check first. AMD: the release's own HIP core (BENCH_AMD_REL=1). 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
+
+- RX 9070 XT `2b7ec2a7` (no power limit read, driver ?): ours 139.8, PeakMiner not run, SRBMiner 142.9, OneZeroMiner not run: 97.8% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RX 7800 XT `ddec8e3b` (no power limit read, driver ?): ours 34.6, PeakMiner not run, SRBMiner 33.8, OneZeroMiner not run: 102.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 
 **SRBMiner 3.9.5 spot check: the v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.5 and OneZeroMiner 1.8.7, 12 December.** These rows race the published v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.5 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 9e9cbc16. One PC a card, llmjob2 at high priority, groups t7-srb395-. They check SRBMiner 3.9.5 against the 3.9.4 rows above, and rerun the RTX 3080, 3070 Ti and 4080 whose OneZeroMiner leg read 0 H/s on 10 December. bench.py in release mode (BENCH_VPOOL=208): every miner on the stand-in pool, the release's cores each pass a 120 s hit check first, then 5 minutes a miner in turn, each the mean of its displayed 15 s samples. A competitor leg with no rate at all is run once more and the second leg counts.
 
