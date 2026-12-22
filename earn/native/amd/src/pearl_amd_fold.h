@@ -190,6 +190,10 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 // The host counts MACs, not regions: 192 sums a region (pearl_host_hip.cpp).
 // PEARL_AMD_W64K_GRP picks how many A' tiles are loaded together; PEARL_AMD_W64K_RING=4 keeps four in registers and
 // loads one more as each is used up.
+// PEARL_AMD_T96_MAP: which wave folds which tile. The dispatcher deals a block's waves to SIMDs 0, 2, 1, 3 in turn
+// (PEARL_AMD_HWID, RX 9070 XT), so even waves are on one CU and odd ones on the other. By default the three waves on
+// a CU then hold both A' rows and all three B' columns, and the block's two L0s take 68 KB a slab; with the map a CU
+// holds one A' row and all three columns, 52 KB.
 // PEARL_AMD_ALLSHARE (timing only): every wave of a block loads the A' rows of wave row 0 and the B' columns of wave
 // column 0. Loads, register writes and WMMAs are unchanged, but the waves share every line, so it bounds what any
 // sharing of cached lines between waves can gain.
@@ -197,6 +201,12 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 // a block ran.
 #ifndef PEARL_AMD_T96
 #define PEARL_AMD_T96 0
+#endif
+#ifndef PEARL_AMD_T96_MAP
+#define PEARL_AMD_T96_MAP 0
+#endif
+#if PEARL_AMD_T96_MAP && !PEARL_AMD_T96
+#error "PEARL_AMD_T96_MAP is for PEARL_AMD_T96"
 #endif
 #ifndef PEARL_AMD_ALLSHARE
 #define PEARL_AMD_ALLSHARE 0
@@ -1793,7 +1803,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   // (always A') with an exec-mask branch; told, the branch goes and the fold needs ~17 fewer VGPRs.
   __builtin_assume(t >= 0 && t < T);
 #endif
+#if PEARL_AMD_T96_MAP
+  const int wr = wave % P::kWR, wc = wave / P::kWR;   // PEARL_AMD_T96_MAP (above)
+#else
   const int wr = wave / P::kWC, wc = wave % P::kWC;
+#endif
 #if PEARL_AMD_WALK_ON
   uint32_t tileX, tileY;   // PEARL_AMD_WALK (above): this block's tile
   pearl_amd_walk(blockIdx.x, blockIdx.y, gridDim.x, gridDim.y, tileX, tileY);

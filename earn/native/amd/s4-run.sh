@@ -45,8 +45,8 @@ leg() {   # NAME SECS WARM
   kill $wp 2>/dev/null; wait $wp 2>/dev/null
   r=$(grep -E '"th"' $V/h | tail -1 | sed -nE 's/.*"k":([0-9]+).*"th":([0-9.]+),"sd":([0-9.]+),"n":([0-9]+).*/th=\2 sd=\3 n=\4 k=\1/p')
   [ -n "$r" ] || r="NO RATE: $(grep -v nvidia-smi $V/h | tail -2 | tr '\n' '|' | cut -c1-260)"
-  # Columns 2 on, averaged over the lines whose power reads.
-  w=$(awk -F, '$2+0>0{n++; for(i=2;i<=NF;i++){v=$i; sub(/[A-Za-z%\/]+$/,"",v); s[i]+=v}; if(NF>m)m=NF} END{if(!n){print "smi none";exit} printf "smi n=%d",n; for(i=2;i<=m;i++) printf " c%d=%.1f",i,s[i]/n}' $V/w)
+  # gpu,xcp,power_usage,max_power,hotspot,memory temperature,gfx_clk,...: means over the lines whose power reads.
+  w=$(awk -F, '$3+0>0{n++; w+=$3; cap=$4; t+=$5; tm+=$6; c+=$7; mc+=$10} END{if(!n){print "smi none";exit} printf "W=%.1f cap=%s MHz=%.0f mem=%.0f T=%.0f/%.0f (n=%d)",w/n,cap,c/n,mc/n,t/n,tm/n,n}' $V/w)
   echo "$r $w"
 }
 N=${#names[@]}
@@ -62,6 +62,7 @@ for ((i = 0; i < ROUNDS; i++)); do
   for ((q = 0; q < N; q++)); do
     n=${race[$(( (q + i) % N ))]}
     out "R$((i + 1 + ${S4_FROM:-0})) $n $(leg "$n" "$SECS" "$WARM")"
+    [ $i = 0 ] && [ $q = 0 ] && out "smi line: $(tail -n 1 $V/w | cut -c1-200)"
   done
 done
 out "done"
