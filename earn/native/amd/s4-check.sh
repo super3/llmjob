@@ -3,7 +3,7 @@
 # registers, spills and instruction counts. "identity" compares the default build's device code with the base commit's.
 set -u
 O=build/s4; mkdir -p $O
-BASE=fb08978f
+BT=$PWD/../../../basetree/earn/native   # the base commit, checked out beside this one (native-core.yml)
 OD=/opt/rocm/lib/llvm/bin/llvm-objdump
 # co FILE.o ARCH: its device code object, out of the offload bundle clang may have put it in.
 co() {
@@ -12,13 +12,14 @@ co() {
     /opt/rocm/lib/llvm/bin/clang-offload-bundler -unbundle -type=o -targets="$t" -input="$1" -output="$1.co" && echo "$1.co"
   else echo "$1"; fi
 }
-git config --global --add safe.directory '*'
 if [ "${1:-}" = identity ]; then
   archs="gfx908 gfx90a gfx942 gfx950 gfx1030 gfx1031 gfx1032 gfx1100 gfx1101 gfx1102 gfx1150 gfx1151 gfx1200 gfx1201"
   ./build-amd.sh check > $O/head-check.txt 2>&1; tail -n 1 $O/head-check.txt
   for a in $archs; do cp build/check/$a.o $O/$a.head.o; done
-  cp src/pearl_amd_fold.h src/pearl_host_hip.cpp $O/
-  git checkout -q $BASE -- src || exit 1
+  # The base's sources in this folder's place, so both compile under the same paths.
+  mkdir -p /tmp/keep && cp src/* /tmp/keep/ && cp $BT/amd/src/* src/ && cp build-amd.sh /tmp/keep/ || exit 1
+  cmp ../src/pearl_kernel.cu $BT/src/pearl_kernel.cu && cmp src/pearl_amd_fold.h $BT/amd/src/pearl_amd_fold.h || exit 1
+  rm -rf build/check
   ./build-amd.sh check > $O/base-check.txt 2>&1; tail -n 1 $O/base-check.txt
   bad=0
   for a in $archs; do
@@ -29,7 +30,7 @@ if [ "${1:-}" = identity ]; then
     [ "$h" = "$b" ] || bad=1
   done
   rm -f $O/*.o $O/*.co
-  git checkout -q HEAD -- src
+  cp /tmp/keep/*.h /tmp/keep/*.cpp src/
   exit $bad
 fi
 T="-DPEARL_AMD_T96=1"

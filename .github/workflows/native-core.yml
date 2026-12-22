@@ -16,12 +16,15 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - name: Registers and instruction counts of each form
         working-directory: earn/native/amd
         shell: bash
         run: bash ./s4-check.sh
+      - uses: actions/checkout@v4
+        if: inputs.identity == 'yes'
+        with:
+          ref: fb08978fc3119c728fececc9b53bdbb0e126c866
+          path: basetree
       - name: The default device code against the base commit's
         if: inputs.identity == 'yes'
         working-directory: earn/native/amd
