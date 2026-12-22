@@ -1412,6 +1412,49 @@ void fill_hit(Ctx *ctx, const Ctx::Pending &p, int slot, uint32_t i, PearlSearch
   out->found = true;
 }
 
+#if PEARL_AMD_HWID
+// PEARL_AMD_HWID (pearl_amd_fold.h; timing only): where the waves of a block ran, from the tenth batch. HW_ID1's
+// SIMD_ID is bits 9:8, and a WGP's CUs are SIMDs 0-1 and 2-3. Prints the first blocks' SIMDs by wave, how many waves
+// of a block each CU holds, and for every pair of waves the share of blocks that put the two on one CU.
+void hwid_report(Ctx *ctx, int slot) {
+  static int seen = 0;
+  if (++seen != 10) return;
+  const uint32_t waves = kFolds[ctx->fold].threads / 64u;
+  const uint32_t blocks = ctx->colBatch * PEARL_COLS_COUNT / PEARL_AMD_W12_BN * (ctx->profile.m / PEARL_AMD_W12_BM);
+  std::vector<uint32_t> h((size_t)blocks * waves);
+  if (waves > 16u || hipMemcpy(h.data(), ctx->dTr[slot], h.size() * sizeof(uint32_t), hipMemcpyDeviceToHost) != hipSuccess)
+    return;
+  std::vector<uint32_t> same(waves * waves, 0u), split(waves + 1u, 0u);
+  uint32_t wgps = 0u;
+  for (uint32_t b = 0; b < blocks; b++) {
+    const uint32_t *w = h.data() + (size_t)b * waves;
+    uint32_t cu0 = 0u;
+    bool one = true;
+    for (uint32_t i = 0; i < waves; i++) {
+      cu0 += ((w[i] >> 9) & 1u) == 0u;
+      one = one && ((w[i] ^ w[0]) & 0x1D3C00u) == 0u;   // SE, SA and WGP
+      for (uint32_t j = 0; j < waves; j++) same[i * waves + j] += (((w[i] ^ w[j]) >> 9) & 1u) == 0u;
+    }
+    wgps += one;
+    split[cu0]++;
+    if (b < 24u) {
+      char line[128];
+      int n = snprintf(line, sizeof line, "[pearl-amd] hwid block %u wgp %u simds", b, (w[0] >> 10) & 15u);
+      for (uint32_t i = 0; i < waves; i++) n += snprintf(line + n, sizeof line - (size_t)n, " %u", (w[i] >> 8) & 3u);
+      fprintf(stderr, "%s\n", line);
+    }
+  }
+  fprintf(stderr, "[pearl-amd] hwid %u blocks of %u waves, %u on one WGP; waves on CU 0:", blocks, waves, wgps);
+  for (uint32_t c = 0; c <= waves; c++) fprintf(stderr, " %u:%u", c, split[c]);
+  fprintf(stderr, "\n");
+  for (uint32_t i = 0; i < waves; i++) {
+    fprintf(stderr, "[pearl-amd] hwid wave %u on one CU with, %%:", i);
+    for (uint32_t j = 0; j < waves; j++) fprintf(stderr, " %.0f", 100.0 * same[i * waves + j] / blocks);
+    fprintf(stderr, "\n");
+  }
+}
+#endif
+
 // PEARL_AMD_TRACE: one line on stderr every ~10 s (more often in the first minute) with what
 // the last window's batches cost. "fold" and "hash" are each kernel's own GPU time, "span" a
 // batch's fold start to its hash's end. "wait" is the search thread blocked on a
@@ -1520,7 +1563,21 @@ extern "C" bool pearl_host_submit(void *handle, uint64_t nonce_base, uint32_t ba
     return false;
   }
   const int slot = (ctx->pendHead + ctx->pendCount) % Ctx::kSlots;
+#if PEARL_AMD_T96
+  // PEARL_AMD_T96 (pearl_amd_fold.h; timing only): the wmma12 fold's column tile is 288 wide, so a batch is the whole
+  // tiles in the card's usual width (4,032 columns of 4,096, 2,016 of 2,048). What a batch reports is its MACs over
+  // the 256 k an attempt stands for in pearl_core.cc's rate: a region here is 192 sums, so counting regions would
+  // read a third too high. nonce_base advances by the same count, m / 256 a column.
+  if (f.cap != PEARL_AMD_CAP_WMMA12 || !ctx->fuse) {
+    if (err && err_len) snprintf(err, err_len, "PEARL_AMD_T96 is for the wmma12 fold with the hash in the fold");
+    return false;
+  }
+  const uint32_t t96Cols = batchCols / PEARL_AMD_W12_BN * PEARL_AMD_W12_BN;
+  const uint32_t t96Col0 = (uint32_t)(nonce_base * 256u / ctx->profile.m);
+  const uint32_t regions = t96Cols / 32u * (ctx->profile.m / 8u);
+#else
   const uint32_t regions = ctx->batch;
+#endif
   // The batch's first column offset index, and the first column (row of B') it is: the
   // batch starts on a whole number of batches, so on a whole 64-column span.
   const uint32_t col_off = (uint32_t)((nonce_base / ctx->rowsValid) % ctx->colsValid);
@@ -1561,6 +1618,9 @@ extern "C" bool pearl_host_submit(void *handle, uint64_t nonce_base, uint32_t ba
   // nothing) and no hash kernel follows it. Every fold takes the test and the list either way.
   const bool fused = ctx->fuse && f.cap != PEARL_AMD_CAP_REF;
   if (fused) tr = nullptr;
+#if PEARL_AMD_HWID
+  tr = ctx->dTr[slot];   // PEARL_AMD_HWID (pearl_amd_fold.h; timing only): each wave's HW_ID1 goes here
+#endif
   switch (f.cap) {
     case PEARL_AMD_CAP_MFMA16:
       hipLaunchKernelGGL(pearl_amd_fold_mfma16, grid, block, 0, st, ap, bp, k, rank, col0, rv, tr, test, hitList);
@@ -1572,6 +1632,11 @@ extern "C" bool pearl_host_submit(void *handle, uint64_t nonce_base, uint32_t ba
       hipLaunchKernelGGL(pearl_amd_fold_wmma11, grid, block, 0, st, ap, bp, k, rank, col0, rv, tr, test, hitList);
       break;
     case PEARL_AMD_CAP_WMMA12:
+#if PEARL_AMD_T96
+      hipLaunchKernelGGL(pearl_amd_fold_wmma12, dim3(t96Cols / PEARL_AMD_W12_BN, ctx->profile.m / f.bm, 1), block, 0,
+                         st, ap, bp, k, rank, t96Col0, rv, tr, test, hitList);
+      break;
+#endif
       hipLaunchKernelGGL(pearl_amd_fold_wmma12, grid, block, 0, st, ap, bp, k, rank, col0, rv, tr, test, hitList);
       break;
     case PEARL_AMD_CAP_DOT4:
@@ -1661,6 +1726,9 @@ extern "C" bool pearl_host_collect(void *handle, PearlSearchResult *out, uint64_
       (void)hipGetLastError();
     }
   }
+#if PEARL_AMD_HWID
+  hwid_report(ctx, slot);
+#endif
   const uint32_t hits = ctx->hSlotCount[slot];
   if (attempts) *attempts = p.regions;
   ctx->extraHits.clear();

@@ -180,7 +180,46 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 #error "PEARL_AMD_W12_WR is 2 or 4 (8 with PEARL_AMD_W64KD: a 512x256 block of 16 waves64)"
 #endif
 #define PEARL_AMD_W12_BM (64u * PEARL_AMD_W12_WR)
+// PEARL_AMD_T96 (s4-amd, 22 December; opt-in and timing only): the wave64 fold (PEARL_AMD_W64K) with a 128 x 96 tile a
+// wave, 8 x 6 WMMA tiles, not 8 x 4. The block is 256 x 288, 6 waves (2 x 3), and runs 3 waves64 a SIMD, so two
+// blocks fill a WGP. For 48 WMMA tiles a wave then loads 8 A' and 6 B' fragments a slab where today's loads 12 and
+// 6: 22% fewer bytes into registers a MAC. A region is 32 rows by 6 columns, one lane's 192 sums, so a chunk's
+// readout is one word a lane and each of the 384 threads hashes one region. It is the whole fold but for one thing:
+// B' keeps the host's 256-column layout, so the words are not the protocol's and the build says
+// PEARL_AMD_CAP_TIMING. The same number of bytes comes from memory, in runs of whole lines as before.
+// The host counts MACs, not regions: 192 sums a region (pearl_host_hip.cpp).
+// PEARL_AMD_W64K_GRP picks how many A' tiles are loaded together; PEARL_AMD_W64K_RING=4 keeps four in registers and
+// loads one more as each is used up.
+// PEARL_AMD_ALLSHARE (timing only): every wave of a block loads the A' rows of wave row 0 and the B' columns of wave
+// column 0. Loads, register writes and WMMAs are unchanged, but the waves share every line, so it bounds what any
+// sharing of cached lines between waves can gain.
+// PEARL_AMD_HWID (timing only): each wave stores HW_ID1 to the transcript buffer; the host prints where the waves of
+// a block ran.
+#ifndef PEARL_AMD_T96
+#define PEARL_AMD_T96 0
+#endif
+#ifndef PEARL_AMD_ALLSHARE
+#define PEARL_AMD_ALLSHARE 0
+#endif
+#ifndef PEARL_AMD_HWID
+#define PEARL_AMD_HWID 0
+#endif
+#ifndef PEARL_AMD_W64K_RING
+#define PEARL_AMD_W64K_RING 0
+#endif
+#if PEARL_AMD_W64K_RING != 0 && PEARL_AMD_W64K_RING != 2 && PEARL_AMD_W64K_RING != 4
+#error "PEARL_AMD_W64K_RING is 0, 2 or 4"
+#endif
+#if PEARL_AMD_T96
+#if PEARL_AMD_W12_WR != 4
+#error "PEARL_AMD_T96 is for the 256-row block"
+#endif
+#define PEARL_AMD_W12_BN 288u
+#define PEARL_AMD_W12_T 384u
+#else
+#define PEARL_AMD_W12_BN PEARL_AMD_BN
 #define PEARL_AMD_W12_T (128u * PEARL_AMD_W12_WR)
+#endif
 #ifndef PEARL_AMD_SLAB
 #define PEARL_AMD_SLAB 32u
 #endif
@@ -263,7 +302,10 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 // prologue, one operand order swapped in the epilogue). On gfx11 the compiler also reorders some selects and readout
 // steps (753 VALU to 750), the same way in 1 and 2.
 #if PEARL_AMD_WALK && !defined(PEARL_AMD_WALK_W)
-#if defined(__gfx1201__)
+#if defined(__gfx1201__) && PEARL_AMD_T96
+#define PEARL_AMD_WALK_W 7   // a batch is 14 of its 288-column tiles
+#define PEARL_AMD_WALK_H 8
+#elif defined(__gfx1201__)
 #define PEARL_AMD_WALK_W 8
 #define PEARL_AMD_WALK_H 8
 #define PEARL_AMD_WALK_SW 2
@@ -591,7 +633,11 @@ struct PearlAmdWmma12 {
 #endif
 struct PearlAmdWmma12W64 {
   static constexpr int kWave = 64, kTM = 16, kTN = 16, kTK = 16;
+#if PEARL_AMD_T96
+  static constexpr int kWR = PEARL_AMD_W12_WR / 2, kWC = 3, kMT = 8, kNT = 6;   // PEARL_AMD_T96 (above)
+#else
   static constexpr int kWR = PEARL_AMD_W12_WR / 2, kWC = 4, kMT = 8, kNT = 4;   // W64H (above): one row of waves
+#endif
   static constexpr int kRegs = 4;
   static constexpr bool kEmulated = true;
   typedef int32_t AFrag;
@@ -1701,16 +1747,20 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   constexpr bool kGb11 = std::is_same<P, PearlAmdWmma11>::value && PEARL_AMD_GB11 && PEARL_AMD_BUFLD && PEARL_AMD_TILED;
   constexpr bool kGbAny = kGb || kGb11;
   constexpr bool kKD = kW64 && KS == 64 && PEARL_AMD_W64KD != 0;   // PEARL_AMD_W64KD (above): no staging at all
+  constexpr bool kT96 = kW64 && PEARL_AMD_T96 != 0;                // PEARL_AMD_T96 (above)
+  static_assert(!kT96 || (kKD && PEARL_AMD_W64GB == 1 && PEARL_AMD_QLDS == 2 && PEARL_AMD_RFRAME && PEARL_AMD_FUSE),
+                "PEARL_AMD_T96 is for the release's wave64 fold: nothing staged, the words in LDS, the hash in the fold");
   static_assert(BM <= 256 || kKD, "a 512-row block needs PEARL_AMD_W64KD: its staging would not fit in LDS");
   static_assert(!kGb || (PEARL_AMD_SERP && !PEARL_AMD_RDLATE && PEARL_AMD_PF2 && PEARL_AMD_PFX && PEARL_AMD_KPAIR &&
                          PEARL_AMD_LDS32 && PEARL_AMD_LDS32_PIN && PEARL_AMD_TILED && PEARL_AMD_BUFLD),
                 "PEARL_AMD_GB is for the RDNA 4 set's slab");
   static_assert(T == (int)(kW12 ? PEARL_AMD_W12_T : PEARL_AMD_THREADS) &&
-                    BM == (int)(kW12 ? PEARL_AMD_W12_BM : PEARL_AMD_BM) && BN == (int)PEARL_AMD_BN,
+                    BM == (int)(kW12 ? PEARL_AMD_W12_BM : PEARL_AMD_BM) &&
+                    BN == (int)(kW12 ? PEARL_AMD_W12_BN : PEARL_AMD_BN),
                 "the host launches every matrix fold as 256 threads over 128x256 tiles (wmma12: PEARL_AMD_W12_T over "
                 "PEARL_AMD_W12_BM x 256)");
-  static_assert((UA + UB) % T == 0 && UA % T == 0, "the staging must split evenly");
-  static_assert(WM % 32 == 0 && WN % 64 == 0, "a wave must hold whole 32x64 blocks");
+  static_assert(kT96 || ((UA + UB) % T == 0 && UA % T == 0), "the staging must split evenly");
+  static_assert(WM % 32 == 0 && (kT96 || WN % 64 == 0), "a wave must hold whole 32x64 blocks");
   static_assert(KS % P::kTK == 0, "a slab must hold whole k-steps");
 
 #if PEARL_AMD_DOT4_ADDR_ON
@@ -1806,7 +1856,7 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #if PEARL_AMD_LDS32_PIN
   // PEARL_AMD_LDS32_PIN: the thread's store offset (row t / QR, its half swapped) through an empty asm, so the
   // compiler keeps it in a VGPR and can't recompute it in the slab loop. The other rows are whole 128 further.
-  static_assert(UA % T == 0 && T % QR == 0, "PEARL_AMD_LDS32_PIN needs whole rows a unit");
+  static_assert(kT96 || (UA % T == 0 && T % QR == 0), "PEARL_AMD_LDS32_PIN needs whole rows a unit");
   int l32st = (t / QR) * S + 16 * ((t % QR) ^ l32sw);
 #if !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
   if constexpr (kL32) asm volatile("" : "+v"(l32st));
@@ -1919,9 +1969,10 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #if PEARL_AMD_QLDS && PEARL_AMD_REG2_ON
   // PEARL_AMD_QLDS (above): word j of thread t at sQ[j * T + t]. Each thread touches only its own words, and its
   // wave's LDS operations run in order, so no barrier is needed.
-  __shared__ uint32_t sQ[8 * T];
+  constexpr int kQW = kT96 ? 16 : 8;   // PEARL_AMD_T96: a lane holds a whole region, so all 16 of its words
+  __shared__ uint32_t sQ[kQW * T];
 #pragma unroll
-  for (int j = 0; j < 8; j++) sQ[j * T + t] = 0u;
+  for (int j = 0; j < kQW; j++) sQ[j * T + t] = 0u;
 #endif
 #if PEARL_AMD_ABLATE & 8
   uint32_t sink = 0u;   // PEARL_AMD_ABLATE bit 8: the words of the one fragment read a slab (slab_step)
@@ -2141,6 +2192,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
       x = __builtin_amdgcn_alignbit(x, x, (13u * (c >> 4)) & 31u);   // PEARL_AMD_RFRAME: right by 13 (c / 16)
 #endif  // PEARL_AMD_RFRAME
 #if PEARL_AMD_QLDS == 2
+      if constexpr (kT96) {   // PEARL_AMD_T96: the lane's own region, so its own word
+        __hip_atomic_fetch_xor(&sQ[(c & 15u) * (uint32_t)T + (uint32_t)t], x, __ATOMIC_RELAXED,
+                               __HIP_MEMORY_SCOPE_WORKGROUP);
+        return;
+      }
       // QLDS=2: no DPP step and no select. Both lanes of the pair XOR their own half into the keeping lane's word
       // (lane parity c & 1), so that word gets both halves.
       __hip_atomic_fetch_xor(&sQ[((c >> 1) & 7u) * (uint32_t)T + (((uint32_t)t & ~1u) | (c & 1u))], x,
@@ -2293,7 +2349,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   static_assert(!kGb || KS == 2 * P::kTK || kW64K, "PEARL_AMD_GB loads one k-pair a slab");
   static_assert(!kW64K || (kGb && PEARL_AMD_W64G), "W64K needs PEARL_AMD_W64GB");
 #if PEARL_AMD_BUFLD && PEARL_AMD_TILED && (PEARL_AMD_WMMA11 || PEARL_AMD_WMMA12)
+#if PEARL_AMD_ALLSHARE
+  const int gbOff = (lane & 15) * KS + (kW64 && !kW64K ? 8 : 16) * (lane >> 4);
+#else
   const int gbOff = (wc * WN + (lane & 15)) * KS + (kW64 && !kW64K ? 8 : 16) * (lane >> 4);
+#endif
   auto gb_load = [&](uint32_t slab, int nt) -> GbT {
     if constexpr (kW64 && !kW64K)
       return __builtin_bit_cast(GbT, __builtin_amdgcn_raw_buffer_load_b64(
@@ -2321,7 +2381,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   // PEARL_AMD_W64KD (above): tile mt of the wave's A' fragments for a slab, as the LDS read gave them; kdQ holds the
   // group the next WMMAs use.
 #if PEARL_AMD_BUFLD && PEARL_AMD_TILED && (PEARL_AMD_WMMA11 || PEARL_AMD_WMMA12)
+#if PEARL_AMD_ALLSHARE
+  const int gaOff = (lane & 15) * KS + 16 * (lane >> 4);
+#else
   const int gaOff = (wr * WM + (lane & 15)) * KS + 16 * (lane >> 4);
+#endif
   auto ga_load = [&](uint32_t slab, int mt) -> pearl_amd_v4i {
     return __builtin_bit_cast(pearl_amd_v4i, __builtin_amdgcn_raw_buffer_load_b128(
         rsA, gaOff + mt * P::kTM * KS, (int)(slab * (uint32_t)(BM * KS)), 0));
@@ -2329,10 +2393,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #else
   auto ga_load = [](uint32_t, int) { return pearl_amd_v4i{}; };
 #endif
-  pearl_amd_v4i kdQ[PEARL_AMD_W64K_GRP];
+  constexpr int kKdN = PEARL_AMD_W64K_RING ? PEARL_AMD_W64K_RING : PEARL_AMD_W64K_GRP;
+  pearl_amd_v4i kdQ[kKdN];
   if constexpr (kKD) {
 #pragma unroll
-    for (int i = 0; i < PEARL_AMD_W64K_GRP; i++) kdQ[i] = ga_load(0u, i);
+    for (int i = 0; i < kKdN; i++) kdQ[i] = ga_load(0u, i);
   }
   (void)kdQ; (void)ga_load;
   // PEARL_AMD_GB11 (above): k-step kk, tile nt of the wave's B' for a slab; lanes l and l + 16 load the same row.
@@ -2600,7 +2665,21 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #endif
             };
             PEARL_AMD_W64_PIN();
-            if constexpr (kKD) {
+            if constexpr (kKD && PEARL_AMD_W64K_RING != 0) {
+              // PEARL_AMD_W64K_RING (above): tile mt's 4 k-steps by the B' tiles, then its registers take the tile
+              // RING further on (this slab's, or the next slab's first ones).
+              constexpr int R = PEARL_AMD_W64K_RING ? PEARL_AMD_W64K_RING : 1;
+#pragma unroll
+              for (int mt = 0; mt < P::kMT; mt++) {
+#pragma unroll
+                for (int j = 0; j < 4; j++)
+#pragma unroll
+                  for (int nt = 0; nt < P::kNT; nt++) P::mma(acc[mt][nt], kdQ[mt % R][j], bq[nt][j]);
+                PEARL_AMD_W64_PIN();
+                kdQ[mt % R] = mt + R < P::kMT ? ga_load(s, mt + R) : ga_load(s + 1u, mt + R - P::kMT);
+                PEARL_AMD_W64_PIN();
+              }
+            } else if constexpr (kKD) {
               // PEARL_AMD_W64KD (above): the next group's loads first (this slab's, or the next slab's first group).
 #pragma unroll
               for (int g0 = 0; g0 < P::kMT; g0 += G) {
@@ -3009,7 +3088,19 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
     // 0-7) hash one region each, with the RFRAME rotation the store applies; waves 8-15 have nothing to do.
     __syncthreads();   // every lane's last ds_xor is in
     const uint32_t g = (uint32_t)t;
-    if (g < (uint32_t)(T / 2)) {
+    if constexpr (kT96) {   // PEARL_AMD_T96: every thread hashes the region it folded
+      uint32_t tm[16];
+      const uint32_t rl = (13u * ((slabs / perChunk - 1u) >> 4)) & 31u;
+#pragma unroll
+      for (int j = 0; j < 16; j++) {
+        const uint32_t x = sQ[(uint32_t)j * (uint32_t)T + g];
+        tm[j] = __builtin_amdgcn_alignbit(x, x, (32u - rl) & 31u);
+      }
+      const uint32_t rowIdx = 4u * ((tileRow + (uint32_t)(wr * WM)) / 128u) + 2u * (uint32_t)((lane >> 4) & 1)
+                              + (uint32_t)(lane >> 5);
+      const uint32_t colIdx = 16u * ((tileCol + (uint32_t)(wc * WN)) / 96u) + (uint32_t)(lane & 15);
+      pearl_amd_hash_region(tm, colIdx * rows_valid + rowIdx, test, hits);
+    } else if (g < (uint32_t)(T / 2)) {
       const uint32_t chunksAll = slabs / perChunk;
       uint32_t tm[16];
 #pragma unroll
@@ -3035,6 +3126,12 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
       pearl_amd_hash_region(tm, colIdx * rows_valid + rowIdx, test, hits);
     }
   }
+#endif
+#if PEARL_AMD_HWID
+  if (tr != nullptr && lane == 0)   // PEARL_AMD_HWID (above): block b's wave w at word b * waves + w
+    tr[(size_t)(blockIdx.y * gridDim.x + blockIdx.x) * (uint32_t)(T / W) + (uint32_t)wave] =
+        (uint32_t)__builtin_amdgcn_s_getreg(0xF817);
+  return;
 #endif
 #if !PEARL_AMD_STAMP
   if (tr == nullptr) return;   // the miner's launch; the fold test's passes a buffer and gets the words too
@@ -3169,6 +3266,8 @@ extern "C" __global__ __launch_bounds__(PEARL_AMD_THREADS) void pearl_amd_fold_w
 // 16-wave blocks a WGP), else none.
 #ifdef PEARL_AMD_WAVES
 #define PEARL_AMD_W12_WAVES PEARL_AMD_WAVES
+#elif PEARL_AMD_W64_ON && PEARL_AMD_T96
+#define PEARL_AMD_W12_WAVES 3   // PEARL_AMD_T96: 256 VGPRs, two 6-wave blocks a WGP
 #elif PEARL_AMD_W64_ON
 #define PEARL_AMD_W12_WAVES 4   // PEARL_AMD_W64: 4 waves64 a SIMD, the threads of 8 waves32
 #elif PEARL_AMD_W12_WR == 4
@@ -3324,6 +3423,9 @@ extern "C" __global__ void pearl_amd_caps(uint32_t *out) {
   if (PEARL_AMD_W64_ON && PEARL_AMD_W64K) out[0] |= PEARL_AMD_CAP_SLAB64;
   if (PEARL_AMD_KWRAP) out[0] |= PEARL_AMD_CAP_KWRAP;
 #if PEARL_AMD_ABLATE
+  out[0] |= PEARL_AMD_CAP_TIMING;
+#endif
+#if PEARL_AMD_T96 || PEARL_AMD_ALLSHARE || PEARL_AMD_HWID   // timing only too (the switches' comment, at the top)
   out[0] |= PEARL_AMD_CAP_TIMING;
 #endif
 #if PEARL_AMD_STAMP
