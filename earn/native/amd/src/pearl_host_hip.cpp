@@ -1421,9 +1421,60 @@ void hwid_report(Ctx *ctx, int slot) {
   if (++seen != 10) return;
   const uint32_t waves = kFolds[ctx->fold].threads / 64u;
   const uint32_t blocks = ctx->colBatch * PEARL_COLS_COUNT / PEARL_AMD_W12_BN * (ctx->profile.m / PEARL_AMD_W12_BM);
-  std::vector<uint32_t> h((size_t)blocks * waves);
-  if (waves > 16u || hipMemcpy(h.data(), ctx->dTr[slot], h.size() * sizeof(uint32_t), hipMemcpyDeviceToHost) != hipSuccess)
+  std::vector<uint32_t> raw(3u * (size_t)blocks * waves), h((size_t)blocks * waves);
+  if (waves > 16u || hipMemcpy(raw.data(), ctx->dTr[slot], raw.size() * sizeof(uint32_t), hipMemcpyDeviceToHost) != hipSuccess)
     return;
+  for (size_t i = 0; i < h.size(); i++) h[i] = raw[3 * i];
+  // How many waves a SIMD holds: over the middle 60% of the batch, each wave's time inside it over the SIMDs' time.
+  // Also the most at once on any SIMD, the time with exactly n there, and the blocks a WGP holds.
+  {
+    std::map<uint32_t, std::vector<std::pair<uint32_t, int>>> ev, bev;
+    const uint32_t t0 = raw[1];
+    int32_t lo = 0, hi = 0;
+    double life = 0.0;
+    for (size_t i = 0; i < h.size(); i++) {
+      lo = std::min(lo, (int32_t)(raw[3 * i + 1] - t0));
+      hi = std::max(hi, (int32_t)(raw[3 * i + 2] - t0));
+      life += raw[3 * i + 2] - raw[3 * i + 1];
+    }
+
+    const uint32_t span = (uint32_t)(hi - lo), a = span / 5u, b = span - span / 5u;
+    auto add = [&](std::map<uint32_t, std::vector<std::pair<uint32_t, int>>> &m, uint32_t key, uint32_t s, uint32_t e) {
+      s = std::max(s, a), e = std::min(e, b);
+      if (s < e) m[key].push_back({s, 1}), m[key].push_back({e, -1});
+    };
+    for (uint32_t k = 0; k < blocks; k++) {
+      uint32_t bs = ~0u, be = 0u;
+      for (uint32_t w = 0; w < waves; w++) {
+        const uint32_t *r = raw.data() + 3u * ((size_t)k * waves + w);
+        const uint32_t s = r[1] - t0 - (uint32_t)lo, e = r[2] - t0 - (uint32_t)lo;
+        add(ev, r[0] & 0x1D3F00u, s, e);
+        bs = std::min(bs, s), be = std::max(be, e);
+      }
+      add(bev, raw[3u * (size_t)k * waves] & 0x1D3C00u, bs, be);
+    }
+    const char *what[2] = {"waves a SIMD", "blocks a WGP"};
+    for (int q = 0; q < 2; q++) {
+      auto &m = q ? bev : ev;
+      double at[18] = {0.0}, all = 0.0, sum = 0.0;
+      for (auto &kv : m) {
+        std::sort(kv.second.begin(), kv.second.end());
+        uint32_t last = a;
+        int n = 0;
+        for (auto &p : kv.second) {
+          at[std::min(n, 17)] += p.first - last, last = p.first;
+          n += p.second;
+        }
+        at[0] += b - last;
+      }
+      for (int n = 0; n < 18; n++) all += at[n], sum += n * at[n];
+      fprintf(stderr, "[pearl-amd] hwid %s: mean %.2f over %zu of them; time with n, %%:", what[q], sum / all, m.size());
+      for (int n = 0; n < 18; n++)
+        if (at[n] > 0.0005 * all) fprintf(stderr, " %d:%.1f", n, 100.0 * at[n] / all);
+      fprintf(stderr, "\n");
+    }
+    fprintf(stderr, "[pearl-amd] hwid batch %.2f ms, a wave's life %.3f ms\n", span / 1e5, life / h.size() / 1e5);
+  }
   std::vector<uint32_t> same(waves * waves, 0u), split(waves + 1u, 0u);
   uint32_t wgps = 0u;
   for (uint32_t b = 0; b < blocks; b++) {
@@ -1437,7 +1488,7 @@ void hwid_report(Ctx *ctx, int slot) {
     }
     wgps += one;
     split[cu0]++;
-    if (b < 24u) {
+    if (b < 6u) {
       char line[128];
       int n = snprintf(line, sizeof line, "[pearl-amd] hwid block %u wgp %u simds", b, (w[0] >> 10) & 15u);
       for (uint32_t i = 0; i < waves; i++) n += snprintf(line + n, sizeof line - (size_t)n, " %u", (w[i] >> 8) & 3u);

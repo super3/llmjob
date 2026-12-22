@@ -197,10 +197,18 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 // PEARL_AMD_ALLSHARE (timing only): every wave of a block loads the A' rows of wave row 0 and the B' columns of wave
 // column 0. Loads, register writes and WMMAs are unchanged, but the waves share every line, so it bounds what any
 // sharing of cached lines between waves can gain.
-// PEARL_AMD_HWID (timing only): each wave stores HW_ID1 to the transcript buffer; the host prints where the waves of
-// a block ran.
+// PEARL_AMD_T96_WC=2: the same tile in 4-wave blocks of 256x192, one wave on each of a WGP's SIMDs, so three blocks
+// fill the WGP evenly. A 6-wave block puts two waves on two of the SIMDs and one on the others.
+// PEARL_AMD_HWID (timing only): each wave stores HW_ID1 and the time it started and ended to the transcript buffer; the
+// host prints where the waves of a block ran and how many waves a SIMD held.
 #ifndef PEARL_AMD_T96
 #define PEARL_AMD_T96 0
+#endif
+#ifndef PEARL_AMD_T96_WC
+#define PEARL_AMD_T96_WC 3
+#endif
+#if PEARL_AMD_T96_WC != 3 && PEARL_AMD_T96_WC != 2
+#error "PEARL_AMD_T96_WC is 3 (6-wave blocks of 256x288) or 2 (4-wave blocks of 256x192)"
 #endif
 #ifndef PEARL_AMD_T96_MAP
 #define PEARL_AMD_T96_MAP 0
@@ -224,8 +232,8 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 #if PEARL_AMD_W12_WR != 4
 #error "PEARL_AMD_T96 is for the 256-row block"
 #endif
-#define PEARL_AMD_W12_BN 288u
-#define PEARL_AMD_W12_T 384u
+#define PEARL_AMD_W12_BN (96u * PEARL_AMD_T96_WC)
+#define PEARL_AMD_W12_T (128u * PEARL_AMD_T96_WC)
 #else
 #define PEARL_AMD_W12_BN PEARL_AMD_BN
 #define PEARL_AMD_W12_T (128u * PEARL_AMD_W12_WR)
@@ -644,7 +652,7 @@ struct PearlAmdWmma12 {
 struct PearlAmdWmma12W64 {
   static constexpr int kWave = 64, kTM = 16, kTN = 16, kTK = 16;
 #if PEARL_AMD_T96
-  static constexpr int kWR = PEARL_AMD_W12_WR / 2, kWC = 3, kMT = 8, kNT = 6;   // PEARL_AMD_T96 (above)
+  static constexpr int kWR = PEARL_AMD_W12_WR / 2, kWC = PEARL_AMD_T96_WC, kMT = 8, kNT = 6;   // PEARL_AMD_T96 (above)
 #else
   static constexpr int kWR = PEARL_AMD_W12_WR / 2, kWC = 4, kMT = 8, kNT = 4;   // W64H (above): one row of waves
 #endif
@@ -1793,6 +1801,9 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   const uint32_t stCyc0 = pearl_amd_sgpr(pearl_amd_cycles());
   const uint32_t stRt0 = pearl_amd_sgpr(pearl_amd_realtime());
   uint32_t stPro = 0u, stLast = stCyc0, stLoop = 0u, stBar = 0u, stMem = 0u, stX16 = 0u, stX19 = 0u, stSeen = 0u;
+#endif
+#if PEARL_AMD_HWID
+  const uint32_t hwRt0 = pearl_amd_sgpr(pearl_amd_realtime());   // PEARL_AMD_HWID (above)
 #endif
   const int t = (int)threadIdx.x, wave = t / W, lane = t % W;
 #if PEARL_AMD_STAMP
@@ -3142,9 +3153,12 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   }
 #endif
 #if PEARL_AMD_HWID
-  if (tr != nullptr && lane == 0)   // PEARL_AMD_HWID (above): block b's wave w at word b * waves + w
-    tr[(size_t)(blockIdx.y * gridDim.x + blockIdx.x) * (uint32_t)(T / W) + (uint32_t)wave] =
-        (uint32_t)__builtin_amdgcn_s_getreg(0xF817);
+  if (tr != nullptr && lane == 0) {   // PEARL_AMD_HWID (above): block b's wave w at words 3 (b * waves + w)
+    uint32_t *o = tr + 3u * ((size_t)(blockIdx.y * gridDim.x + blockIdx.x) * (uint32_t)(T / W) + (uint32_t)wave);
+    o[0] = (uint32_t)__builtin_amdgcn_s_getreg(0xF817);
+    o[1] = hwRt0;
+    o[2] = pearl_amd_realtime();
+  }
   return;
 #endif
 #if !PEARL_AMD_STAMP
