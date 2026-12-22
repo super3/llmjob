@@ -32,7 +32,7 @@ def load_bench(**env):
     whatever another test module set SALAD_MINE_DIR to."""
     keys = ("BENCH_SET", "BENCH_LANE", "BENCH_COMMIT", "BENCH_BASE_SHA", "BENCH_VERIFY_SECS", "BENCH_CLASSES", "BENCH_HOSTS",
             "BENCH_TAP", "BENCH_OURS_SRC", "BENCH_FOLD", "BENCH_NOFOLD", "BENCH_PART", "BENCH_TAG", "BENCH_WANT", "BENCH_WANT_ONLY",
-            "BENCH_VER", "BENCH_VPOOL", "BENCH_SECS", "BENCH_PREFIX", "SALAD_MINE_DIR")
+            "BENCH_VER", "BENCH_VPOOL", "BENCH_SECS", "BENCH_PREFIX", "BENCH_SECOND", "SALAD_MINE_DIR")
     old = {k: os.environ.get(k) for k in keys}
     for k in keys:
         os.environ.pop(k, None)
@@ -365,6 +365,9 @@ class TestBenchRTX(unittest.TestCase):
         self.assertEqual(x.order(), "ours,peak,srb,ozm")
         x.st["results"] = {"RTX 2080 Ti": [res]}
         self.assertEqual(x.order(), "srb,peak,ozm,ours")
+        # A second PC that is a run of its own (BENCH_HOSTS=1, at the same time as the first) takes the same turn.
+        two = load_bench(BENCH_SET="rtx", BENCH_LANE="20", BENCH_PART="b", BENCH_HOSTS="1", BENCH_SECOND="1")
+        self.assertEqual(self.bench(two, cls=0, tries=0, group=None, results={}).order(), "srb,peak,ozm,ours")
         x.move_on("done")                       # a moved PC would keep the first group's order
         self.assertIsNone(x.st["group"])
 

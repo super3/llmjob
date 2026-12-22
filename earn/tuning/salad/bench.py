@@ -193,6 +193,9 @@ ONLY = [c.strip() for c in os.environ.get("BENCH_CLASSES", "").split(";") if c.s
 if ONLY:
     PLAN = [p for p in PLAN if p[0] in ONLY]
 HOSTS = int(os.environ.get("BENCH_HOSTS") or HOSTS)
+# BENCH_SECOND=1: this run is a card's second PC, when each PC is a run of its own (BENCH_HOSTS=1) so they race at the
+# same time. It takes the order the second PC takes (see order); without it both PCs would run ours first.
+SECOND = 1 if os.environ.get("BENCH_SECOND", "") == "1" else 0
 # BENCH_WANT: the table rows a probe is after (";" between them), when they are cards a class only sometimes hands
 # out (EXTRA): a 4070 Super from the 4070 class (16 November, to replace a 14 November row). The class's boxes go
 # on until each is recorded HOSTS times; a card that isn't wanted is still recorded, under its own row.
@@ -475,7 +478,7 @@ class Bench:
         """Which miner goes first, and so gets the warm-up. GTX: by box. AMD and RTX: by how many PCs of the class
         are recorded, so its two PCs take turns (each gets a group of its own, see move_on). RTX alternates ours
         first and SRBMiner first, as earn/tuning/benchmark.md's "How a host is tested" does."""
-        n = sum(len(self.st["results"].get(r, [])) for r in self.plan()[1])
+        n = SECOND + sum(len(self.st["results"].get(r, [])) for r in self.plan()[1])
         if SET == "amd":
             return "ours,srb" if n % 2 == 0 else "srb,ours"
         if SET == "rtx" and NOFOLD:
@@ -934,7 +937,7 @@ class Bench:
             self.adopt_lease()
         elif re.match(r"t[0-9]+-", PREFIX):
             sys.exit(f"BENCH_PREFIX {PREFIX!r} looks like a test-box prefix but isn't one: use t<slot>-<agent>- "
-                     "(slot 5-9, agent 1-16 lowercase letters or digits), e.g. t6-bnv2030-")
+                     "(slot 5-44, agent 1-16 lowercase letters or digits), e.g. t6-bnv2030-")
         while True:
             try:
                 self.beat()

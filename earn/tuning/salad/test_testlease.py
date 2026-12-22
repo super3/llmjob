@@ -122,7 +122,11 @@ class TestLease(Base):
     def test_names(self):
         self.assertEqual(tl.parse_name("t5-q4nv30-3090-1"), (5, "q4nv30", "3090", 1))
         self.assertEqual(tl.parse_name("t9-amd-7900xtx-42"), (9, "amd", "7900xtx", 42))
-        for bad in ("t4-a-3090-1", "t10-a-3090-1", "t5-a-3090-0", "t5-a-3090", "t5-a-b-c-3090-1", "biz-rtx3090-1",
+        for s in tl.SLOTS:                               # every slot a lock can have is one a name can carry
+            self.assertEqual(tl.parse_name(f"t{s}-a-3090-1"), (s, "a", "3090", 1))
+            self.assertEqual(tl.parse_prefix(f"t{s}-a-"), (s, "a"))
+        self.assertEqual((tl.SLOTS[0], tl.SLOTS[-1], len(tl.SLOTS)), (5, 44, 40))
+        for bad in ("t4-a-3090-1", "t45-a-3090-1", "t05-a-3090-1", "t100-a-3090-1", "t5-a-3090-0", "t5-a-3090", "t5-a-b-c-3090-1", "biz-rtx3090-1",
                     "nvtest-rtx3090", "t5-A-3090-1", "t5-a-3090-100", ""):
             self.assertIsNone(tl.parse_name(bad), bad)
 

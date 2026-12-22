@@ -559,7 +559,9 @@ after agents stopped.
 - **Take a lock first:** `python testlease.py take --agent <you>` (lowercase letters and digits, e.g. `q4nv30`).
   It makes `locks/salad-<slot>` with mkdir and writes `lease.json` (`agent`, `slot`, `groups`,
   `heartbeat_utc`). Hold one lock at most. A lock that exists is never yours to take, even if it looks stale:
-  only the reaper frees one.
+  only the reaper frees one. Slots are 5 to 44: llmjob2 runs 50 groups at once and the watcher's share is 10.
+- **To rerun many cards fast, give each PC its own `bench.py`**, with a lock, a `BENCH_PART` and `BENCH_HOSTS=1`,
+  and `BENCH_SECOND=1` on a card's second PC so the two still swap which miner goes first.
 - **Name groups `t<slot>-<agent>-<card>-<n>`**, card being amdtest.py's short class name:
   `t5-q4nv30-3090-1`, `t7-q4amd-9070xt-2`. `amdtest.py create` refuses any other name, and any name whose slot's
   lease isn't that agent's. The class can be left out; it comes from the card. Old names (`amdtest-rdna4-2`,

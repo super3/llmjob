@@ -5,7 +5,7 @@ Why: agents' test boxes were deleted while in use, and left running (and billed)
 lock was a bare folder with a free-text owner file, group names weren't tied to locks, and deletes weren't
 checked. Now:
 
-  * A lock is locks/salad-<slot> (slot 5..9), taken atomically with mkdir, with lease.json written straight after:
+  * A lock is locks/salad-<slot> (slot 5..44), taken atomically with mkdir, with lease.json written straight after:
         {"agent", "slot", "groups": [{"name", "state": "creating|live|deleting"}], "heartbeat_utc"}
   * A group is named t<slot>-<agent>-<card>-<n> (t5-q4nv30-3090-1), or t<slot>-<agent>-<lane>-<card>-<n> for a
     bench.py lane (t6-bnv2030-20-rtx2080ti-1). amdtest.py refuses to create or change one
@@ -43,15 +43,17 @@ DELETE_POLL_SECS = 10
 REAP_LIVE_DEFAULT = False
 
 ORG = "llmjob2"                    # the test org; the reaper never looks anywhere else
-SLOTS = range(5, 10)
+# llmjob2 runs 50 groups at once (Salad raised it on 11 December) and the watcher's share is 10, so tests get 40. It
+# was five slots until 22 December, when a rerun of ten cards ran five boxes at a time with 45 places empty.
+SLOTS = range(5, 45)
 LOCKS_DIR = os.environ.get("SALAD_LOCKS_DIR") or (
     r"C:\Users\template\AppData\Local\Temp\claude\18634d96a113c206\5675ce09-95f3-4f49-ac47-74a8f5730983"
     r"\scratchpad\locks")
 AGENT_RE = re.compile(r"[a-z0-9]{1,16}")
 # t<slot>-<agent>-[<lane>-]<card>-<n>. bench.py's lanes add a lane part (t6-bnv2030-20-rtx2080ti-1) and, when Salad
 # holds a name, an r<bump> after the number (-1r1). The slot and agent are always the first two parts.
-NAME_RE = re.compile(r"t([5-9])-([a-z0-9]{1,16})-(?:([a-z0-9]{1,8})-)?([a-z0-9]{1,16})-([1-9][0-9]?)(?:r[1-9][0-9]?)?")
-PREFIX_RE = re.compile(r"t([5-9])-([a-z0-9]{1,16})-")
+NAME_RE = re.compile(r"t([5-9]|[1-3][0-9]|4[0-4])-([a-z0-9]{1,16})-(?:([a-z0-9]{1,8})-)?([a-z0-9]{1,16})-([1-9][0-9]?)(?:r[1-9][0-9]?)?")
+PREFIX_RE = re.compile(r"t([5-9]|[1-3][0-9]|4[0-4])-([a-z0-9]{1,16})-")
 TAGS = ("[amdtest]", "[nvtest]", "[bench]")
 
 
@@ -171,7 +173,7 @@ def take(agent, slot=None, now=None):
     os.makedirs(locks_dir(), exist_ok=True)
     for s in ([slot] if slot else SLOTS):
         if s not in SLOTS:
-            raise SystemExit(f"slot must be 5-9, not {s}")
+            raise SystemExit(f"slot must be {SLOTS[0]}-{SLOTS[-1]}, not {s}")
         try:
             os.mkdir(lock_dir(s))
         except FileExistsError:
@@ -183,7 +185,7 @@ def take(agent, slot=None, now=None):
             f.write(f"{agent} (testlease, {iso(t)})\n")
         write_json(lease_path(s), {"agent": agent, "slot": s, "groups": [], "heartbeat_utc": iso(t)})
         return s
-    raise SystemExit("no free lock in salad-5..9")
+    raise SystemExit(f"no free lock in salad-{SLOTS[0]}..{SLOTS[-1]}")
 
 
 def require_owner(name):
