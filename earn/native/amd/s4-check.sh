@@ -33,7 +33,7 @@ if [ "${1:-}" = identity ]; then
   cp /tmp/keep/*.h /tmp/keep/*.cpp src/
   exit $bad
 fi
-T="-DPEARL_AMD_T96=1"
+T="-DPEARL_AMD_T96=1"; M="-DPEARL_AMD_T96_MAP=1"
 FORMS=(
   "base|"
   "t96g4|$T"
@@ -41,6 +41,10 @@ FORMS=(
   "t96g1|$T -DPEARL_AMD_W64K_GRP=1"
   "t96r4|$T -DPEARL_AMD_W64K_RING=4"
   "t96r2|$T -DPEARL_AMD_W64K_RING=2"
+  "t96g4m|$T $M"
+  "t96g2m|$T $M -DPEARL_AMD_W64K_GRP=2"
+  "t96g1m|$T $M -DPEARL_AMD_W64K_GRP=1"
+  "t96r4m|$T $M -DPEARL_AMD_W64K_RING=4"
   "share|-DPEARL_AMD_ALLSHARE=1"
   "hwid|-DPEARL_AMD_HWID=1"
 )
