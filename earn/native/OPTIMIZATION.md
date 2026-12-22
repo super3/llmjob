@@ -99,6 +99,8 @@ RDNA 4 (RX 9070 XT, 9060 XT):
 
 - Block shape: 512x256 -4.8%; 256x256 at 4 waves a SIMD -7.8%; W96 tile -5 to -5.8%; tile walks -0.1 to -0.25%;
   batch 512 -0.3%.
+- A 128x96 wave tile (22 December, timing stubs): -20% in 6-wave blocks, because a WGP holds only one; level (-0.06 to
+  +0.18%) in 4-wave blocks, although it loads 22% fewer bytes.
 - No LDS at all (DIRECT=1/2) -5.7 to -7.9%; A' from memory (ADIR) -2.4%; GB on the 9070 XT -0.3 to -2.2%.
 - Barriers and rings: split barriers -5 to -23%; lagged barrier LAGB=2 -4.5% (LAGB=1 level); RING4 -5.5 to
   -6.1%; RING4=3 spills; LAG -1.0 to -1.3%.
@@ -242,6 +244,10 @@ first.
    (table PC 5ae23c47), all of it clock (2,810 against 2,698 MHz), verify-hits 400/400. Built as the gfx1100/gfx1101
    default on goal/f-amdasm2 (0ac5bf6f; `PEARL_AMD_M=131072` turns it off). Still to do on 20 Nov: the SRBMiner race,
    a second PC, the 7900 XT and 7800 XT, and the Windows core. Worth trying on RDNA 4's cache too.
+
+7. RX 9070 XT, waves sharing operand lines: +2.3 to 2.4% when every wave of a block loads the same lines (22 December,
+   timing only, a generous bound). A layout that keeps correct output and reaches 32 KB of L0 fills a block-slab would get
+   at most about +1.6%. The 256x512 block with a split barrier is the untried form.
 
 ## Quantus
 

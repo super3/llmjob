@@ -1208,6 +1208,22 @@ round; ab2 and ab3 in the tools folder). Against the ship legs either side (323.
   read once. The chain register changes every step, so the reuse latch cannot hold it. SRBMiner pays the same
   readout, so its 18 W lower draw is more likely in its gathers and regroup.
 
+##### rig01, 22 December: the RTX 4090 still does November's work a clock
+
+Mid-November runs on this PC read 98.5% of Ada's 131.07 TH/s a GHz, after 99.1% on 12 November. Checked with mining
+stopped: `hashrate.js`, 60 s after 10 s of warm-up, rotation fold, 449 W, 76 to 78 °C, the release's own Windows cores.
+
+| Core | TH/s | MHz | Share of the ceiling |
+|---|---|---|---|
+| v0.7.9 | 338.47, 338.75, 338.07 | 2605, 2606, 2604 | 99.13, 99.17, 99.05% |
+| v0.7.1 (14 November) | 337.56, 337.83 | 2600, 2604 | 99.05, 98.98% |
+| v0.7.9, a new job every 30 s | 338.30 | 2607 | 99.01% |
+| v0.7.9, all 12 CPU threads busy | 338.55 | 2605 | 99.15% |
+
+- The low mid-November figure did not come back; its cause wasn't found.
+- Today's 338.4 against 12 November's 340.4 TH/s is clock: 2605 against 2621 MHz at the same watts.
+- Legs of one build differ by up to 0.2% here, so smaller gains need more rounds.
+
 ##### rig01, 19 November: why goal-nvk24's exchange trims faulted beside an LLM, and the fix (branch `goal/rtx40`)
 
 v0.7.7 left out `bxu=1 bimm=1` (13fd91ee): on rig01's RTX 4090 the cubin faulted with "misaligned address" within
@@ -9189,6 +9205,33 @@ map), so both wave64 builds have `-DPEARL_AMD_FUSE=0`, and so does a control. Fo
 W64GB's fold took 29.50 ms a batch at 2602 MHz against base's 29.40 at 2631: about 0.8% more work a clock, but 1.1%
 less clock. The same as on the 9070 XT: wave64 saves cycles and spends more energy, and the card is power-held.
 verify-hits of W64GB 400 of 400 (675 hits, 79 salts). Nothing ships.
+
+### Salad, 22 December: RDNA 4, a 128x96 wave tile, and what shared operand lines could save (branch `goal/s4-amd`, local only)
+
+Nothing ships. R2's paper design: a wave64 holds 8 x 6 WMMA tiles instead of 8 x 4, so it loads 22% fewer operand bytes
+per MAC. Timing stubs on v0.7.9's fold: the device work is the real fold's, but B' keeps the 256-column layout and the
+output was never checked, so each figure is an upper bound. `hashrate.js`, 40 s after 15 s of warm-up, 3 rounds in turn,
+percent against the base of the same job. The twins were within 0.06%.
+
+| Build | RX 9070 XT `4005eb49`, 303 W | RX 9070 XT `f3b6c003`, 329 W | RX 9060 XT `6128cfd6`, 169 W |
+|---|---|---|---|
+| today's fold | 144.86 TH/s, 2464 MHz | 144.14, 2441 MHz | 71.86, 2636 MHz |
+| the tile in 6-wave blocks (256x288), as designed | -19.5% | -20.2% | -20.1% |
+| the tile in 4-wave blocks (256x192) | +0.18% | -0.06% | +0.11% |
+| the same, four A' tiles kept and one loaded as each is used | -1.83% | -1.93% | -1.62% |
+| today's fold, every wave of a block loading the same lines (TIMING ONLY) | +2.31% | +2.41% | not run |
+
+- **Why the design lost:** a WGP holds one 6-wave block, not two. Timed wave by wave on `4005eb49`: 1.0 block a WGP and
+  1.5 waves a SIMD, against 2.0 and 4.0 for today's fold and 3.0 and 3.0 for the 4-wave blocks.
+- **The 22% cut in loads bought nothing** once the blocks packed: same clock, watts and work a clock.
+- **Registers** (gfx1200 and gfx1201 alike): 252 VGPRs with 21 spills for A' in groups of 4, 250 in groups of 2, 243 one
+  tile at a time, 192 today.
+- **Shared lines:** the bound is all clock (+2.0 to 2.3% at the same watts). It also skips half of A' and three quarters of
+  B' altogether, so it is generous. A real layout that reaches 32 KB of L0 fills a block-slab, from 48, would get at most
+  about +1.6% (derived).
+- **Wave placement:** a block's waves always go to SIMDs 0, 2, 1, 3 in turn, so even waves share one CU and odd waves the
+  other. A map giving each CU one A' row was 0.4 to 1.1% slower on the RX 9070 XT.
+- Dropped: RX 9060 XT `161df7f1` (145 W), whose twins differed by 4.2%.
 
 ### Arc rig, 10 November (PR #290's SYCL core; IAminer 1.0.0, SRBMiner 3.8.6 and 3.8.2, WildRig 0.52.1 and 0.51.9)
 
