@@ -49,6 +49,11 @@ SLOTS = range(5, 45)
 LOCKS_DIR = os.environ.get("SALAD_LOCKS_DIR") or (
     r"C:\Users\template\AppData\Local\Temp\claude\18634d96a113c206\5675ce09-95f3-4f49-ac47-74a8f5730983"
     r"\scratchpad\locks")
+# The race watch (22 December): the dashboard marks the cards being raced, and the founder had to report missing marks
+# five times. `take` hands out no lock on the coordinator's PC while the watch isn't running there, so nothing can race
+# unseen. The watch writes beat.json every minute. A PC without the folder has no dashboard to keep, so no check.
+RACEWATCH_DIR = os.environ.get("RACEWATCH_DIR") or r"C:\Users\template\racewatch"
+RACEWATCH_STALE_SECS = 10 * 60
 AGENT_RE = re.compile(r"[a-z0-9]{1,16}")
 # t<slot>-<agent>-[<lane>-]<card>-<n>. bench.py's lanes add a lane part (t6-bnv2030-20-rtx2080ti-1) and, when Salad
 # holds a name, an r<bump> after the number (-1r1). The slot and agent are always the first two parts.
@@ -161,6 +166,20 @@ def held_by(agent):
 
 
 # Agent side --------------------------------------------------------------------------------------------------
+
+def require_racewatch(now=None):
+    """SystemExit when this PC keeps the dashboard and its race watch hasn't checked in lately."""
+    if not os.path.isdir(RACEWATCH_DIR):
+        return
+    try:
+        with open(os.path.join(RACEWATCH_DIR, "beat.json"), encoding="utf-8") as f:
+            at = float(json.load(f)["t"])
+    except (OSError, ValueError, KeyError, TypeError):
+        at = 0
+    if (now if now is not None else now_s()) - at > RACEWATCH_STALE_SECS:
+        raise SystemExit("the dashboard's race watch isn't running, so this race wouldn't show there. The coordinator "
+                         f"starts it with: python -I {os.path.join(RACEWATCH_DIR, 'racewatch.py')} wait")
+
 
 def take(agent, slot=None, now=None):
     """Takes a free lock for agent: mkdir is the atomic step, lease.json follows at once. Refuses an existing lock
@@ -576,6 +595,7 @@ def main(argv=None, http=None):
     g.add_argument("--dry-run", dest="live", action="store_false")
     a = p.parse_args(argv)
     if a.cmd == "take":
+        require_racewatch()
         s = take(a.agent, a.slot)
         print(f"took salad-{s} for {a.agent}; name groups t{s}-{a.agent}-<card>-<n>")
     elif a.cmd == "release":

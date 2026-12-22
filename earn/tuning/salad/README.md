@@ -557,6 +557,7 @@ after agents stopped.
 
 - **Test boxes live in llmjob2 only** (`SALAD_ORG=llmjob2`). Never touch `llmjob`, the live fleet.
 - **Take a lock first:** `python testlease.py take --agent <you>` (lowercase letters and digits, e.g. `q4nv30`).
+  On the coordinator's PC it refuses while the dashboard's race watch isn't running, so no race goes unshown.
   It makes `locks/salad-<slot>` with mkdir and writes `lease.json` (`agent`, `slot`, `groups`,
   `heartbeat_utc`). Hold one lock at most. A lock that exists is never yours to take, even if it looks stale:
   only the reaper frees one. Slots are 5 to 44: llmjob2 runs 50 groups at once and the watcher's share is 10.
