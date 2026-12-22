@@ -1,7 +1,5 @@
 # Instructions for Claude
 
-Read this file at the start of every conversation and follow it.
-
 ## Writing
 
 Write plainly. Short sentences, ordinary words, no marketing language. Say what

@@ -37,7 +37,7 @@ Install **Node 22**, not the newest LTS. CI (`test.yml`, `miner-build.yml`, `dep
 
    Then verify by building rather than by grepping the source: `npm run build:site`, and confirm `dist/index.html` (the home page, which is the Earn download page) carries seven `v$NEW` URLs (4× `.exe` and 2× `.AppImage` download links, plus the HiveOS section's `llmjob-earn-$NEW.tar.gz` Installation URL) with no previous version anywhere in the file.
 
-   Do **not** go looking for literal version strings in the page to hand-edit — there are none. The links live in `site/pages/index.html` (the Earn page, which became the home page) and are templated as `{{!appVersion}}`, so the build substitutes the single `site/config.json` value into all seven URLs. This replaced an earlier hand-edited arrangement that went stale twice, lagging at v0.2.7 through two releases; the templating fixes that structurally. If you find yourself editing these URLs by hand, you are on a stale checkout.
+   Don't hand-edit version strings in the page. The links in `site/pages/index.html` use `{{!appVersion}}`, so the build fills all seven URLs from `site/config.json`. If you find literal versions there, you are on a stale checkout.
 
 5. **Run tests — must be green.** If a suite errors on a missing module (e.g. `jest-environment-jsdom`), the local `node_modules` is stale: run `npm install` in `earn/` then retry. Earn and server suites must both pass at the 100% coverage gate before proceeding.
 
@@ -72,7 +72,7 @@ Install **Node 22**, not the newest LTS. CI (`test.yml`, `miner-build.yml`, `dep
 ## Phase 2 — publish (after the founder merges)
 
 9. **Arm the auto-tag poll now** (background) so publishing fires the moment he merges — don't wait for him to say "merged". Poll `gh pr view <N> --json state,mergeCommit` every 30s; on `MERGED`:
-   - Read the merged version **robustly** — `node -p "JSON.parse(require('child_process').execSync('git show <sha>:earn/package.json').toString()).version"`. Note `-p`, not `-e`: **`node -e` evaluates without printing**, so it returns an empty string, the "could not read the version" guard fires, and the poll hands the job back on every single release. That is exactly what happened on v0.3.7 and v0.3.8 — the guard was right to refuse a version it could not read, but it could never read one. Whatever form you use, check it actually prints before trusting it; an earlier attempt used `readFileSync(0)` from a pipe and failed the same silent way.
+   - Read the merged version with `node -p "JSON.parse(require('child_process').execSync('git show <sha>:earn/package.json').toString()).version"`. Use `-p`, because `-e` prints nothing. Check that it prints a version before you arm the poll.
    - If it isn't `$NEW`, stop and report — never tag an unverified version.
    - Otherwise `git tag v$NEW <mergeCommit> && git push origin v$NEW` (the `v` prefix is required). The `v*` tag triggers `.github/workflows/miner-build.yml`, which builds and publishes the installers.
    - If the poll dies on a flaky read, just tag manually — the merge + version are what matter.
@@ -82,18 +82,7 @@ Install **Node 22**, not the newest LTS. CI (`test.yml`, `miner-build.yml`, `dep
 
     The HiveOS package is two more assets: `llmjob-earn-$NEW.tar.gz` and its unversioned copy `llmjob-earn-hiveos.tar.gz`. A failure to build or upload them only warns (the run summary says so), so the release can go out without them; check for both, and if they're missing, say so in your report rather than calling the release complete. The home page's flight sheet names `llmjob-earn-$NEW.tar.gz`, so its Installation URL is a dead link until that file is on the release. If the summary warns that the tarballs on the release are from an earlier run, both will be there but they hold that earlier run's binary and cores; report that too. To check the layout, `tar -tvzf` the versioned one: an `llmjob-earn/` folder with `h-config.sh`, `h-run.sh` and `h-stats.sh` (0755), `h-manifest.conf` stamped `CUSTOM_VERSION=$NEW`, `llmjob-earn-cli-linux` (0755), `llmjob-xmr-worker` (0755) and the cores (0644). The `Package HiveOS custom miner` step prints the same listing in the run log.
 
-11. **Write the release notes — the body is empty until you do.** The release is created by `electron-builder --publish always` (`miner-build.yml`), which publishes it with a **blank body**, titled just `$NEW`. Nothing in the workflow ever writes notes, so the changelog is empty unless you fill it in. Every release through v0.3.9 shipped that way. It is part of the release, not an optional extra.
-
-    - Build the notes from `git log --oneline --no-merges vPREV..v$NEW`, grouped into the same buckets as the PR body — but write them for **someone running a rig**, not as raw commit titles. "Accepted shares and worker names stay stable when a card ages out" beats "Keep shares and worker names stable when a card ages out"; a bare `git log` dump is not release notes.
-    - Lead with the install/update line: existing installs auto-update via `latest.yml`, new installs want the `LLMJob-Earn-Setup-$NEW.exe` / `LLMJob-Earn-$NEW.AppImage` names. HiveOS rigs don't auto-update: give the flight sheet's Installation URL, `https://github.com/super3/llmjob/releases/download/v$NEW/llmjob-earn-$NEW.tar.gz` (only when the HiveOS assets are on the release).
-    - Close with the compare link: `https://github.com/super3/llmjob/compare/vPREV...v$NEW`.
-    - Apply it and fix the bare-number title at the same time:
-      ```bash
-      gh release edit v$NEW --title "LLMJob Earn v$NEW" --notes-file <file>
-      ```
-    - Verify it took — `gh release view v$NEW --json name,isDraft,body` — rather than trusting the command's exit code.
-
-    If you'd rather fix this at the source, it needs a workflow step after the Linux publish that runs `gh release edit` (with `--generate-notes`, or from a checked-in changelog). That's a separate PR off `main` — don't fold a `.github/workflows/` change into the release commit.
+11. **Check the release notes.** `miner-build.yml` writes them from the release PR's description, up to `<!-- end of release notes -->` if it has that line, followed by GitHub's generated list. So before the merge, write that description for someone running a rig, and say that HiveOS rigs don't auto-update and need the new Installation URL (`https://github.com/super3/llmjob/releases/download/v$NEW/llmjob-earn-$NEW.tar.gz`). After the publish, read the result with `gh release view v$NEW --json name,isDraft,body`. Leave it alone unless the body is empty; if it is, tell the founder and write it from the PR description.
 
 12. **Update this rig to the release and leave it mining.** Do this after every release, without being asked. This box is rig01, a production rig, and the founder expects it on the new version straight away. The app downloads the update by itself but installs it only when it quits, so a rig that never restarts stays on the old version. v0.6.7 sat unapplied on rig01 until the founder noticed its RAM column was empty.
     - Check `%LOCALAPPDATA%\llmjob-earn-updater\pending\`. Its installer's sha512 must match the release's `latest.yml`. If it isn't there yet, download `LLMJob-Earn-Setup-$NEW.exe` from the release and check it the same way.
@@ -106,4 +95,3 @@ Install **Node 22**, not the newest LTS. CI (`test.yml`, `miner-build.yml`, `dep
 
 - Only the founder merges; you never merge the release PR yourself.
 - If `git push` is rejected for lacking the `workflow` scope, keep `.github/workflows/*` changes out of the release commit (the release bump shouldn't touch them anyway).
-- This mirrors the established flow and the `cut-release-poll-merge` guidance: prepare + push, poll every 30s, auto-tag on merge, confirm the release published.
