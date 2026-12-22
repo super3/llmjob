@@ -1354,7 +1354,7 @@ __device__ __forceinline__ uint32_t pearl_amd_group_xor(uint32_t x) {
 #if PEARL_AMD_STAMP && PEARL_AMD_W12_WR != 2
 #error "PEARL_AMD_STAMP counts 8 waves a block: build it with PEARL_AMD_W12_WR=2 (its default in a stamp build)"
 #endif
-#if PEARL_AMD_STAMP
+#if PEARL_AMD_STAMP || PEARL_AMD_HWID
 // The words a wave stores, and its counter's width (0 where the fold has no stamps). The record's layout is
 // the one test/stamp-summary.js reads (version 2).
 #define PEARL_AMD_STAMP_WORDS 16u
