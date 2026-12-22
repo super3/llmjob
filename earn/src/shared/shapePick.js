@@ -15,6 +15,10 @@
 // shapes, and nothing here changes how it opens. PEARL_SHAPE_TRIAL=0 turns trials off and
 // PEARL_SHAPE=<name> opens every card in that shape, for testing.
 //
+// shapeTrialSecs also lets an RTX 40 card's core time its two rotation fold loops (loopTrial in
+// native/src/pearl_core.cc). That core reports no shapes, so nothing is logged or saved here: the
+// core keeps its answer until the app closes.
+//
 // An RTX 50 card times its two rotation fold files the same way, but its turns end on a
 // whole salt, and a salt takes 4 to 12 s there, so a round of two turns takes 25 to 55 s.
 // 150 s gave a capped RTX 5080 three rounds, which read its +0.5% as +0.18% and kept the

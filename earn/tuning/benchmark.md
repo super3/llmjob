@@ -9284,10 +9284,32 @@ W64GB's fold took 29.50 ms a batch at 2602 MHz against base's 29.40 at 2631: abo
 less clock. The same as on the 9070 XT: wave64 saves cycles and spends more energy, and the card is power-held.
 verify-hits of W64GB 400 of 400 (675 hits, 79 salts). Nothing ships.
 
+### rig01 and Salad, 22 December: an RTX 40 card times both fold loops and keeps the faster
+
+Ships on #339. No single setting suits every RTX 40 card near its power limit (the next section), so the core now times both
+loops on the card while it mines: turns of 10 s after 3 s to settle, 4 to 9 rounds, from 45 s in, done 2.5 to 5 minutes in.
+It takes the RTX 30 loop only when the middle round is over +0.05% and it led in two thirds of the rounds. `Legs` are separate
+120 s runs with the loop pinned (50 s on rig01), with v0.7.9's fold files; `Trial` is what the core measured and chose.
+
+| PC | Limit | Legs: RTX 30 loop | Trial | Mines with |
+|---|---|---|---|---|
+| RTX 4070 Ti `dec5c9e8`, 97% of its limit | 285 W | **+0.30%** (171.28 against 170.77 TH/s) | +0.25%, +0.29%, +0.25%, +0.32% | the RTX 30 loop |
+| RTX 4070 Ti Super `d0982414`, 98% | 285 W | **-0.20%** (180.96 against 181.32) | -0.14%, -0.16%, -0.20%, -0.21% | the RTX 40 loop |
+| RTX 4090, rig01, on its cap | 450 W | -0.04% (338.41 against 338.54) | -0.03%, -0.05%, -0.11% | the RTX 40 loop |
+| RTX 4080 Super `c79c60f5`, on its cap | 320 W | not readable: legs of the same loop 3% apart | -4.6%, -0.26% | the RTX 40 loop |
+
+- **Correct:** `verify-hits.js` with the trial running: 400 of 400 on rig01 (native Windows, CI's core), 139 of 139 on
+  `dec5c9e8`, which switched during the run, and 145 of 145 on `d0982414`.
+- **Reopened core:** on rig01, `d0982414` and `dec5c9e8` a core opened again in the same process, as after an LLM prompt, went
+  straight to its answer (the RTX 30 loop on `dec5c9e8`).
+- **Cost while it times:** half of 2 to 4 minutes in the slower loop, about 0.1% of those minutes on a card that loses 0.2%.
+- **Not tested on a card:** the restart after a core clock offset change, an RTX 4060, and a card held by heat.
+- **Jobs every 10 s:** turns only pause for a job, but there were 14 in 300 s, so the answer comes later (rig01).
+
 ### Salad, 22 December: RTX 40, the RTX 30 loop on cards near their limit, and CUDA's memory clock switch
 
-Nothing ships. Published v0.7.9, one setting changed between legs of the same box, the stand-in pool with a new job every
-30 s. 120 s legs, the mean from 45 s on. Each RTX 30 loop leg is compared with the RTX 40 loop legs on either side of it.
+Neither ships as a setting for every card. Published v0.7.9, one setting changed between legs of the same box, the stand-in
+pool with a new job every 30 s. 120 s legs, the mean from 45 s on. Each RTX 30 loop leg is compared with the RTX 40 loop legs on either side of it.
 
 | PC | Limit | RTX 40 loop | RTX 30 loop | Change |
 |---|---|---|---|---|
@@ -9296,11 +9318,13 @@ Nothing ships. Published v0.7.9, one setting changed between legs of the same bo
 | RTX 4080 Super `6ffd429c`, capped at 96% | 320 W | 208.27, 96% | 208.50, 97% | +0.14% (SE 0.15), inside the noise |
 | RTX 4070 Ti `73bdba9b`, held by heat | 285 W | 165.56, 97% | 165.47, 96% | -0.05%, level |
 
-- **Not shipped:** the bar was +0.2% on both of the first two PCs, and one lost.
+- **Not shipped for every card:** the bar was +0.2% on both of the first two PCs, and one lost. The card's own timing, above,
+  ships instead.
 - **What decides it:** on those two PCs the RTX 30 loop did about 0.3% more work a clock for 0.8 to 1.3% more watts. It pays
   only where those watts fit under the limit.
-- **If it is retried:** `R30_ROOM` at 0.97 instead of 0.95 would switch `de7c5546` and leave the other three. One win is weak
-  evidence, and the first reading can mislead: RTX 4080 `8511a3cc` first read 95.4% and settled at 98.9%, on its cap.
+- **No reading tells them apart:** `R30_ROOM` at 0.97 instead of 0.95 would not reliably switch `de7c5546`: it named its power
+  cap (0x404) in 63% of its first minute's seconds and 86 to 99% later. The first reading can mislead too: RTX 4080 `8511a3cc`
+  first read 95.4% and settled at 98.9%, on its cap.
 - **`CUDA_DISABLE_PERF_BOOST=1` does nothing on Salad:** memory stayed at 10251 MHz in P2 on an RTX 4070 Super (`3548d8cc`) and
   an RTX 4070 (`fd0d870b`), driver 610.88. NVIDIA documents it for Linux hosts only, and native Linux wasn't tested.
 

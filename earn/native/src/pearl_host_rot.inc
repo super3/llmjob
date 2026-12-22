@@ -71,8 +71,9 @@ struct RotState {
     bool w8 = false;
   } forms[2];
   int formCount = 1, formNow = 0;
-  // RTX 40 (goal-r1-rtx40): form 1 is the RTX 30 file's loop, and the two are not for a trial. The core picks one
-  // by a rule on what holds the card's clock (pearl_host_rule_forms, pearl_core.cc). Both tiles are 192 x 256.
+  // RTX 40 (goal-r1-rtx40): form 1 is the RTX 30 file's loop, and the two are not for the launch shapes' trial. The
+  // core picks one by a rule on what holds the card's clock, or by timing both (pearl_host_rule_forms, pearl_core.cc).
+  // Both tiles are 192 x 256.
   bool formsByRule = false;
   uint32_t rowsValid = 0, colsValid = 0;           // valid row and column offsets (the share's nonce space)
   uint64_t tiles = 0;                              // tiles a salt
@@ -970,18 +971,18 @@ void rot_use_form(RotState *r, const PearlProfile *p, int i) {
 // The startup trial's side of the two files (pearl_host_shape_count and the two calls after it): how many forms
 // this context can run (0 for one), a form's name, and the switch, which the core makes only with no batch queued
 // and at a salt's start (a queued batch's hits are read with the tile it ran in, and a salt's tiles are counted in
-// one tile).
+// one tile). RTX 40's two loops share a tile, so the core may switch those at any batch.
 int rot_form_count(const Ctx *ctx) {
   return ctx->rot && ctx->rot->formCount > 1 && !ctx->rot->formsByRule ? ctx->rot->formCount : 0;
 }
 
-// RTX 40's two loops (RotState::formsByRule): how many the core's rule may pick from, 0 where there is one.
+// RTX 40's two loops (RotState::formsByRule): how many the core may pick from, 0 where there is one.
 int rot_rule_forms(const Ctx *ctx) {
   return ctx->rot && ctx->rot->formCount > 1 && ctx->rot->formsByRule ? ctx->rot->formCount : 0;
 }
 
 // PEARL_ROT_R30 on an RTX 40 card: 0 keeps the RTX 40 loop (the RTX 30 file is not loaded), 1 mines with the RTX 30
-// file's loop from the start; both turn the core's rule off. Unset (-1): the rule picks.
+// file's loop from the start; both turn the core's rule and its loop trial off. Unset (-1): the core picks.
 int rot_r30_env() {
   const char *v = getenv("PEARL_ROT_R30");
   return v && (v[0] == '0' || v[0] == '1') && v[1] == 0 ? v[0] - '0' : -1;
@@ -1073,7 +1074,8 @@ bool rot_create(Ctx *ctx, char *err, size_t err_len) {
   // sm_89 the same code for this kernel, and a compute 8.9 card runs the sm_86 file as it is (verify-hits on an RTX
   // 4070 Ti). Its loop has no B exchange and keeps its transcript in shared memory: it holds about 0.6 points more
   // of the tensor pipe and draws about 2% more power. So it is the faster loop only where nothing but the clock's
-  // own limit holds the card's clock, and the core picks it by that rule (pearl_core.cc). The tile, the tables and
+  // own limit holds the card's clock, or where its watts still fit under the limit. The core picks it by a rule for
+  // the first and by timing both loops for the rest (pearl_core.cc). The tile, the tables and
   // the offsets are the same in both files (ROT_SR), so only the fold kernel changes.
   if (major == 8 && minor == 9 && !rot_named() && rot_r30_env() != 0) {
     std::vector<char> img2;

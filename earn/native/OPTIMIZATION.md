@@ -63,7 +63,7 @@ Running agents:
 ## What shipped
 
 The gains came in small steps. RDNA 4 took about ten separate wins of 0.2 to 1.9% each. RTX 20, 30 and 40 got no
-kernel win in this round. Every change below passed the four gates.
+kernel win in this round, but RTX 40 later got a choice between two loops. Every change below passed the four gates.
 
 | Series | Change | Gain | Commit |
 |---|---|---|---|
@@ -80,6 +80,7 @@ kernel win in this round. Every change below passed the four gates.
 | RDNA 4 | Per-PC k trial at mining start | picks the faster size per PC | e896f813 |
 | RTX 50 | 5090 fold file (96x512 block, w8g=4), then trl=1 cq=0 | +1.5%, then +1.4 to 1.6%; 5090 at 100.1 to 100.4% | cd35909e, c580e560 |
 | RTX 50 | Both fold files timed at start-up (600 s trial) | the best file per card | 881bbfb4, ef136b4a |
+| RTX 40 | Both fold loops timed on the card, the faster kept (22 December) | +0.3% on a 4070 Ti, no loss where it doesn't pay | #339 |
 | RTX 50 | k-order refine for power-capped cards | +0.1 to 0.2% | v0.7.5 |
 | RTX 30/40/50 | Rotation fold on by default | +2.7 to 9.8% per PC (5070 Ti +5.5%) | v0.6.16 |
 | Arc B50 | xmx16f fold, then 2D loads and a pipelined k-step | 11.55 to 46.5 TH/s (4x) | b755ac1e, e447abad |
@@ -168,8 +169,8 @@ RTX 40 (Ada):
 - trl=2 fails one tile in six (a race). brr gives wrong results.
 - No cheaper correct form of the readout, the PRMT or the transcript word exists (worked out on paper).
 - ptxas -O1 -6.5%; -O2 builds byte-identical to the shipped -O3. TMA staging -0.24%.
-- The RTX 30 loop on cards at 95 to 99% of their power limit (22 December): +0.25% on one RTX 4080, -0.22% on an RTX 4070 Ti
-  Super, level on two more. It draws 0.8 to 1.3% more watts, so it pays only where they fit.
+- The RTX 30 loop on every card at 95 to 99% of its power limit (22 December): +0.25% on one RTX 4080, -0.22% on an RTX 4070
+  Ti Super, level on two more. It draws 0.8 to 1.3% more watts, so it pays only where they fit. Each card now times it.
 - `CUDA_DISABLE_PERF_BOOST=1` under WSL (22 December): memory stays at 10251 MHz.
 
 RTX 50 (Blackwell):
