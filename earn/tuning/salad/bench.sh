@@ -48,7 +48,7 @@ POOL_HOST=prl-us.kryptex.network; POOL_PORT=7048; SECS=${SECS:-300}; WARM=${WARM
 # PeakMiner, WildRig and OneZeroMiner publish no checksums, so theirs are the SHA-256 of the files as downloaded
 # on 9 November.
 VER=${VER:-v0.6.13}   # VER=v0.6.14 etc. runs another release of ours
-PEAK_VER=2.22.5; PEAK_SHA256=f9595e35e54106e715eabf6a34883980b6235193959df89e4cf5fd4c8aaa0951
+PEAK_VER=2.23.0; PEAK_SHA256=922a480dca4919c16ab5569b7427309f82eff0f4bc56c1f5072ef78f4636453c
 # SRBMiner 3.8.6 needs wget in the image. Without it, on Salad, it exited 73 within seconds and printed only its
 # interactive setup prompt ("Please enter a text with length between 1 and 50"), even for --list-algorithms (two
 # 2080 Tis, 9 November), so the tables of 9 to 10 November ran 3.8.2. With wget installed (the apt line below) it
@@ -68,7 +68,10 @@ PEAK_VER=2.22.5; PEAK_SHA256=f9595e35e54106e715eabf6a34883980b6235193959df89e4cf
 # PeakMiner 2.21.0 (586e1ebb...c1f3100), SRBMiner 3.9.0 (97de1525...790aa7a), OneZeroMiner 1.8.6 (47ea652d...e0747c0f00).
 # 12 December: SRBMiner 3.9.5 by its GitHub asset digest; the download also matched the release's own MD5
 # (7ba8e96d371eb6a741fd039b34f68b50). Until then: 3.9.4 (563a8cb7...1972fd075).
-SRB_VER=3.9.5; SRB_SHA256=944d294effbf7c2f2ab9e3fd370372447eb42ac53ea4d4c36ddb99fef4709ff0
+# 22 December: PeakMiner 2.23.0 and SRBMiner 3.9.9 by their GitHub asset digests; each download also matched the
+# checksum in its release's notes.
+# Until then: PeakMiner 2.22.5 (f9595e35...aaa0951), SRBMiner 3.9.5 (944d294e...f4709ff0).
+SRB_VER=3.9.9; SRB_SHA256=556c3dda1d901d454683521e2a6e2ae4df4f221bf274b15e7ed5dc402cda1ede
 WILD_VER=0.52.3; WILD_SHA256=7308c95f7c8c4c0d82aade61bb4ab3366decae2b9d04ac47b8c1dc6d1bdd2c44
 OZM_VER=1.8.7; OZM_SHA256=01b5ebfcba19dbc5ae449af917831accaec8b2de7e26c813ae720fa108585a00
 REL=https://github.com/super3/llmjob/releases/download/$VER
