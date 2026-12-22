@@ -731,6 +731,9 @@ class TestBenchLease(unittest.TestCase):
         p = mock.patch.multiple(self.m, STATE=f"{d}/s.json", STATUS=f"{d}/s.md", LOG=f"{d}/s.log")
         p.start()
         self.addCleanup(p.stop)
+        w = mock.patch.object(self.m.lease, "RACEWATCH_DIR", os.path.join(d, "no-watch-here"))
+        w.start()
+        self.addCleanup(w.stop)
         self.calls = []
         self.answers = {}            # (method, name) -> list of statuses used up front to back
         self.m.w.http = self.http
@@ -774,6 +777,17 @@ class TestBenchLease(unittest.TestCase):
         self.assertEqual(self.at_post["groups"], [{"name": self.G, "state": "creating"}])
         self.assertEqual(self.groups(), [(self.G, "live")])
         self.assertEqual(x.st["group"], self.G)
+
+    def test_no_box_while_the_race_watch_is_off(self):
+        self.m.lease.take("bnv2030", 6)
+        x = self.bench()
+        with mock.patch.object(self.m.lease, "RACEWATCH_DIR", tempfile.mkdtemp()):    # a watch that never ran
+            x.create()
+        self.assertFalse([c for c in self.calls if c[0] == "POST"])
+        self.assertEqual(self.groups(), [])
+        self.assertIn("race watch isn't running", read(self.m.LOG))
+        x.create()                                                   # the lane goes on once the watch is back
+        self.assertEqual(self.groups(), [(self.G, "live")])
 
     def test_no_box_without_the_agent_s_lease(self):
         self.m.lease.take("someone", 6)

@@ -399,6 +399,7 @@ def cmd_create(a):
         print(f"patch: {len(diff)} bytes, {len(env['PATCH_GZ_B64'])} chars as gzip+base64")
     b = body(name, class_id(cls), env, a.cpu, a.mem, a.storage_gb, a.priority)
     t_end = time.time() + min(a.retry, 520)
+    lease.require_racewatch()                 # one lock makes many boxes, so taking it isn't the only check
     lease.set_state(slot, name, "creating")   # before the POST, so a crash mid-create still leaves a record
     while True:
         s, j = w.http("POST", w.CB, b)

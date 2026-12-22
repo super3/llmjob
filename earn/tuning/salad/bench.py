@@ -556,6 +556,11 @@ class Bench:
                          "or make it part of the lane")
             if not self.lease_ok():
                 return
+            try:
+                lease.require_racewatch()
+            except SystemExit as e:
+                log(f"{e} The lane asks again on its next tick.")
+                return
             self.record(name, "creating")   # before the POST, so a crash mid-create still leaves a record
         order = self.order()
         # The HIP build on an AMD box needs amdtest's 4 vCPUs and 8 GB.
