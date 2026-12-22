@@ -703,14 +703,19 @@ Every miner, ours and each competitor, gets one figure: the mean of the hashrate
 measured run, startup included (the founder's rule, 15 November). `bench.sh` samples each miner every 15 s from
 the start of its run (t=15 to t=300 in a 5-minute run), from its API or, for ours, the CLI's latest rate line.
 `bench.py` averages all of those samples. Nothing is cut for warm-up, no single reading is used, and credited
-shares don't count. A sample with no reading before the miner's first one counts as 0 (it was starting); one after
-that is a failed read and is left out. A miner that showed a rate in fewer than half of its samples reads "no
-rate", as before. "% of best" is ours against the best competitor's figure.
+shares don't count. A sample with no reading is left out, except that a miner still without its first reading after
+a minute gets 0 for each one until it has it. A displayed 0 always counts. A miner that showed a rate in fewer than
+half of its samples reads "no rate", as before. "% of best" is ours against the best competitor's figure.
+
+Until 22 December a missing reading in the first minute counted as 0 too. SRBMiner's first one is sometimes missing,
+which took 5% off its 5-minute mean and put three of our rows above 100%.
+
+Under the table, a line for each PC gives every miner's mean after the first minute and ours against the best of
+them. SRBMiner takes up to about 45 s to reach its full rate, so ours usually reads lower there than in the table.
 
 Until 15 November ours was its mean after the first minute and each competitor its last reading after the first
 minute, so the two were taken differently: on an RTX 5060, OneZeroMiner's last sample was 83.0 TH/s against a mean
-of 80.6. Each result still keeps every sample and, under `means`, every miner's mean after the first minute, so a
-row can be scored again.
+of 80.6. Each result still keeps every sample, so a row can be scored again.
 
 ## AMD benchmark (bench.py)
 

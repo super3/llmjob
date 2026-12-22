@@ -6616,11 +6616,14 @@ class TestSpot(Base):
         b = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(b)
         lines = self.bench_lines(150.0, 152.0, 151.0, 149.0)
-        lines.insert(1, "[bench] 08:03:00 sample ours t=0 hs=? acc=0 rej=0")     # starting: counts 0
-        got = w.spot_score(lines)
-        parsed = b.parse(tuple(lines))
-        for k in ("ours", "peak", "srb", "ozm"):
-            self.assertAlmostEqual(got["miners"][k], b.figure(parsed["miners"][k])[0])
+        plain = w.spot_score(lines)["miners"]["ours"]
+        for t, same in ((0, True), (75, False)):    # no rate yet: left out in the first minute, 0 after it
+            more = lines[:1] + [f"[bench] 08:03:00 sample ours t={t} hs=? acc=0 rej=0"] + lines[1:]
+            got = w.spot_score(more)
+            parsed = b.parse(tuple(more))
+            for k in ("ours", "peak", "srb", "ozm"):
+                self.assertAlmostEqual(got["miners"][k], b.figure(parsed["miners"][k])[0])
+            self.assertEqual(got["miners"]["ours"] == plain, same)
 
     @needs_sh
     def test_spot_sh_runs_bench_sh_and_mines_again(self):

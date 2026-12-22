@@ -108,11 +108,32 @@ class TestBench(unittest.TestCase):
         self.assertAlmostEqual(v, sum(ths) / len(ths))
         self.assertNotEqual(round(v, 1), 83.0)
 
-    def test_no_reading_counts_as_0_while_starting_and_is_left_out_after(self):
+    def test_no_reading_is_left_out_in_the_first_minute_and_after_the_first_rate(self):
+        # A displayed 0 still counts; a missing reading doesn't.
         m = {"samples": [{"t": 15, "th": None}, {"t": 30, "th": 0.0}, {"t": 45, "th": 30.0}, {"t": 60, "th": None},
                          {"t": 75, "th": 30.0}]}
-        self.assertEqual(b.whole_run(m["samples"]), [0.0, 0.0, 30.0, 30.0])
-        self.assertEqual(b.figure(m), (15.0, None))
+        self.assertEqual(b.whole_run(m["samples"]), [0.0, 30.0, 30.0])
+        self.assertEqual(b.figure(m), (20.0, None))
+
+    def test_a_missing_first_reading_costs_a_miner_nothing(self):
+        # SRBMiner 3.9.4 on the RX 9070 XT 56664781: no reading at t=15 took its mean from 141.5 to 134.5 TH/s and
+        # put ours at 102.2%.
+        m = {"samples": [{"t": 15, "th": None}] + [{"t": t, "th": 142.0} for t in range(30, 301, 15)]}
+        self.assertEqual(b.figure(m), (142.0, None))
+
+    def test_a_miner_with_no_rate_after_a_minute_gets_0_for_it(self):
+        m = {"samples": [{"t": 15 * i, "th": None if i < 7 else 40.0} for i in range(1, 21)]}
+        self.assertEqual(b.whole_run(m["samples"]), [0.0] * 3 + [40.0] * 14)   # t=60, 75 and 90
+        self.assertAlmostEqual(b.figure(m)[0], 40.0 * 14 / 17)
+
+    def test_render_adds_each_pc_s_rates_after_the_first_minute(self):
+        h = {"machine": "9318a331-xx", "power": "250.00 W", "ours": (41.0, None), "peak": (42.5, None),
+             "srb": (39.0, None), "means": {"ours": 41.2, "peak": 42.0, "srb": 43.0}}
+        text = b.render({"results": {"GTX 1080 Ti": [h]}})
+        self.assertIn("- GTX 1080 Ti `9318a331` after the first minute: ours 41.2, PeakMiner 42.0, SRBMiner 43.0: "
+                      "95.8% of SRBMiner.", text)
+        for means in (None, {"ours": None, "peak": 42.0}, {"ours": 41.2, "peak": None}):
+            self.assertIsNone(b.steady_note("GTX 1080 Ti", {**h, "means": means}))
 
     def test_render_fills_rows_in_order_and_leaves_the_rest_empty(self):
         st = {"results": {"GTX 1080 Ti": [{"machine": "9318a331-xx", "power": "250.00 W", "ours": (None, "no build"),

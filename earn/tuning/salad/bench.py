@@ -319,13 +319,15 @@ def parse(lines):
 
 
 def whole_run(samples):
-    """A miner's readings over its whole run, startup included, in TH/s. A sample with no reading ("hs=?") before
-    the miner's first one counts as 0: it was starting and showed no rate. One after that is a failed read of its
-    API or log, and is left out."""
+    """A miner's readings over its whole run, startup included, in TH/s. A sample with no reading ("hs=?") is left
+    out: in the first minute the miner isn't showing a rate yet, and later it is a failed read of its API or log.
+    Only a miner still without its first reading after a minute gets 0 for each such sample: it is slow to start.
+    Until 22 December the first minute's counted as 0 too. SRBMiner's first one is sometimes missing, which took 5%
+    off its 5-minute mean and put three of our rows above 100% (RX 9070 XT, RX 9060 XT, RTX 4080)."""
     out, seen = [], False
     for x in samples:
         if x["th"] is None:
-            if not seen:
+            if not seen and x["t"] >= 60:
                 out.append(0.0)
             continue
         seen = True
@@ -356,8 +358,8 @@ def mean_watts(m):
 
 
 def late_mean(m):
-    """The mean of a miner's rates after its first minute, the rule ours was scored by until 15 November. Kept beside
-    each result so new rows can be set against old ones."""
+    """The mean of a miner's rates after its first minute, the rule ours was scored by until 15 November. Shown under
+    the table beside each row's figure (steady_note), because a miner that is slow to start scores low there."""
     late = [x["th"] for x in (m or {}).get("samples", []) if x["t"] >= 60 and x["th"]]
     return sum(late) / len(late) if late else None
 
@@ -381,6 +383,19 @@ NAMES = {"peak": "PeakMiner", "srb": "SRBMiner", "wild": "WildRig", "ozm": "OneZ
 
 def cell(v, why):
     return f"{v:.1f}" if v is not None else why
+
+
+def steady_note(row, h):
+    """The line under the table for one PC: each miner's mean after the first minute, and ours against the best of
+    them. None for a result without them (from before 11 November)."""
+    m = h.get("means") or {}
+    theirs = {k: m[k] for k in COMPETITORS if m.get(k)}
+    if not m.get("ours") or not theirs:
+        return None
+    best = max(theirs, key=theirs.get)
+    return (f"- {row} `{h['machine'][:8]}` after the first minute: ours {m['ours']:.1f}, "
+            + ", ".join(f"{NAMES[k]} {v:.1f}" for k, v in theirs.items())
+            + f": {m['ours'] / theirs[best] * 100:.1f}% of {NAMES[best]}.")
 
 
 def pc_note(row, h):
@@ -408,7 +423,7 @@ def pc_note(row, h):
 def render(st, sections=None):
     """Both tables, in earn/tuning/benchmark.md's shape, with what's filled so far. On AMD PeakMiner and OneZeroMiner
     aren't run and show 0, so "% of best" is ours against SRBMiner, and a line for each PC under the table
-    gives its copy rate and hit check."""
+    gives its copy rate and hit check. Every set has a line for each PC with the rates after the first minute."""
     out = []
     for title, rows in sections or SECTIONS:
         # A section whose results have a leg without the rotation fold (BENCH_NOFOLD) shows it beside ours, and
@@ -419,6 +434,7 @@ def render(st, sections=None):
                 "|---|---|---|---|" + ("---|" if two else "") + "---|" * len(COMPETITORS) + "---|"
                 + ("---|" if two else "")]
         notes = [pc_note(r, h) for r in rows for h in st["results"].get(r, []) if SET == "amd"]
+        notes += [n for r in rows for h in st["results"].get(r, []) if (n := steady_note(r, h))]
         for r in rows:
             hosts = st["results"].get(r, [])
             extra = any(r in e for e in EXTRA.values())

@@ -533,9 +533,9 @@ SPOT_NAMES = {"ours": "ours", "peak": "PeakMiner", "srb": "SRBMiner", "ozm": "On
 
 def spot_score(lines):
     """A spot check's bench.sh lines scored as bench.py scores a benchmark box (its parse, whole_run and figure):
-    each miner's mean displayed rate over its whole run, startup included, a sample with no rate before the first
-    counting 0, and a miner that showed a rate for under half its run not scored. pct is ours over the best
-    competitor."""
+    each miner's mean displayed rate over its whole run, startup included, a sample with no rate left out (counted
+    as 0 only after the first minute and before the miner's first rate), and a miner that showed a rate for under
+    half its run not scored. pct is ours over the best competitor."""
     card, samples = None, {}
     for text in lines:
         m = re.search(r"\[bench\] \S+ (.*)", text)
@@ -551,13 +551,13 @@ def spot_score(lines):
                 th = v / 1e12 if v > 1e9 else v
             except ValueError:
                 th = None
-            samples.setdefault(s.group(1), []).append(th)
+            samples.setdefault(s.group(1), []).append((int(s.group(2)), th))
     miners = {}
     for k, xs in samples.items():
         vals, seen = [], False
-        for x in xs:
+        for t, x in xs:
             if x is None:
-                if not seen:
+                if not seen and t >= 60:
                     vals.append(0.0)
                 continue
             seen = True
