@@ -3482,6 +3482,45 @@ class TestMonero(Base):
         self.assertAlmostEqual(self.x.st["xmr_tot"]["pending"], 0.001)   # the unconfirmed rewards
         self.assertAlmostEqual(self.x.st["xmr_tot"]["khs_1h"], 32.0782)  # the pool's own 1-hour hashrate
 
+    def prl_market(self, difficulty="68000000.5", reward="207758316437", price="1.42", status=200):
+        self.http.on("GET", "pearl.herominers.com/api/stats$",
+                     (status, {"lastblock": {"difficulty": difficulty, "reward": reward}, "pool": {"price": {"usd": price}}}))
+        self.x.st["mkt_t"] = 0
+        self.x.market()
+
+    def test_the_pearl_market_comes_from_herominers(self):
+        # prlscan's free API was shut off on 14 December (#340).
+        self.x.st["mkt"] = None
+        self.prl_market()
+        mk = self.x.st["mkt"]
+        th_hr = 1e12 * 3600 / (68000000.5 * 2 ** 48) * 2077.58316437
+        self.assertAlmostEqual(mk["prl_th_hr"] / th_hr, 1)
+        self.assertAlmostEqual(mk["usd_th_hr"] / (th_hr * 1.42), 1)
+        self.assertEqual(self.x.st["mkt_t"], self.clock[0])
+
+    def test_a_failed_pearl_market_read_keeps_the_last_one(self):
+        self.x.st["mkt"] = None
+        self.prl_market()
+        good = dict(self.x.st["mkt"])
+        self.prl_market(status=500)
+        self.prl_market(difficulty="0")
+        self.prl_market(price=None)
+        self.assertEqual(self.x.st["mkt"], good)
+        self.assertEqual(self.x.st["mkt_t"], 0)
+
+    def test_a_far_off_pearl_market_read_is_set_aside_until_it_repeats(self):
+        self.x.st["mkt"] = None
+        self.prl_market()
+        good = dict(self.x.st["mkt"])
+        self.prl_market(reward="2077583164")                 # a reward 100 times too small
+        self.clock[0] += 19 * 60
+        self.prl_market(reward="2077583164")
+        self.assertEqual(self.x.st["mkt"], good)
+        self.clock[0] += 61                                  # held 20 minutes, so it is real
+        self.prl_market(reward="2077583164")
+        self.assertAlmostEqual(self.x.st["mkt"]["prl_th_hr"] / (good["prl_th_hr"] / 100), 1, places=6)
+        self.assertNotIn("mkt_odd", self.x.st)
+
     def test_the_market_gives_what_a_hash_earns(self):
         self.http.on("GET", "monero.herominers.com/api/stats$",
                      (200, {"network": {"difficulty": 600_000_000_000}, "lastblock": {"reward": 600_000_000_000}}))

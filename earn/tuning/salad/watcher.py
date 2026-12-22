@@ -719,18 +719,33 @@ class W:
         st = self.st
         if st["mkt"] and now() - st["mkt_t"] < 300:
             return
-        s1, b = http("GET", "https://api.prlscan.com/v1/blocks?limit=1", timeout=30)
-        s2, p = http("GET", "https://api.prlscan.com/v1/market/prl", timeout=30)
-        if s1 == 200 and s2 == 200:
-            it = b["items"][0]
-            prl_th_hr = 1e12 * 3600 / (float(it["difficulty"]) * 2 ** 48) * float(it["reward_grains"]) / 1e8
-            price = float(p["price_usd"])
+        s, j = http("GET", "https://pearl.herominers.com/api/stats", timeout=30)
+        try:
+            it = j["lastblock"]
+            prl_th_hr = 1e12 * 3600 / (float(it["difficulty"]) * 2 ** 48) * float(it["reward"]) / 1e8
+            price = float(j["pool"]["price"]["usd"])
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            price = prl_th_hr = 0
+        # The same guard as xmr_market's: HeroMiners' Monero stats have answered far off for minutes at a time, and
+        # this figure decides what is rented.
+        old = st["mkt"]
+        if s == 200 and price > 0 and prl_th_hr > 0 and old and not (
+                near(prl_th_hr, old["prl_th_hr"], 3) and near(price, old["price"], 3)):
+            odd = st.get("mkt_odd")
+            if not (odd and near(prl_th_hr, odd["prl_th_hr"], 1.25) and near(price, odd["price"], 1.25)):
+                odd = st["mkt_odd"] = {"prl_th_hr": prl_th_hr, "price": price, "since": now()}
+            if now() - odd["since"] < 20 * MIN:
+                err(f"PRL market read set aside: {prl_th_hr:.3g} PRL per TH/s an hour at ${price}, against "
+                    f"{old['prl_th_hr']:.3g} at ${old['price']}")
+                return
+        if s == 200 and price > 0 and prl_th_hr > 0:
+            st.pop("mkt_odd", None)
             # A pool's work unit (share difficulty 1) is 2^32 hashes, so one share at 2^21 is 2^53 hashes.
             st["mkt"] = {"price": price, "prl_th_hr": prl_th_hr, "usd_th_hr": prl_th_hr * price,
                          "prl_unit": prl_th_hr * 2 ** 32 / (1e12 * 3600)}
             st["mkt_t"] = now()
         else:
-            err(f"market fetch failed {s1} {s2}")
+            err(f"market fetch failed {s}")
 
     def classes(self):
         st = self.st

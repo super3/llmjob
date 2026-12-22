@@ -677,9 +677,8 @@ describe('app boot and window lifecycle', () => {
     const ctx = await boot();
     expect(ctx.electron.BrowserWindow).toHaveBeenCalledTimes(1);
     expect(ctx.win().loadFile).toHaveBeenCalledWith(expect.stringContaining('index.html'));
-    // economics refreshed from the two prlscan endpoints
-    expect(ctx.io.getJson).toHaveBeenCalledWith(ctx.config.ECON_API.price);
-    expect(ctx.io.getJson).toHaveBeenCalledWith(ctx.config.ECON_API.blocks);
+    // economics refreshed from HeroMiners' pool stats
+    expect(ctx.io.getJson).toHaveBeenCalledWith(ctx.config.ECON_API);
     // econ refresh interval registered and unref'd
     const econ = ctx.interval(10 * 60 * 1000);
     expect(econ).toBeTruthy();
@@ -1055,6 +1054,8 @@ describe('balance handlers', () => {
       stats: { balance: String(5 * 1e8) },
       payments: [{ amount: 10 * 1e8 }],
     });
+    ctx.io.getJson.mockImplementation((url) => Promise.resolve(
+      url.includes('blockbook') ? { totalReceived: '0', totalSent: '0' } : null));
     const b = await ctx.invoke('balance:get', VALID_ADDR);
     expect(b).toEqual({ pending: 5, paid: 10, earned: 15, usd: 15 * ctx.config.ECON.PRL_USD });
     expect(ctx.io.getJson).toHaveBeenCalledWith(
@@ -1080,8 +1081,11 @@ describe('balance handlers', () => {
     ctx.io.getJson.mockResolvedValueOnce(null);
     expect(await ctx.invoke('balance:get', VALID_ADDR)).toBeNull();
     // a payload whose property access throws exercises the parse catch
-    ctx.io.getJson.mockResolvedValueOnce({ get stats() { throw new Error('boom'); } });
-    expect(await ctx.invoke('balance:get', VALID_ADDR)).toBeNull();
+    // (the pool's part is dropped; what the chain shows still stands)
+    ctx.io.getJson.mockImplementation((url) => Promise.resolve(url.includes('blockbook')
+      ? { totalReceived: String(16 * 1e8), totalSent: '0' }
+      : { get stats() { throw new Error('boom'); } }));
+    expect(await ctx.invoke('balance:get', VALID_ADDR)).toMatchObject({ pending: 0, paid: 16 });
   });
 
   // HeroMiners' 18 Nov 2026 relaunch dropped `balance` for an empty balance and
@@ -1089,34 +1093,60 @@ describe('balance handlers', () => {
   // received, and the pool alone failing still shows that.
   it('balance:get takes paid from the chain when the pool has lost it', async () => {
     const ctx = loadMain();
-    const chainUrl = 'https://api.prlscan.com/v1/addresses/' + VALID_ADDR;
+    const chainUrl = 'https://blockbook.pearlresearch.ai/api/v2/address/' + VALID_ADDR + '?details=basic';
+    const got = (prl) => ({ totalReceived: String(prl * 1e8), totalSent: '0' });
     const answer = (pool, chain, old = null) => ctx.io.getJson.mockImplementation((url) => {
       if (url === chainUrl) return chain instanceof Error ? Promise.reject(chain) : Promise.resolve(chain);
       if (url.startsWith('https://oldpearl.herominers.com/')) return Promise.resolve(old);
       return Promise.resolve(pool);
     });
     const P = ctx.config.ECON.PRL_USD;
-    answer({ stats: { firstSeen: '1795007097', paid_today: '0' }, payments: [] }, { external_received_grains: 16 * 1e8 });
+    answer({ stats: { firstSeen: '1795007097', paid_today: '0' }, payments: [] }, got(16));
     expect(await ctx.invoke('balance:get', VALID_ADDR)).toEqual({ pending: 0, paid: 16, earned: 16, usd: 16 * P });
-    answer({ stats: { balance: String(2 * 1e8) } }, { external_received_grains: 16 * 1e8 });
+    answer({ stats: { balance: String(2 * 1e8) } }, got(16));
     expect(await ctx.invoke('balance:get', VALID_ADDR)).toEqual({ pending: 2, paid: 16, earned: 18, usd: 18 * P });
     // The pool's own total wins when it is the larger one.
-    answer({ stats: { balance: '0', paid: String(20 * 1e8) } }, { external_received_grains: 16 * 1e8 });
+    answer({ stats: { balance: '0', paid: String(20 * 1e8) } }, got(16));
     expect(await ctx.invoke('balance:get', VALID_ADDR)).toEqual({ pending: 0, paid: 20, earned: 20, usd: 20 * P });
-    answer(null, { external_received_grains: 16 * 1e8 });
+    answer(null, got(16));
     expect(await ctx.invoke('balance:get', VALID_ADDR)).toEqual({ pending: 0, paid: 16, earned: 16, usd: 16 * P });
+    // Without the chain, the pool's wiped totals would show a wrong balance.
     answer({ stats: { balance: String(1e8) } }, new Error('offline'));
-    expect(await ctx.invoke('balance:get', VALID_ADDR)).toEqual({ pending: 1, paid: 0, earned: 1, usd: P });
+    expect(await ctx.invoke('balance:get', VALID_ADDR)).toBeNull();
     expect(ctx.io.getJson).toHaveBeenCalledWith(chainUrl);
     // The pre-relaunch pool's unpaid balance still counts until it moves over.
     // Its paid total plus the new pool's stands when the chain shows no more.
-    answer({ stats: { firstSeen: '1795007097' } }, { external_received_grains: 16 * 1e8 },
+    answer({ stats: { firstSeen: '1795007097' } }, got(16),
       { stats: { balance: String(0.5 * 1e8), paid: String(15 * 1e8) } });
     expect(await ctx.invoke('balance:get', VALID_ADDR)).toEqual({ pending: 0.5, paid: 16, earned: 16.5, usd: 16.5 * P });
-    answer({ stats: { balance: String(1e8) } }, null, { stats: { balance: String(0.5 * 1e8), paid: String(15 * 1e8) } });
+    answer({ stats: { balance: String(1e8) } }, got(0), { stats: { balance: String(0.5 * 1e8), paid: String(15 * 1e8) } });
     expect(await ctx.invoke('balance:get', VALID_ADDR)).toEqual({ pending: 1.5, paid: 15, earned: 16.5, usd: 16.5 * P });
     expect(ctx.io.getJson).toHaveBeenCalledWith(
       'https://oldpearl.herominers.com/api/stats_address?address=' + VALID_ADDR + '&longpoll=false');
+  });
+
+  // The explorer counts change an address paid back to itself as received.
+  it('balance:get leaves out what the address paid itself, page by page', async () => {
+    const ctx = loadMain();
+    const base = 'https://blockbook.pearlresearch.ai/api/v2/address/' + VALID_ADDR;
+    const tx = (txid, prl) => ({ txid, confirmations: 1, vout: [{ value: String(prl * 1e8), addresses: [VALID_ADDR] }] });
+    const answer = (pageOf) => ctx.io.getJson.mockImplementation((url) => {
+      if (url === base + '?details=basic') return Promise.resolve({ totalReceived: String(100 * 1e8), totalSent: String(90 * 1e8) });
+      const m = url.startsWith(base) && url.match(/&page=(\d+)$/);
+      if (m) return Promise.resolve(pageOf(Number(m[1])));
+      return Promise.resolve({ stats: { firstSeen: '1' } });
+    });
+    const paid = async () => { const b = await ctx.invoke('balance:get', VALID_ADDR); return b && b.paid; };
+    // 'b' is on both pages, pushed on by a new spend: it counts once.
+    answer((p) => ({ page: p, totalPages: 2, transactions: p === 1 ? [tx('a', 30), tx('b', 10)] : [tx('b', 10), tx('c', 5)] }));
+    expect(await paid()).toBe(55);
+    answer((p) => (p === 1 ? { page: 1, totalPages: 2, transactions: [tx('a', 30)] } : null));
+    expect(await paid()).toBeNull();
+    // An address with more spends than it will read shows no figure.
+    answer((p) => ({ page: p, totalPages: -1, transactions: [tx('t' + p, 1)] }));
+    expect(await paid()).toBeNull();
+    expect(ctx.io.getJson).toHaveBeenCalledWith(expect.stringMatching(/&page=10$/));
+    expect(ctx.io.getJson).not.toHaveBeenCalledWith(expect.stringMatching(/&page=11$/));
   });
 
   // Kryptex answers in whole coins, from its own API.
@@ -1138,10 +1168,10 @@ describe('balance handlers', () => {
     const ctx = loadMain({
       before: (c) => {
         c.io.getJson.mockImplementation((url) => {
-          if (url === c.config.ECON_API.price) return Promise.resolve({ price_usd: 0.5 });
-          if (url === c.config.ECON_API.blocks) {
-            return Promise.resolve({ items: [{ difficulty: 34.45e6, reward_grains: 2278e8 }] });
+          if (url === c.config.ECON_API) {
+            return Promise.resolve({ lastblock: { difficulty: '34450000', reward: '227800000000' }, pool: { price: { usd: '0.5' } } });
           }
+          if (url.includes('blockbook')) return Promise.resolve({ totalReceived: '0', totalSent: '0' });
           return Promise.resolve(null);
         });
       },

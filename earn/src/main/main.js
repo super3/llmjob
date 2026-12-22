@@ -319,17 +319,16 @@ const cpuHold = createCpuHold({
 });
 
 // Live network economics for earnings estimates. Starts as the static ECON
-// fallback and is refreshed from the prlscan API so the app's $/day and the
+// fallback and is refreshed from HeroMiners' pool stats so the app's $/day and the
 // balance's USD figure track the real network + price instead of drifting
 // (a stale fallback silently overstates earnings as the network grows).
 let liveEcon = Object.assign({}, ECON, { live: { price: false, difficulty: false, reward: false } });
 
-// Refresh liveEcon from the prlscan API (price, and the latest block's
+// Refresh liveEcon from HeroMiners' pool stats (price, and the latest block's
 // difficulty and reward). Best-effort: whatever doesn't come back falls back to
 // the ECON constants.
 async function refreshEconomics() {
-  const [market, blocks] = await Promise.all([getJson(ECON_API.price), getJson(ECON_API.blocks)]);
-  liveEcon = resolveEconomics({ market, blocks }, ECON);
+  liveEcon = resolveEconomics(await getJson(ECON_API), ECON);
   return liveEcon;
 }
 

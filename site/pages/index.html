@@ -971,7 +971,7 @@
   })();
 
   /* ---- Live price, difficulty and reward ---- */
-  // All from the prlscan API (the explorer's own backend, CORS-open), with
+  // All from HeroMiners' public pool stats (CORS-open), with
   // CoinGecko as a second source for the price. If any of it fails, the
   // snapshot stays and the note under the heading says so, rather than passing
   // off old numbers as today's: overstated earnings cost more trust than a
@@ -986,24 +986,20 @@
         .catch(() => null)
         .then((d) => { clearTimeout(t); return d; });
     }
-    async function livePrice() {
-      const m = await getJson('https://api.prlscan.com/v1/market/prl');
-      const p = m && num(m.price_usd);
-      if (p) return p;
+    async function coinGeckoPrice() {
       const cg = await getJson('https://api.coingecko.com/api/v3/simple/price?ids=pearl-2&vs_currencies=usd');
       return (cg && cg['pearl-2'] && num(cg['pearl-2'].usd)) || null;
     }
     (async () => {
-      const [price, blocks] = await Promise.all([
-        livePrice(),
-        getJson('https://api.prlscan.com/v1/blocks?limit=1'),
-      ]);
+      const stats = await getJson('https://pearl.herominers.com/api/stats');
+      const poolPrice = stats && stats.pool && stats.pool.price && num(stats.pool.price.usd);
+      const price = poolPrice || await coinGeckoPrice();
       let live = 0;
       if (price && price < 1000) { est.PRICE = price; live++; } // PRL is well under $1000
       // The latest block's difficulty and reward, which set the estimate.
-      const block = blocks && Array.isArray(blocks.items) && blocks.items[0];
+      const block = stats && stats.lastblock;
       const diff = block && num(block.difficulty);
-      const reward = block && num(block.reward_grains) && block.reward_grains / 1e8;
+      const reward = block && num(block.reward) && block.reward / 1e8;
       if (diff > 1 && diff < 1e15 && reward > 1 && reward < 1e6) {
         est.DIFFICULTY = diff; est.REWARD = reward; live++;
       }

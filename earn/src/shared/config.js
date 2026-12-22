@@ -132,7 +132,7 @@ const NETWORK = {
 };
 
 // Network economics for earnings estimates (see shared/earnings.js). The app
-// live-refreshes these from the prlscan API at runtime (see shared/economics.js
+// live-refreshes these from HeroMiners' pool stats at runtime (see shared/economics.js
 // + main.js); the constants here are only the offline fallback, so keep them
 // roughly current — a stale fallback silently overstates earnings (a network
 // whose difficulty doubled makes every estimate ~2x too high).
@@ -145,15 +145,13 @@ const ECON = {
   // The share of the work that pays you: what is left after the dev fee and the
   // pool fee, so a fee change in MINER reaches every estimate.
   FEE: 1 - (MINER.devFeePct + MINER.poolFeePct) / 100,
-  PRL_USD: 1.42, // PRL price in USD — prlscan (CoinMarketCap-sourced)
+  PRL_USD: 1.42, // PRL price in USD, from the same snapshot
 };
 
-// prlscan API endpoints the app live-refreshes economics from (CORS-open; the
-// explorer's own backend). Mirrors the site calculator's sources (site/pages/index.html).
-const ECON_API = {
-  price: 'https://api.prlscan.com/v1/market/prl',
-  blocks: 'https://api.prlscan.com/v1/blocks?limit=1',
-};
+// Where the app live-refreshes economics from: HeroMiners' public pool stats,
+// which carry the PRL price and the network's latest block. No key. The site
+// calculator (site/pages/index.html) reads the same one.
+const ECON_API = 'https://pearl.herominers.com/api/stats';
 
 // Local LLM inference (llama.cpp `llama-server`), run alongside the miner. It's
 // an OpenAI-compatible HTTP server we spawn like the mining engine; the same

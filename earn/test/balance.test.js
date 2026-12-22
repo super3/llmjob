@@ -2,7 +2,8 @@
 
 const {
   POOL_BASE, COIN_UNITS, buildBalanceUrl, parseBalance, buildPoolStatsUrl, parsePoolPriceUsd,
-  buildKryptexBalanceUrl, parseKryptexBalance, buildChainAddressUrl, parseChainReceived, withChainPaid,
+  buildKryptexBalanceUrl, parseKryptexBalance, buildChainAddressUrl, buildChainSpendsUrl, parseChainTotals,
+  parseSelfPaid, withChainPaid,
   OLD_POOL_BASE, sumBalances,
 } = require('../src/shared/balance');
 
@@ -222,24 +223,49 @@ describe('Kryptex balances', () => {
   });
 });
 
-// What prlscan says the address received, in grains (1e-8 PRL). HeroMiners'
-// 18 Nov 2026 relaunch wiped its paid totals; the chain still has them.
+// What the chain says the address received, from Pearl's official explorer, in
+// grains (1e-8 PRL). HeroMiners' 18 Nov 2026 relaunch wiped its paid totals.
 describe('paid on chain', () => {
-  test('targets the address record', () => {
-    expect(buildChainAddressUrl(' ' + ADDR + ' ')).toBe('https://api.prlscan.com/v1/addresses/' + ADDR);
-    expect(buildChainAddressUrl('a/b')).toBe('https://api.prlscan.com/v1/addresses/a%2Fb');
-    expect(buildChainAddressUrl(null)).toBe('https://api.prlscan.com/v1/addresses/');
+  const BASE = 'https://blockbook.pearlresearch.ai/api/v2/address/';
+  test('targets the address record, and a page of its spends', () => {
+    expect(buildChainAddressUrl(' ' + ADDR.toUpperCase() + ' ')).toBe(BASE + ADDR + '?details=basic');
+    expect(buildChainAddressUrl('a/b')).toBe(BASE + 'a%2Fb?details=basic');
+    expect(buildChainAddressUrl(null)).toBe(BASE + '?details=basic');
+    expect(buildChainSpendsUrl(ADDR, 2)).toBe(BASE + ADDR + '?details=txs&filter=inputs&pageSize=100&page=2');
   });
 
-  test('reads external received grains as PRL', () => {
-    expect(parseChainReceived({ external_received_grains: 43686878037, received_grains: 43686878037 })).toBe(436.86878037);
-    expect(parseChainReceived({ external_received_grains: '0' })).toBe(0);
+  test('reads the totals in grains', () => {
+    expect(parseChainTotals({ totalReceived: '13452223281465', totalSent: '0' })).toEqual({ received: 13452223281465, sent: 0 });
+    for (const bad of [null, undefined, 'x', [], {}, { totalReceived: '1' }, { totalReceived: '', totalSent: '0' },
+      { totalReceived: null, totalSent: '0' }, { totalReceived: '-1', totalSent: '0' }, { totalReceived: 'x', totalSent: '0' }]) {
+      expect(parseChainTotals(bad)).toBeNull();
+    }
   });
 
-  test('anything else is null', () => {
-    for (const bad of [null, undefined, 'x', [], {}, { external_received_grains: null },
-      { external_received_grains: '' }, { external_received_grains: -1 }, { external_received_grains: 'x' }]) {
-      expect(parseChainReceived(bad)).toBeNull();
+  test('adds up what a spend paid back to the address', () => {
+    const out = (value, ...addresses) => ({ value, addresses });
+    const tx = (txid, confirmations, ...vout) => ({ txid, confirmations, vout });
+    expect(parseSelfPaid({ page: 1, totalPages: 1, transactions: [
+      tx('a', 3, out('5', 'other'), out('70', ADDR), out('7', ADDR), { value: '1' }, null),
+      tx('b', 9, out('4', 'other')),
+      tx('c', 0, out('100', ADDR)), // unconfirmed: not in totalReceived either
+    ] }, ' ' + ADDR + ' ')).toEqual({ txs: [['a', 77], ['b', 0]], more: false });
+  });
+
+  test('knows when there is another page', () => {
+    const page = (p, n, list) => parseSelfPaid({ page: p, totalPages: n, transactions: list }, ADDR).more;
+    const one = [{ txid: 'a', confirmations: 1, vout: [] }];
+    expect(page(1, 2, one)).toBe(true);
+    expect(page(2, 2, one)).toBe(false);
+    expect(page(1, -1, one)).toBe(true);
+    expect(page(2, -1, [])).toBe(false);
+    expect(page(1, 1, undefined)).toBe(false);
+  });
+
+  test('an unusable page is null', () => {
+    for (const bad of [null, 'x', { transactions: 'x' }, { transactions: [null] }, { transactions: [{ txid: 'a' }] },
+      { transactions: [{ txid: 'a', confirmations: 1, vout: [{ value: 'x', addresses: [ADDR] }] }] }]) {
+      expect(parseSelfPaid(bad, ADDR)).toBeNull();
     }
   });
 

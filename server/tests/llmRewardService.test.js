@@ -150,14 +150,14 @@ describe('LlmRewardService', () => {
   describe('prices', () => {
     const ok = (body) => ({ ok: true, json: async () => body });
 
-    it('stores today\'s price from prlscan once a day', async () => {
-      fetchFn.mockResolvedValue(ok({ price_usd: '1.84' }));
+    it('stores today\'s price from HeroMiners once a day', async () => {
+      fetchFn.mockResolvedValue(ok({ pool: { price: { usd: '1.84' } } }));
       expect(await svc.recordTodayPrice()).toBe(1.84);
-      expect(fetchFn).toHaveBeenCalledWith(PRICE_URLS.prlscan);
+      expect(fetchFn).toHaveBeenCalledWith(PRICE_URLS.herominers);
       expect(await svc.recordTodayPrice()).toBe(1.84);
       expect(fetchFn).toHaveBeenCalledTimes(1);
       const rows = (await db.query('SELECT * FROM prl_prices')).rows;
-      expect(rows).toEqual([{ day: '2026-11-18', usd: 1.84, source: 'prlscan', fetched_at: NOW }]);
+      expect(rows).toEqual([{ day: '2026-11-18', usd: 1.84, source: 'herominers', fetched_at: NOW }]);
       expect(await svc.latestPrice()).toBe(1.84);
     });
 
@@ -165,6 +165,8 @@ describe('LlmRewardService', () => {
       fetchFn.mockResolvedValueOnce({ ok: false }).mockResolvedValueOnce(ok({ 'pearl-2': { usd: 1.7 } }));
       expect(await svc.fetchPrice()).toEqual({ usd: 1.7, source: 'coingecko' });
       fetchFn.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(ok({}));
+      expect(await svc.fetchPrice()).toBeNull();
+      fetchFn.mockResolvedValueOnce(ok({ pool: {} })).mockResolvedValueOnce(ok(null));
       expect(await svc.fetchPrice()).toBeNull();
       fetchFn.mockResolvedValueOnce(null).mockResolvedValueOnce(ok(null));
       expect(await svc.recordTodayPrice()).toBeNull();

@@ -32,10 +32,10 @@ const RATES = [
 const DAILY_CAP_PRL = 5;
 const MIN_PAYOUT_PRL = 1;
 
-// Where the PRL price comes from: prlscan first, CoinGecko second. The same
+// Where the PRL price comes from: HeroMiners first, CoinGecko second. The same
 // two sources the app and the website already read.
 const PRICE_URLS = {
-  prlscan: 'https://api.prlscan.com/v1/market/prl',
+  herominers: 'https://pearl.herominers.com/api/stats',
   coingecko: 'https://api.coingecko.com/api/v3/simple/price?ids=pearl-2&vs_currencies=usd',
 };
 
@@ -163,7 +163,7 @@ class LlmRewardService {
     return got.usd;
   }
 
-  // { usd, source } from prlscan, else CoinGecko, else null.
+  // { usd, source } from HeroMiners, else CoinGecko, else null.
   async fetchPrice() {
     const read = async (url) => {
       try {
@@ -173,9 +173,9 @@ class LlmRewardService {
         return null;
       }
     };
-    const scan = await read(PRICE_URLS.prlscan);
-    const fromScan = sanePrice(scan && scan.price_usd);
-    if (fromScan) return { usd: fromScan, source: 'prlscan' };
+    const hm = await read(PRICE_URLS.herominers);
+    const fromHm = sanePrice(hm && hm.pool && hm.pool.price && hm.pool.price.usd);
+    if (fromHm) return { usd: fromHm, source: 'herominers' };
     const cg = await read(PRICE_URLS.coingecko);
     const fromCg = sanePrice(cg && cg['pearl-2'] && cg['pearl-2'].usd);
     return fromCg ? { usd: fromCg, source: 'coingecko' } : null;
