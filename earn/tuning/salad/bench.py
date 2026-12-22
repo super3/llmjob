@@ -240,7 +240,8 @@ def parse(lines):
     """A box's "[bench]" lines into what it did: the card, each miner's samples, end, exit, and whether it's done.
     On AMD also the PC's copy rate, the hit check, the core's commit and any miner the box left out, and why."""
     out = {"card": None, "miners": {}, "done": False, "fail": None, "phase": None, "copy": None, "hitcheck": None,
-           "core": None, "loaded": None, "skipped": {}, "fold": {}, "built": [], "hitchecks": []}
+           "core": None, "loaded": None, "skipped": {}, "fold": {}, "built": [], "hitchecks": [],
+           "checked": None}
     for text in lines:
         m = re.search(r"\[bench\] \S+ (.*)", text)
         if not m:
@@ -253,6 +254,9 @@ def parse(lines):
             # A release box checks up to two cores, and says "hitcheck <core> ..." around each: every result is
             # kept, and the last one stays in "hitcheck".
             h = hit_check(body)
+            dev = re.match(r'hitcheck \S+ \{"device":\{"index":0,"name":"([^"]+)"', body)
+            if dev:
+                out["checked"] = dev.group(1)      # the card the hit check ran on, for a box whose card line is lost
             if h is not None or not out["hitchecks"]:
                 out["hitcheck"] = h
             if h is not None:
@@ -837,12 +841,16 @@ class Bench:
             self.st["seen"].append(self.st["machine"])
             self.move_on(r["fail"])
             return True
-        if r["done"] and not r["card"] and not self.st.get("reread") == self.st["machine"]:
-            # Salad can file a box's first lines after later ones, and read() had moved past them by then: two boxes
-            # finished with no card line on 22 December and weren't recorded. Read this PC's log again, from its start.
-            log(f"REREAD {self.st['group']}: done, but its card line never came")
-            self.st.update(reread=self.st["machine"], lines=[], log_t=self.st["pc_t"] - 120)
+        if r["done"] and not r["card"] and self.st.get("reread") != self.st["machine"]:
+            # A box's lines carry its PC's own clock. One ran 4 minutes slow on 22 December, so its first lines were
+            # stamped before the 2 minutes we read back, and the race wasn't recorded. Read again from 30 minutes back.
+            log(f"REREAD {self.st['group']}: done, but no card line; reading again from 30 min before its PC")
+            self.st.update(reread=self.st["machine"], lines=[], log_t=self.st["pc_t"] - 1800)
             return True
+        if r["done"] and not r["card"] and r["checked"]:
+            # Salad lost another box's first lines that day. The hit check names the card; its driver and power
+            # limit stay blank.
+            r["card"] = {"name": r["checked"], "driver": "", "power": "", "mem": ""}
         if r["done"] and r["card"]:
             row = row_for(r["card"]["name"], rows + EXTRA.get(cls, []))
             res = {"machine": self.st["machine"], "card": r["card"]["name"], "power": r["card"]["power"],

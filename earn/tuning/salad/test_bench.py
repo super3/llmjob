@@ -1013,10 +1013,30 @@ class TestBenchAMD(unittest.TestCase):
                 mock.patch.object(self.la.w, "http", lambda *a, **k: (200, {"instances": [
                     {"machine_id": "m1", "instance_id": "i1", "state": "running"}]})):
             x.tick()
-            self.assertEqual((x.st["lines"], x.st["log_t"], x.st["reread"]), ([], 28_000 - 120, "m1"))
+            self.assertEqual((x.st["lines"], x.st["log_t"], x.st["reread"]), ([], 28_000 - 1800, "m1"))
             x.st.update(lines=["2026-12-22T18:33:19Z|[bench] 18:33:19 all done"], log_t=29_900)
             x.tick()                                         # once a PC: it doesn't read the same log for ever
             self.assertEqual(x.st["log_t"], 29_900)
+
+    def test_a_box_whose_card_line_salad_lost_is_named_by_its_hit_check(self):
+        r = b.parse(['[bench] 18:21:23 hitcheck PASS secs=120 hits=1158 verified=400 failed=0 salts=149',
+                     '[bench] 18:21:23 hitcheck pearl_core_cu13.node {"device":{"index":0,"name":"NVIDIA GeForce RTX '
+                     '4060 Ti","fold":"tall"},"k":2048}'])
+        self.assertEqual((r["card"], r["checked"], len(r["hitchecks"])), (None, "NVIDIA GeForce RTX 4060 Ti", 1))
+        calls = []
+        self.with_salad(self.la, calls, now=30_000)
+        x = self.bench(self.la, cls=0, tries=0, group="bench-a-rx9070xt-1", machine="m1", instance="i1",
+                       pc_t=28_000, log_t=29_900, reread="m1", lines=[
+                           '2026-12-22T18:21:23Z|[bench] 18:21:23 hitcheck core.node {"device":{"index":0,"name":'
+                           '"AMD Radeon RX 9070 XT"}}',
+                           "2026-12-22T18:22:00Z|[bench] 18:22:00 sample srb t=60 hs=140e12 acc=3 rej=0",
+                           "2026-12-22T18:33:19Z|[bench] 18:33:19 all done"])
+        with mock.patch.object(x, "read"), mock.patch.object(self.la, "log"), mock.patch.object(x, "move_on"), \
+                mock.patch.object(self.la.w, "http", lambda *a, **k: (200, {"instances": [
+                    {"machine_id": "m1", "instance_id": "i1", "state": "running"}]})):
+            x.tick()
+        got = x.st["results"]["RX 9070 XT"][0]
+        self.assertEqual((got["machine"], got["card"], got["power"], got["driver"]), ("m1", "AMD Radeon RX 9070 XT", "", ""))
 
     def test_after_a_recorded_pc_the_next_one_gets_a_new_group_with_the_other_order(self):
         calls = []
