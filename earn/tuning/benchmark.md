@@ -518,7 +518,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RTX 4070 Super (12 GB) | Salad (220 W) | 28d2309c | 148.6 (v0.7.9) | 147.8 (2.23.0) | 151.9 (3.9.9) | 144.1 (1.8.7) | 97.8% |
 | RX 7900 XT (20 GB) | Salad | b72b3c24 | 49.3 (v0.7.9) | — | 48.9 (3.9.9) | — | 100.9% |
 | RX 9060 XT (16 GB) | Salad | 28ddb67e | 73.2 (v0.7.9) | — | 74.1 (3.9.9) | — | 98.8% |
-| RTX 4060 Ti (16 GB) | Salad (16 GB) | 19f456b0 | 92.3 (v0.7.9) | 91.5 (2.23.0) | 93.3 (3.9.9) | 93.2 (1.8.7) | 98.9% |
+| RTX 4060 Ti (16 GB) | Salad (165 W, 16 GB) | 19f456b0 | 92.3 (v0.7.9) | 91.5 (2.23.0) | 93.3 (3.9.9) | 93.2 (1.8.7) | 98.9% |
 | RTX 4070 (12 GB) | Salad (200 W) | 703590ed | 122.1 (v0.7.9) | 120.9 (2.23.0) | 124.1 (3.9.9) | 124.0 (1.8.7) | 98.4% |
 | RX 7900 XT (20 GB) | Salad | c4bd3864 | 52.0 (v0.7.9) | — | 51.3 (3.9.9) | — | 101.4% |
 
@@ -535,7 +535,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 - RX 7800 XT `d418f037` (no power limit read, driver ?): ours 35.3, PeakMiner not run, SRBMiner 33.0, OneZeroMiner not run: 107.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 4060 `97f35f8d` (115.00 W, driver 621.47): ours 67.0, PeakMiner 67.4, SRBMiner 68.0, OneZeroMiner 67.7: 98.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 4060 `fdb22a08` (115.00 W, driver 610.88): ours 64.4, PeakMiner 64.5, SRBMiner 65.4, OneZeroMiner 65.0: 98.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
-- RTX 4060 Ti `19f456b0` (no power limit read, driver ?): ours 92.3, PeakMiner 91.5, SRBMiner 93.3, OneZeroMiner 93.2: 98.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4060 Ti `19f456b0` (165 W, taken from our leg, which drew 163.9 to 165.1 W; Salad lost the lines with the limit and driver): ours 92.3, PeakMiner 91.5, SRBMiner 93.3, OneZeroMiner 93.2: 98.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 4060 Ti `3f33ff35` (136.95 W, driver 610.88): ours 88.4, PeakMiner 88.8, SRBMiner 90.0, OneZeroMiner 89.7: 98.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 4070 Super `5f5c6351` (220.00 W, driver 610.88): ours 152.5, PeakMiner 151.6, SRBMiner 155.6, OneZeroMiner 155.1: 98.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
 - RTX 4070 `703590ed` (200.00 W, driver 610.88): ours 122.1, PeakMiner 120.9, SRBMiner 124.1, OneZeroMiner 124.0: 98.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
