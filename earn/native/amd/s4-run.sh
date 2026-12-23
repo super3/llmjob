@@ -3,6 +3,7 @@
 # amdtest.sh's run task from earn/native/amd (RUN_GZ_B64 = "bash s4-run.sh"). hashrate.js for S4_SECS after S4_WARM,
 # S4_ROUNDS rounds, the order turning by one each round, with amd-smi's watts and clock beside each leg.
 #   S4_FORMS   "name=flags;name=flags"      S4_SHOW  forms run once for 12 s with their stderr shown (PEARL_AMD_HWID)
+#   S4_CHECK   forms whose fold test runs before the race, and S4_VERIFY  forms whose hits are checked after it
 set -u
 FORMS=${S4_FORMS:-base=;twin=-DPEARL_AMD_GOALTWIN=1}
 ROUNDS=${S4_ROUNDS:-3}; SECS=${S4_SECS:-40}; WARM=${S4_WARM:-15}
@@ -22,6 +23,7 @@ build() {   # NAME FLAGS
   rm -rf $V/t-$1; mkdir -p $V/t-$1; cp -r .. $V/t-$1/native; rm -rf $V/t-$1/native/amd/build
   ( cd $V/t-$1/native/amd && PEARL_AMD_CFLAGS="$2" ./build-amd.sh gpu "$ARCH" ) > $V/$1.log 2>&1
   cp $V/t-$1/native/amd/build/pearl_core_hip.node $V/$1.node 2>/dev/null
+  cp $V/t-$1/native/amd/build/pearl_amd_foldtest $V/$1.ft 2>/dev/null
   rm -rf $V/t-$1
 }
 for f in "${L[@]}"; do
@@ -54,6 +56,11 @@ for n in ${S4_SHOW:-}; do
   [ -f $V/$n.node ] || continue
   timeout 120 node ../probes/hashrate.js $V/$n.node 10 2 2>&1 | grep -E 'hwid|error|"th"' | head -60 | while IFS= read -r l; do out "$n | ${l:0:300}"; done
 done
+for n in ${S4_CHECK:-}; do
+  [ -f $V/$n.ft ] || { out "$n foldtest: no binary"; continue; }
+  timeout 300 $V/$n.ft 4096 1024 7 1 1 all 4096 > $V/ft 2>&1; rc=$?
+  out "$n foldtest rc=$rc: $(tail -n 3 $V/ft | tr '\n' '|' | cut -c1-330)"
+done
 race=()
 for n in "${names[@]}"; do case " ${S4_SHOW:-} " in *" $n "*) ;; *) race+=("$n") ;; esac; done
 N=${#race[@]}
@@ -64,5 +71,10 @@ for ((i = 0; i < ROUNDS; i++)); do
     out "R$((i + 1 + ${S4_FROM:-0})) $n $(leg "$n" "$SECS" "$WARM")"
     [ $i = 0 ] && [ $q = 0 ] && out "smi line: $(tail -n 1 $V/w | cut -c1-200)"
   done
+done
+for n in ${S4_VERIFY:-}; do
+  [ -f $V/$n.node ] || continue
+  timeout 400 node ../probes/verify-hits.js $V/$n.node 120 > $V/vh 2>&1; rc=$?
+  out "$n verify-hits rc=$rc: $(tail -n 3 $V/vh | tr '\n' '|' | cut -c1-330)"
 done
 out "done"

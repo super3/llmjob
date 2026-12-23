@@ -1,5 +1,5 @@
-# goal/s4-amd only, never to merge: this branch's test checks in place of the release workflow. Started by hand
-# (gh workflow run native-core.yml --ref goal/s4-amd); its commits skip CI.
+# goal/s5-cu only, never to merge: this branch's test checks in place of the release workflow. Started by hand
+# (gh workflow run native-core.yml --ref goal/s5-cu); its commits skip CI.
 name: native core
 
 on:

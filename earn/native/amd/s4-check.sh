@@ -33,23 +33,18 @@ if [ "${1:-}" = identity ]; then
   cp /tmp/keep/*.h /tmp/keep/*.cpp src/
   exit $bad
 fi
-T="-DPEARL_AMD_T96=1"; M="-DPEARL_AMD_T96_MAP=1"
+W="-mwavefrontsize64 -DPEARL_AMD_WAVE64=1 -DPEARL_AMD_W64K=1"
 FORMS=(
   "base|"
-  "t96g4|$T"
-  "t96g2|$T -DPEARL_AMD_W64K_GRP=2"
-  "t96g1|$T -DPEARL_AMD_W64K_GRP=1"
-  "t96r4|$T -DPEARL_AMD_W64K_RING=4"
-  "t96r2|$T -DPEARL_AMD_W64K_RING=2"
-  "t96g4m|$T $M"
-  "t96g2m|$T $M -DPEARL_AMD_W64K_GRP=2"
-  "t96g1m|$T $M -DPEARL_AMD_W64K_GRP=1"
-  "t96r4m|$T $M -DPEARL_AMD_W64K_RING=4"
-  "c2g2|$T -DPEARL_AMD_T96_WC=2 -DPEARL_AMD_W64K_GRP=2"
-  "c2g2m|$T -DPEARL_AMD_T96_WC=2 $M -DPEARL_AMD_W64K_GRP=2"
-  "c2r4m|$T -DPEARL_AMD_T96_WC=2 $M -DPEARL_AMD_W64K_RING=4"
-  "share|-DPEARL_AMD_ALLSHARE=1"
-  "hwid|-DPEARL_AMD_HWID=1"
+  "cu|-mcumode"
+  "cug2|-mcumode -DPEARL_AMD_W64K_GRP=2"
+  "cuk3|-mcumode -DPEARL_AMD_W64KD=3"
+  "cub2|-mcumode -DPEARL_AMD_W64GB=2 -DPEARL_AMD_W64K_GRP=2"
+  "cuhw|-mcumode -DPEARL_AMD_HWID=1"
+  "w8|$W -DPEARL_AMD_W12_WR=8"
+  "q8|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1"
+  "q8k3|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1 -DPEARL_AMD_W64KD=3"
+  "q8hw|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1 -DPEARL_AMD_HWID=1"
 )
 printf '%-8s %-7s %6s %6s %8s %6s %6s %7s %6s | %s\n' form target VGPRs SGPRs scratch vspill sspill LDS waves "loop: wmma bufload dsxor vxor barrier delay wait"
 for f in "${FORMS[@]}"; do

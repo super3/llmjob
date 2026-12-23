@@ -180,6 +180,16 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 #error "PEARL_AMD_W12_WR is 2 or 4 (8 with PEARL_AMD_W64KD: a 512x256 block of 16 waves64)"
 #endif
 #define PEARL_AMD_W12_BM (64u * PEARL_AMD_W12_WR)
+// PEARL_AMD_QMAP (s5-cu, 22 December, opt-in): for the 512x256 wave64 block (PEARL_AMD_W12_WR=8 with W64KD). The
+// dispatcher deals a block's waves to the WGP's two CUs in turn (PEARL_AMD_HWID), so in plain order each CU folds
+// all four A' rows by two B' columns: 40 KB of lines a slab. With the map, a CU folds two A' rows by all four B'
+// columns, 32 KB. The words are the same; only which wave folds which tile changes.
+#ifndef PEARL_AMD_QMAP
+#define PEARL_AMD_QMAP 0
+#endif
+#if PEARL_AMD_QMAP && PEARL_AMD_W12_WR != 8
+#error "PEARL_AMD_QMAP is for the 512x256 block (PEARL_AMD_W12_WR=8)"
+#endif
 // PEARL_AMD_T96 (s4-amd, 22 December; opt-in and timing only): the wave64 fold (PEARL_AMD_W64K) with a 128 x 96 tile a
 // wave, 8 x 6 WMMA tiles, not 8 x 4. The block is 256 x 288, 6 waves (2 x 3), and runs 3 waves64 a SIMD, so two
 // blocks fill a WGP. For 48 WMMA tiles a wave then loads 8 A' and 6 B' fragments a slab where today's loads 12 and
@@ -1816,6 +1826,8 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #endif
 #if PEARL_AMD_T96_MAP
   const int wr = wave % P::kWR, wc = wave / P::kWR;   // PEARL_AMD_T96_MAP (above)
+#elif PEARL_AMD_QMAP
+  const int wr = 2 * (wave & 1) + (wave >> 3), wc = (wave >> 1) & 3;   // PEARL_AMD_QMAP (above)
 #else
   const int wr = wave / P::kWC, wc = wave % P::kWC;
 #endif
@@ -3143,7 +3155,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
       (void)chunksAll;
       // A wave holds W / 2 regions. PEARL_AMD_W64 (goal-f-amd): its lane map's rows, as the store below has them.
       const int gw = (int)(g / (uint32_t)(W / 2)), gl = 2 * (int)(g % (uint32_t)(W / 2));
+#if PEARL_AMD_QMAP
+      const int gwr = 2 * (gw & 1) + (gw >> 3), gwc = (gw >> 1) & 3;
+#else
       const int gwr = gw / P::kWC, gwc = gw % P::kWC;
+#endif
       const uint32_t rowIdx = kW64 ? 4u * ((tileRow + (uint32_t)(gwr * WM)) / 128u) + 2u * (uint32_t)((gl >> 4) & 1)
                                          + (uint32_t)(gl >> 5)
                                    : 2u * ((tileRow + (uint32_t)(gwr * WM)) / 64u) + (uint32_t)(gl >> 4);
