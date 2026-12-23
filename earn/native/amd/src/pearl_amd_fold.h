@@ -1551,6 +1551,26 @@ __device__ __forceinline__ uint32_t pearl_amd_hw_id1() {
 #if PEARL_AMD_W64KS < 0 || PEARL_AMD_W64KS > 8 || (PEARL_AMD_W64KS && PEARL_AMD_W64K && PEARL_AMD_W64KD != 2)
 #error "PEARL_AMD_W64KS is 0 to 8, with PEARL_AMD_W64KD=2"
 #endif
+// PEARL_AMD_W64KC=1 (s5-cu, 22 December, opt-in): two classes of waves in the block, half a slab apart, on the one
+// barrier. In a block that fills a CU, all four waves of a SIMD reach the slab barrier together, and the last of them
+// runs alone. Here class 0 (the block's even wave rows) signals and waits at its slab's end, as at the plain barrier;
+// class 1 signals after KC_SIG of its 8 A' tiles and waits after KC_WAIT. So class 0 starts a slab once class 1 is a
+// quarter into the one before, and class 1 passes three quarters of a slab once class 0 has ended it: class 1 settles
+// half a slab behind, each class has work while the other waits, and class 1 finds the B' lines class 0 loaded in L0.
+// Every wave signals once and waits once a slab, in that order, so the count is the plain barrier's.
+#ifndef PEARL_AMD_W64KC
+#define PEARL_AMD_W64KC 0
+#endif
+#ifndef PEARL_AMD_W64KC_SIG
+#define PEARL_AMD_W64KC_SIG 2
+#endif
+#ifndef PEARL_AMD_W64KC_WAIT
+#define PEARL_AMD_W64KC_WAIT 6
+#endif
+#if PEARL_AMD_W64KC && (PEARL_AMD_W64KS || (PEARL_AMD_W64K && PEARL_AMD_W64KD != 2) || PEARL_AMD_W64K_ORD != 0 || \
+                        PEARL_AMD_W64KC_SIG < 1 || PEARL_AMD_W64KC_WAIT < PEARL_AMD_W64KC_SIG || PEARL_AMD_W64KC_WAIT > 8)
+#error "PEARL_AMD_W64KC needs W64KD=2, W64K_ORD=0, no W64KS, and 1 <= SIG <= WAIT <= 8"
+#endif
 #if PEARL_AMD_W64KD < 0 || PEARL_AMD_W64KD > 3
 #error "PEARL_AMD_W64KD is 0, 1, 2 or 3"
 #endif
@@ -1848,6 +1868,10 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   const int wr = PEARL_AMD_QMAP_WR(wave), wc = PEARL_AMD_QMAP_WC(wave);   // PEARL_AMD_QMAP (above)
 #else
   const int wr = wave / P::kWC, wc = wave % P::kWC;
+#endif
+#if PEARL_AMD_W64KC
+  // PEARL_AMD_W64KC (above): the wave's class, in an SGPR, so the class tests are scalar branches.
+  const uint32_t kcClass = (uint32_t)__builtin_amdgcn_readfirstlane(wr & 1);
 #endif
 #if PEARL_AMD_WALK_ON
   uint32_t tileX, tileY;   // PEARL_AMD_WALK (above): this block's tile
@@ -2737,6 +2761,16 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
                   PEARL_AMD_W64_PIN();
                 }
 #endif
+#if PEARL_AMD_W64KC && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
+                if (g0 + i + 1 == PEARL_AMD_W64KC_SIG) {   // PEARL_AMD_W64KC (above): class 1's half of the barrier
+                  if (kcClass != 0) __builtin_amdgcn_s_barrier_signal(-1);
+                  PEARL_AMD_W64_PIN();
+                }
+                if (g0 + i + 1 == PEARL_AMD_W64KC_WAIT) {
+                  if (kcClass != 0) __builtin_amdgcn_s_barrier_wait(-1);
+                  PEARL_AMD_W64_PIN();
+                }
+#endif
               }
 #endif
             };
@@ -2903,6 +2937,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
     __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup");
 #endif
 #endif
+#elif PEARL_AMD_W64KC && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
+    if (kcClass == 0) {   // PEARL_AMD_W64KC (above)
+      __builtin_amdgcn_s_barrier_signal(-1);
+      __builtin_amdgcn_s_barrier_wait(-1);
+    }
 #elif PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
     __builtin_amdgcn_s_barrier_wait(-1);   // PEARL_AMD_W64KS (above)
 #elif PEARL_AMD_PFX

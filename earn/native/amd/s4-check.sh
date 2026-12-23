@@ -36,11 +36,11 @@ fi
 W="-mwavefrontsize64 -DPEARL_AMD_WAVE64=1 -DPEARL_AMD_W64K=1"
 FORMS=(
   "base|"
-  "o4|-DPEARL_AMD_W64K_ORD=4"
-  "cuo4|-mcumode -DPEARL_AMD_W64K_ORD=4"
-  "q8o4|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1 -DPEARL_AMD_W64K_ORD=4"
-  "o4g2|-DPEARL_AMD_W64K_ORD=4 -DPEARL_AMD_W64K_GRP=2"
-  "cub2|-mcumode -DPEARL_AMD_W64GB=2 -DPEARL_AMD_W64K_GRP=2"
+  "cukc|-mcumode -DPEARL_AMD_W64KC=1"
+  "cukc13|-mcumode -DPEARL_AMD_W64KC=1 -DPEARL_AMD_W64KC_SIG=1 -DPEARL_AMD_W64KC_WAIT=3"
+  "cukc35|-mcumode -DPEARL_AMD_W64KC=1 -DPEARL_AMD_W64KC_SIG=3 -DPEARL_AMD_W64KC_WAIT=5"
+  "q8kc|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1 -DPEARL_AMD_W64KC=1"
+  "bkc|-DPEARL_AMD_W64KC=1"
 )
 printf '%-8s %-7s %6s %6s %8s %6s %6s %7s %6s | %s\n' form target VGPRs SGPRs scratch vspill sspill LDS waves "loop: wmma bufload dsxor vxor barrier delay wait"
 for f in "${FORMS[@]}"; do
@@ -59,5 +59,5 @@ for f in "${FORMS[@]}"; do
 done
 for f in "${FORMS[@]}"; do
   n=${f%%|*}; fl=${f#*|}
-  if clang_out=$(PEARL_AMD_CFLAGS="$fl" /opt/rocm/lib/llvm/bin/clang++ -x hip --offload-arch=gfx1201 --rocm-path=/opt/rocm -std=c++17 -E -dM --cuda-host-only $fl src/pearl_amd_fold.h 2>&1 >/dev/null | grep -m2 'error:'); then echo "$n host pass: $clang_out"; else echo "$n host pass ok"; fi
+  if clang_out=$(PEARL_AMD_CFLAGS="$fl" /opt/rocm/lib/llvm/bin/clang++ -x hip --offload-arch=gfx1201 --rocm-path=/opt/rocm -std=c++17 -E -dM -I../src -Isrc --cuda-host-only $fl src/pearl_amd_fold.h 2>&1 >/dev/null | grep -m2 'error:'); then echo "$n host pass: $clang_out"; else echo "$n host pass ok"; fi
 done
