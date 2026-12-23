@@ -1536,6 +1536,17 @@ __device__ __forceinline__ uint32_t pearl_amd_hw_id1() {
 // =3: the barrier only at chunk ends (every other slab). With PEARL_AMD_W12_WR=8 the block is 512x256, 16 waves64
 // (1024 threads, one block a WGP): a quarter fewer bytes from L2 a MAC, and with nothing staged the barrier has no
 // stores or reads waiting on it.
+// PEARL_AMD_W64KS=n (s5-cu, 22 December, opt-in): the slab barrier split. A wave signals after n of a slab's 8 A' tiles
+// (0: the plain barrier) and waits where the barrier stood. Nothing is staged, so the barrier only keeps the waves
+// that share lines in step; split, a wave can start its next slab while the others still finish the last 8 - n tiles.
+// For the blocks that share a whole CU (-mcumode, PEARL_AMD_QMAP): there all four waves of a SIMD are one block's, so
+// at a plain barrier nothing is left to run.
+#ifndef PEARL_AMD_W64KS
+#define PEARL_AMD_W64KS 0
+#endif
+#if PEARL_AMD_W64KS < 0 || PEARL_AMD_W64KS > 8 || (PEARL_AMD_W64KS && PEARL_AMD_W64KD != 2)
+#error "PEARL_AMD_W64KS is 0 to 8, with PEARL_AMD_W64KD=2"
+#endif
 #if PEARL_AMD_W64KD < 0 || PEARL_AMD_W64KD > 3
 #error "PEARL_AMD_W64KD is 0, 1, 2 or 3"
 #endif
@@ -2701,6 +2712,12 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #pragma unroll
                   for (int nt = 0; nt < P::kNT; nt++) P::mma(acc[g0 + i][nt], qa[i][j], bq[nt][j]);
                 PEARL_AMD_W64_PIN();
+#if PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
+                if (g0 + i + 1 == PEARL_AMD_W64KS) {   // PEARL_AMD_W64KS (above)
+                  __builtin_amdgcn_s_barrier_signal(-1);
+                  PEARL_AMD_W64_PIN();
+                }
+#endif
               }
 #endif
             };
@@ -2866,6 +2883,8 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
     __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup");
 #endif
 #endif
+#elif PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
+    __builtin_amdgcn_s_barrier_wait(-1);   // PEARL_AMD_W64KS (above)
 #elif PEARL_AMD_PFX
     // W64KD=1: no slab barrier; =3: only at a chunk's end (place 3), and in the last chunk's slabs.
     if constexpr (!(kKD && (PEARL_AMD_W64KD == 1 || (PEARL_AMD_W64KD == 3 && J == 2)))) pearl_amd_lds_barrier();

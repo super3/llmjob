@@ -36,15 +36,13 @@ fi
 W="-mwavefrontsize64 -DPEARL_AMD_WAVE64=1 -DPEARL_AMD_W64K=1"
 FORMS=(
   "base|"
-  "cu|-mcumode"
-  "cug2|-mcumode -DPEARL_AMD_W64K_GRP=2"
-  "cuk3|-mcumode -DPEARL_AMD_W64KD=3"
-  "cub2|-mcumode -DPEARL_AMD_W64GB=2 -DPEARL_AMD_W64K_GRP=2"
-  "cuhw|-mcumode -DPEARL_AMD_HWID=1"
-  "w8|$W -DPEARL_AMD_W12_WR=8"
-  "q8|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1"
-  "q8k3|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1 -DPEARL_AMD_W64KD=3"
-  "q8hw|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1 -DPEARL_AMD_HWID=1"
+  "bs4|-DPEARL_AMD_W64KS=4"
+  "cus8|-mcumode -DPEARL_AMD_W64KS=8"
+  "cus6|-mcumode -DPEARL_AMD_W64KS=6"
+  "cus4|-mcumode -DPEARL_AMD_W64KS=4"
+  "cus2|-mcumode -DPEARL_AMD_W64KS=2"
+  "q8s4|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1 -DPEARL_AMD_W64KS=4"
+  "q8s6|$W -DPEARL_AMD_W12_WR=8 -DPEARL_AMD_QMAP=1 -DPEARL_AMD_W64KS=6"
 )
 printf '%-8s %-7s %6s %6s %8s %6s %6s %7s %6s | %s\n' form target VGPRs SGPRs scratch vspill sspill LDS waves "loop: wmma bufload dsxor vxor barrier delay wait"
 for f in "${FORMS[@]}"; do
