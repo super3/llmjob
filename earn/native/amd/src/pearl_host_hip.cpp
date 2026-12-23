@@ -1414,7 +1414,8 @@ void fill_hit(Ctx *ctx, const Ctx::Pending &p, int slot, uint32_t i, PearlSearch
 
 #if PEARL_AMD_HWID
 // PEARL_AMD_HWID (pearl_amd_fold.h; timing only): where the waves of a block ran, from the tenth batch. HW_ID1's
-// SIMD_ID is bits 9:8, and a WGP's CUs are SIMDs 0-1 and 2-3. Prints the first blocks' SIMDs by wave, how many waves
+// SIMD_ID is bits 9:8, and a WGP's CUs are SIMDs 0 and 2, and 1 and 3 (a -mcumode build
+// puts every block on one of those pairs). Prints the first blocks' SIMDs by wave, how many waves
 // of a block each CU holds, and for every pair of waves the share of blocks that put the two on one CU.
 void hwid_report(Ctx *ctx, int slot) {
   static int seen = 0;
@@ -1482,9 +1483,9 @@ void hwid_report(Ctx *ctx, int slot) {
     uint32_t cu0 = 0u;
     bool one = true;
     for (uint32_t i = 0; i < waves; i++) {
-      cu0 += ((w[i] >> 9) & 1u) == 0u;
+      cu0 += ((w[i] >> 8) & 1u) == 0u;
       one = one && ((w[i] ^ w[0]) & 0x1D3C00u) == 0u;   // SE, SA and WGP
-      for (uint32_t j = 0; j < waves; j++) same[i * waves + j] += (((w[i] ^ w[j]) >> 9) & 1u) == 0u;
+      for (uint32_t j = 0; j < waves; j++) same[i * waves + j] += (((w[i] ^ w[j]) >> 8) & 1u) == 0u;
     }
     wgps += one;
     split[cu0]++;
