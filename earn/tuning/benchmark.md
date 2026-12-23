@@ -9355,9 +9355,59 @@ percent against the base of the same job. The twins were within 0.06%.
 - **Shared lines:** the bound is all clock (+2.0 to 2.3% at the same watts). It also skips half of A' and three quarters of
   B' altogether, so it is generous. A real layout that reaches 32 KB of L0 fills a block-slab, from 48, would get at most
   about +1.6% (derived).
-- **Wave placement:** a block's waves always go to SIMDs 0, 2, 1, 3 in turn, so even waves share one CU and odd waves the
-  other. A map giving each CU one A' row was 0.4 to 1.1% slower on the RX 9070 XT.
+- **Wave placement:** a block's waves always go to SIMDs 0, 2, 1, 3 in turn. This first said even waves share one CU and
+  odd waves the other. That was wrong: a CU is SIMDs 0 and 2, or 1 and 3, so waves go to the CUs two at a time (next
+  section). The map raced here, meant to give each CU one A' row, was built on the wrong pairing: 0.4 to 1.1% slower on
+  the RX 9070 XT.
 - Dropped: RX 9060 XT `161df7f1` (145 W), whose twins differed by 4.2%.
+
+### Salad, 22 December: RDNA 4, 512x256 blocks whose waves share their loads (branch `goal/s5-cu`; ships in #339)
+
+The section above put a bound on what shared operand lines could save. This is the real layout. A block is 512x256, 16
+waves64 of 128x64, one block a WGP: a quarter fewer loaded bytes a MAC than today's 256x256. `hashrate.js`, k 8192, 30 s
+after 12 to 15 s of warm-up, forms in turn, percent against the mean of today's build and its twin in the same round. The
+twins were within 0.2% of the base but for the first round on a new PC. TH/s are today's build's.
+
+| Form | RX 9070 XT `e6d78f7b`, 304 W | RX 9070 XT `2b80fc6a`, 304 W | RX 9060 XT `1e4b6d96`, 175 W |
+|---|---|---|---|
+| today's build | 132.5 TH/s, 2246 MHz | 133.3, 2344 MHz | 75.5, 2583 MHz |
+| 512x256, waves mapped to CUs | not run | -0.8% | -0.6% (`48343577`) |
+| + the slab barrier split | +1.0% | +0.2 to +0.3% | +0.2% |
+| **+ a barrier in the middle of the slab** | **+1.9%, 2280 MHz** | **+1.2 to +1.3%, 2382 MHz** | **+1.3%, 2603 MHz** |
+| the same as it ships, with no spills | +1.7%, 2290 MHz | +1.2%, 2385 MHz | +1.6%, 2606 MHz |
+| the same, A' loaded two tiles at a time, not four | -0.2% | +0.4 and +2.1% (two rounds) | -1.2% |
+| the middle barrier after tile 3, not 4 | not run | +1.0% | +0.8% |
+| after tile 5 | not run | +0.4% | +0.2% |
+| after tiles 2 and 6 | not run | not run | +0.3% |
+| after tiles 2, 4 and 6 | not run | not run | +1.2% |
+| after every tile | not run | not run | -0.5% |
+| before the B' loads, with or without tile 4's | -1.7 to -2.2% | not run | not run |
+| the middle barrier with the slab barrier whole (spills in the loop) | not run | -6.5% | not run |
+| today's 256x256 block with both barriers | +0.1% | +0.1% | not run |
+| CU mode, 256x256 | -0.3 to -0.6% | -1.0% | -1.2 to -1.8% |
+| CU mode with both barriers | +1.2% | not run | +1.0% |
+| two groups of waves half a slab apart, CU mode or 512x256 | -4.0 to -4.5% | -4.0 to -4.7% | -4.0 to -4.9% |
+| each B' tile loaded as the last one is used (ORD=4) | -1.6 to -3.2% | -1.4 to -3.4% | -1.2 to -3.9% |
+| a signal one tile before the slab's end | -1.2% | -1.0% | not run |
+| no slab barrier, CU mode | not run | -6.2% | not run |
+| every wave loading the same lines (TIMING ONLY) | +2.4 to +2.7% | not run | +2.5% (`48343577`) |
+
+- **What a CU is.** SIMDs 0 and 2, or 1 and 3, and a block's waves go to SIMDs 0, 2, 1, 3 in turn, so to the CUs two at a
+  time. In plain order a CU's eight waves of the 512x256 block use all four A' rows by two B' columns, 40 KB a slab. The
+  map (`PEARL_AMD_QMAP`) gives them two A' rows by all four B' columns, 32 KB, the size of the L0.
+- **Why the middle barrier pays.** A wave asks for each half of a slab's A' half a slab early: the second half right after
+  the slab barrier, the next slab's first half right after the middle one. The waves that share those lines then ask
+  together, and one load serves them. Every form that let waves drift apart lost, and the more the worse. Most of the
+  gain is clock, +0.9 to 1.6% at the same watts: fewer loads cost less power.
+- **Tile order:** no gain, so `PEARL_AMD_WALK`'s shapes stay. RX 9070 XT `e6d78f7b`, 2 rounds, against +1.9% for the 8 x 8
+  supertile: 8 x 4 +2.0%, 8 x 2 +1.8%, 4 x 8 +1.5%, sub-tiles +1.9%, the plain order +1.9%. RX 9060 XT: 4 x 4 as 4 x 8.
+- **Checks:** the fold test, all 16 words of 16,384 regions and the fused hash, on all three PCs for every form that was
+  raced with correct output. verify-hits on the code as it ships: 400 of 400 on both RX 9070 XTs and 274 of 274 on the
+  RX 9060 XT in its 120 s, none failed.
+- **Registers:** 192 VGPRs, no spills (gfx1200 and gfx1201), as today's build. The raced form spilled two outside the
+  loop; the shipped one works those out again instead. The other 12 targets' code is byte for byte what it was.
+- **Not in the Windows core,** whose RDNA 4 fold is wave32 with 128x256 blocks.
+- Left out on `1e4b6d96`: the first round (sd 1.4 to 2.2 TH/s against 0.3) and one twin leg of 73.7 TH/s.
 
 ### Arc rig, 10 November (PR #290's SYCL core; IAminer 1.0.0, SRBMiner 3.8.6 and 3.8.2, WildRig 0.52.1 and 0.51.9)
 

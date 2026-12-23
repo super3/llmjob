@@ -68,7 +68,7 @@ them in a kernel of its own (as the CUDA core does on GA100 and Hopper). A build
 | `mfma16` | gfx942, gfx950 (MI300X/A, MI325X, MI350X, MI355X) | `v_mfma_i32_32x32x16_i8`, wave64 | 128x256, 4 waves of 64x128 |
 | `mfma8` | gfx908, gfx90a (MI100, MI210, MI250, MI250X) | `v_mfma_i32_32x32x8_i8`, wave64 | 128x256, 4 waves of 64x128 |
 | `wmma11` | gfx11 (RX 7000, Radeon PRO W7000, Ryzen AI 300 and Max) | `v_wmma_i32_16x16x16_iu8`, wave32 | 128x256, 8 waves of 64x64 |
-| `wmma12` | gfx12 (RX 9060, RX 9070, Radeon AI PRO R9700) | `v_wmma_i32_16x16x16_iu8`, wave32, RDNA4 layout | 256x256, 16 waves of 64x64 (128x256, 8 waves on Windows) |
+| `wmma12` | gfx12 (RX 9060, RX 9070, Radeon AI PRO R9700) | `v_wmma_i32_16x16x16_iu8`, RDNA4 layout, wave64 (wave32 on Windows) | 512x256, 16 waves of 128x64 (128x256, 8 waves of 64x64 on Windows) |
 | `dot4` | gfx1030-1032 (RX 6600 to 6950, Radeon PRO W6600 and W6800, V620); gfx11 and gfx12 only in a build with `-DPEARL_AMD_PF2=0` | `v_dot4_i32_i8` (`v_dot4_i32_iu8` on gfx11 and gfx12) from registers, wave32 | 128x256, 8 waves of 64x64 |
 | `ref` | any (the baseline) | `v_dot4_i32_i8` where the card has it, else scalar | 32x64 |
 
@@ -187,7 +187,8 @@ Kryptex accepted every share (15 of 15 on the 9070 XT, 7 of 7 on the 9060 XT). T
 takes 213 VGPRs, not 201, and still runs 6 waves a SIMD. `-DPEARL_AMD_RDLATE=0 -DPEARL_AMD_RDTREE=0`
 builds the release's fold, byte for byte.
 
-**RDNA 4's blocks are 256x256, 16 waves** (`PEARL_AMD_W12_WR=4`, 14 November). On RDNA 4 the slab loads from L2 cost
+**RDNA 4's wave32 blocks are 256x256, 16 waves** (`PEARL_AMD_W12_WR=4`, 14 November; the default was this until the
+wave64 fold's 512x256 block, below). On RDNA 4 the slab loads from L2 cost
 energy more than time: on a power-capped RX 9070 XT the fold with no staging ran 8.7% higher clock and did the same work
 a clock (ablation 32), and the loads alone are 5% on an RX 9060 XT. A 256-row block loads a third fewer bytes a MAC.
 It runs 8 waves a SIMD (two blocks a WGP, `amdgpu_waves_per_eu(8)`) in 192 VGPRs with no spills, which needs the late
@@ -199,8 +200,9 @@ readout off (`PEARL_AMD_RDLATE` 0; `PEARL_AMD_RDTREE` stays). At 4 waves a SIMD 
 
 RDNA 4 also takes its tiles in a different order (`PEARL_AMD_WALK`, gfx1200 and gfx1201 only):
 supertiles about the size of what the card holds at once, 8 x 8 tiles on an RX 9070 XT and 4 x 8
-on an RX 9060 XT (of the 256x256 blocks; 8 x 12 and 4 x 12 of the 128x256 ones), every other row of them backwards. The blocks on the card at once then need a
-quarter to 40% fewer bytes from past the L2 than the old 16-wide rows. Raced on Salad on 7 November
+on an RX 9060 XT (of the 256x256 blocks; 8 x 12 and 4 x 12 of the 128x256 ones), every other row of them backwards.
+The 512x256 blocks keep those shapes: half as many of their tiles, what the card then holds, raced level. The blocks on
+the card at once then need a quarter to 40% fewer bytes from past the L2 than the old 16-wide rows. Raced on Salad on 7 November
 against v0.6.13's order on the same PC (`hashrate.js`): RX 9060 XT +0.38% and +1.85% on two PCs,
 RX 9070 XT +0.56% and +0.75%; hits checked and Kryptex accepted every share. `=2` also deals each
 supertile's blocks to one sub-tile per shader array: 0.04-0.20% above `=1`, under the bar, and on an
@@ -226,7 +228,7 @@ went on in gfx1100 and gfx1101 code (goal-rdna3a): those cards mine power-limite
 11.32 against 11.50 ms), RX 7900 XTX +0.6% on a noisy PC, RX 7800 XT level alone and +0.3 to +0.5% with
 `PEARL_AMD_FOLDQ2` (below); verify-hits 400 of 400. On 17 November it went on in gfx1200 code (goal-rdna4r) in a
 form of its own for RDNA 4's REG2 readout, whose words are in LDS (QLDS) when the slab loop ends: after one barrier,
-threads 0-255 each read a region's 16 words there and hash it. RX 9060 XT `hashrate.js` +0.5% in each of 5 rounds
+the first half of the block's threads each read a region's 16 words there and hash it. RX 9060 XT `hashrate.js` +0.5% in each of 5 rounds
 against the release and a twin within 0.1% of it. The RX 9070 XT (gfx1201) read level, so it keeps the hash kernel.
 The Windows core leaves it out. The caps say which a card has
 (`PEARL_AMD_CAP_FUSE`). With it the host skips the hash kernel, gives the fold no transcript buffer,
@@ -242,7 +244,8 @@ so it keeps the LDS path. `-DPEARL_AMD_GB=1` turns it on for gfx1201 too, `=0` o
 
 **On gfx1201 and gfx1200, the fold is wave64 with a 64-byte slab** (`PEARL_AMD_W64K`, 20 November, goal-f-amd). A wave64 lane
 holds 4 bytes of a fragment a k-step, so one 16-byte load carries four k-steps. Each wave folds a 128x64 tile, loads B'
-straight into registers and reads A' from LDS four tiles at a time; a slab is 64 bytes of k, so a MAC needs half the
+straight into registers and read A' from LDS four tiles at a time (since 26 November A' goes straight into registers
+too, `PEARL_AMD_W64KD=2`); a slab is 64 bytes of k, so a MAC needs half the
 A' reads, B' loads and barriers of the 32-byte wave64 slab. RX 9070 XT, `hashrate.js` against the wave32 fold and a
 twin: +1.0 to +1.3% on one PC and +2.5% on another, every round; verify-hits 400 of 400 on both; Kryptex took its
 shares. The gain is clock: the card is power-held and this fold issues fewer LDS instructions. Wave64 is a compiler
@@ -252,6 +255,25 @@ the others' (`arch_flags`, `hipc`). The code object reports `PEARL_AMD_CAP_SLAB6
 operands by 64. `PEARL_AMD_CFLAGS=-DPEARL_AMD_W64K=0` builds the wave32 fold. The Windows core keeps it. On the RX
 9060 XT (gfx1200) it runs with the fused hash and B' direct as before: +0.9% on one PC, verify-hits 400 of 400.
 What lost is in `earn/tuning/benchmark.md`.
+
+**The wave64 fold's blocks are 512x256, 16 waves** (`PEARL_AMD_W12_WR=8`, 22 December, s5-cu), one block a WGP. A block
+loads a quarter fewer bytes a MAC than 256x256. Alone that lost 0.6 to 0.8%; three parts turn it into a win, all on with
+the block:
+- `PEARL_AMD_QMAP`: which wave folds which tile. A CU is SIMDs 0 and 2, or 1 and 3, and waves go to the CUs two at a
+  time, so in plain order a CU's waves would use 40 KB of lines a slab. With the map they use 32 KB, the size of its L0.
+- `PEARL_AMD_W64KS`: the slab barrier split in two. A wave signals after its last WMMA and waits after its readout, so
+  the waves don't wait for each other's readouts.
+- `PEARL_AMD_W64KM`: a second barrier in the middle of the slab. A wave asks for each half of a slab's A' half a slab
+  early: the second half right after the slab barrier, the next slab's first half right after this one. So the waves
+  ask for both together and share the loads. The split barrier and this one are worth about 1% each.
+
+`hashrate.js` in turn with the 256x256 build and a twin of it: RX 9070 XT +1.9% and +1.2% on two PCs, RX 9060 XT
++1.3%, most of it clock at the same watts. The fold test is bit-exact on all three, and verify-hits found no bad hit (400
+of 400 on the RX 9070 XT). It takes 192 VGPRs with no spills. The host pass can't see a target's own flags, so the code
+object reports `PEARL_AMD_CAP_TALL`, and the host and the fold test tile that card's A' by 512 rows and launch 1024
+threads. The wave32 fold, the Windows core, stamp and ablation builds keep their blocks.
+`PEARL_AMD_CFLAGS="-mwavefrontsize64 -DPEARL_AMD_WAVE64=1 -DPEARL_AMD_W12_WR=4" ./build-amd.sh gpu gfx1200 gfx1201`
+builds the 256x256 block (name the targets: the flags are for these two).
 
 **On gfx1101, the two pipeline slots fold on two queues** (`PEARL_AMD_FOLDQ2`, host, 15 November). A fold launch
 ends with a tail of partly used CUs and a gap before the next launch, 2.3-2.8% of a launch on an RX 7900 XTX from
@@ -391,10 +413,11 @@ no scratch memory on every target:
 | gfx1100, gfx1101 | wmma11 | 226 | - | 36 KB | 6 |
 | gfx1102, gfx1150 | wmma11 | 240 | - | 36 KB | 4 |
 | gfx1151 | wmma11 | 240 | - | 36 KB | 6 |
-| gfx1200, gfx1201 | wmma12 | 192 | - | 32 KB | 8 |
+| gfx1200, gfx1201 | wmma12 (wave64) | 192 | - | 32 KB | 4 |
 
-The hash kernel takes 49-52 VGPRs and the reference fold 40-46 everywhere. The wmma12 row is the RDNA 4
-set's (`PEARL_AMD_RDNA4_SET`, 4 November) with the late readout (`PEARL_AMD_RDLATE=2`,
+The hash kernel takes 49-52 VGPRs and the reference fold 40-46 everywhere. The wmma12 row is the wave64 fold with
+the 512x256 block (22 December); the 256x256 one takes the same registers and 16 KB. The wave32 fold's 128x256 block
+on 7 November was the RDNA 4 set's (`PEARL_AMD_RDNA4_SET`, 4 November) with the late readout (`PEARL_AMD_RDLATE=2`,
 `PEARL_AMD_RDTREE=1`, 7 November) and the tile order (`PEARL_AMD_WALK`, 7 November): 213 VGPRs and 24 KB of LDS (214 on gfx1200 with
 `PEARL_AMD_FUSE=1`), against 201 without the late readout, 193 and 36 KB without the set, and 198 before `PEARL_AMD_KPAIR` and `PEARL_AMD_BUFLD`
 (CI check, 7 November). Its 7 waves are what the registers allow; it

@@ -1,7 +1,7 @@
 // Fold check: run every AMD fold this build has over random operands and compare each
 // region's 16 transcript words with a plain CPU computation.
 //
-//   pearl_amd_foldtest [m=256] [cols=512] [seed=1] [reps=1] [check=1] [fold|all] [k] [int8|miner] [stamps file]
+//   pearl_amd_foldtest [m=512] [cols=512] [seed=1] [reps=1] [check=1] [fold|all] [k] [int8|miner] [stamps file]
 //
 // Built for HIP-CPU (build-amd.sh cpu), it runs all six folds, the matrix ones through the
 // emulated matrix instructions. Built for a real card (build-amd.sh gpu), it runs the folds that card has
@@ -91,9 +91,13 @@ bool ok(hipError_t e, const char *what) {
 PearlTranscriptTest g_test = {};
 PearlHitList g_hits = {};
 
+// The RDNA 4 fold's A' rows and block threads on this card: 512 and 1024 when its code object says
+// PEARL_AMD_CAP_TALL (main reads the caps), else this pass's PEARL_AMD_W12_WR's.
+uint32_t g_bm12 = PEARL_AMD_W12_BM, g_t12 = PEARL_AMD_W12_T;
+
 void launch(const Fold &f, dim3 grid, const int8_t *a, const int8_t *b, uint32_t k,
             uint32_t rank, uint32_t col0, uint32_t rowsValid, uint32_t *tr) {
-  const dim3 block(f.cap == PEARL_AMD_CAP_WMMA12 ? PEARL_AMD_W12_T : PEARL_AMD_THREADS);
+  const dim3 block(f.cap == PEARL_AMD_CAP_WMMA12 ? g_t12 : (uint32_t)PEARL_AMD_THREADS);
   if (f.cap == PEARL_AMD_CAP_REF)
     hipLaunchKernelGGL(pearl_amd_fold_ref, grid, block, 0, 0, a, b, k, rank, col0, rowsValid, tr, g_test, g_hits);
   else if (f.cap == PEARL_AMD_CAP_MFMA16)
@@ -170,7 +174,7 @@ uint64_t arg_num(const char *s) {
 }  // namespace
 
 int main(int argc, char **argv) {
-  const uint32_t m = argc > 1 ? (uint32_t)arg_num(argv[1]) : 256u;
+  const uint32_t m = argc > 1 ? (uint32_t)arg_num(argv[1]) : 512u;
   const uint32_t cols = argc > 2 ? (uint32_t)arg_num(argv[2]) : 512u;
   g_rng = argc > 3 ? arg_num(argv[3]) | 1u : 1u;
   const int reps = argc > 4 ? (int)arg_num(argv[4]) : 1;
@@ -201,6 +205,11 @@ int main(int argc, char **argv) {
   hipLaunchKernelGGL(pearl_amd_caps, dim3(1), dim3(1), 0, 0, dCaps);
   uint32_t caps[2] = {0, 0};
   if (!ok(hipDeviceSynchronize(), "caps") || !ok(hipMemcpy(caps, dCaps, 8, hipMemcpyDeviceToHost), "caps")) return 2;
+  if (caps[0] & PEARL_AMD_CAP_TALL) { g_bm12 = PEARL_AMD_TALL_BM; g_t12 = PEARL_AMD_TALL_T; }
+  if (m % g_bm12) {
+    fprintf(stderr, "m must be a multiple of %u: this card's wmma12 fold has blocks of that many rows\n", g_bm12);
+    return 2;
+  }
   if (stampPath && !(caps[0] & PEARL_AMD_CAP_STAMP)) {
     fprintf(stderr, "stamps: this build has no clock stamps; build it with -DPEARL_AMD_STAMP=1\n");
     return 2;
@@ -309,10 +318,10 @@ int main(int argc, char **argv) {
     hipMemcpy(dAt, At.data(), At.size(), hipMemcpyHostToDevice);
     hipMemcpy(dBt, Bt.data(), Bt.size(), hipMemcpyHostToDevice);
     dAt4 = dAt; dBt4 = dBt; dAt12 = dAt; dBt12 = dBt;
-    // PEARL_AMD_W12_WR=4: the RDNA 4 fold's A' tiles are 256 rows, so it gets an A' copy tiled by that.
-    if (PEARL_AMD_W12_BM != PEARL_AMD_BM || slab12 != PEARL_AMD_SLAB) {
+    // The RDNA 4 fold's A' tiles are 256 or 512 rows (PEARL_AMD_W12_WR), so it gets an A' copy tiled by that.
+    if (g_bm12 != PEARL_AMD_BM || slab12 != PEARL_AMD_SLAB) {
       if (!ok(hipMalloc(&dAt12, A.size()), "hipMalloc A tiled (wmma12)")) return 2;
-      const std::vector<int8_t> At12 = tiled(A, m, PEARL_AMD_W12_BM, slab12);
+      const std::vector<int8_t> At12 = tiled(A, m, g_bm12, slab12);
       hipMemcpy(dAt12, At12.data(), At12.size(), hipMemcpyHostToDevice);
     }
     if (slab12 != PEARL_AMD_SLAB) {
@@ -367,7 +376,7 @@ int main(int argc, char **argv) {
   for (const Fold &f : folds) {
     if (!(caps[0] & f.cap) || (only && strcmp(only, f.name) != 0)) continue;
     ran++;
-    const dim3 grid = f.tall ? dim3(cols / PEARL_AMD_BN, m / (f.cap == PEARL_AMD_CAP_WMMA12 ? PEARL_AMD_W12_BM : PEARL_AMD_BM))
+    const dim3 grid = f.tall ? dim3(cols / PEARL_AMD_BN, m / (f.cap == PEARL_AMD_CAP_WMMA12 ? g_bm12 : (uint32_t)PEARL_AMD_BM))
                              : dim3(cols / PEARL_AMD_REF_BN, m / PEARL_AMD_REF_BM);
     hipMemset(dTr, 0xA5, want.size() * 4);  // a word the fold forgets cannot read as zero
     g_test = checkTest;

@@ -183,10 +183,13 @@ describe('PEARL_AMD_W64K\'s default', () => {
       + '#if PEARL_AMD_WMMA12 && (defined(__gfx1201__) || defined(__gfx1200__)) && !PEARL_AMD_EMU && !defined(PEARL_AMD_W64) && \\\n'
       + '    defined(PEARL_AMD_WAVE64) && PEARL_AMD_WAVE64 && \\\n'
       + '    !(defined(PEARL_AMD_RDNA4_SET) && !PEARL_AMD_RDNA4_SET) && !(defined(PEARL_AMD_STAMP) && PEARL_AMD_STAMP) && \\\n'
-      + '    !(defined(PEARL_AMD_ABLATE) && PEARL_AMD_ABLATE) && !(defined(PEARL_AMD_W12_WR) && PEARL_AMD_W12_WR != 4)\n'
+      + '    !(defined(PEARL_AMD_ABLATE) && PEARL_AMD_ABLATE) && '
+      + '!(defined(PEARL_AMD_W12_WR) && PEARL_AMD_W12_WR != 4 && PEARL_AMD_W12_WR != 8)\n'
       + '#define PEARL_AMD_W64K 1\n#else\n#define PEARL_AMD_W64K 0\n#endif\n#endif\n');
     const at = FOLD.indexOf(block);
-    expect(code(FOLD.slice(0, at))).not.toMatch(/PEARL_AMD_W64K\b/);
+    // Before it, only PEARL_AMD_W12_WR's default reads it, to see whether the build turned it off, and it is never set.
+    expect(code(FOLD.slice(0, at)).match(/PEARL_AMD_W64K\b/g)).toHaveLength(2);
+    expect(FOLD.slice(0, at)).toContain('!(defined(PEARL_AMD_W64K) && !PEARL_AMD_W64K)');
     for (const n of ['PEARL_AMD_WMMA12', 'PEARL_AMD_EMU']) {
       const def = FOLD.indexOf(`#define ${n} `);
       expect([n, def > 0 && def < at]).toEqual([n, true]);
@@ -230,14 +233,14 @@ describe('PEARL_AMD_W64K\'s default', () => {
   it('stays off for the Windows core, stamp and ablation builds, the 128x256 block, and a build that sets W64 itself', () => {
     // Each also off in a wave64 pass, so the wave size alone never turns it on there.
     for (const [n, v] of [['PEARL_AMD_RDNA4_SET', 0], ['PEARL_AMD_STAMP', 1], ['PEARL_AMD_ABLATE', 2],
-      ['PEARL_AMD_ABLATE', 8], ['PEARL_AMD_ABLATE', 64], ['PEARL_AMD_W12_WR', 2], ['PEARL_AMD_W12_WR', 8],
+      ['PEARL_AMD_ABLATE', 8], ['PEARL_AMD_ABLATE', 64], ['PEARL_AMD_W12_WR', 2],
       ['PEARL_AMD_W64', 0], ['PEARL_AMD_W64', 1]]) {
       expect([n, v, on({ ...W64, [n]: v })]).toEqual([n, v, 0]);
       expect([n, v, on({ ...W32, [n]: v })]).toEqual([n, v, 0]);
     }
     // The same flags at the values a release has change nothing.
     for (const [n, v] of [['PEARL_AMD_RDNA4_SET', 1], ['PEARL_AMD_STAMP', 0], ['PEARL_AMD_ABLATE', 0],
-      ['PEARL_AMD_W12_WR', 4]]) {
+      ['PEARL_AMD_W12_WR', 4], ['PEARL_AMD_W12_WR', 8]]) {
       expect([n, v, on({ ...W64, [n]: v })]).toEqual([n, v, 1]);
     }
     // The Windows core's flags, as build-amd.sh sets them, and its passes are wave32 (winlib has no arch_flags).
@@ -275,6 +278,125 @@ describe('PEARL_AMD_W64K\'s default', () => {
   });
 });
 
+describe('the 512x256 block (PEARL_AMD_W12_WR=8)', () => {
+  const block = slice(FOLD, '#ifndef PEARL_AMD_W12_WR\n', '\n#endif\n#endif\n');
+  // The three-way default as the preprocessor picks it.
+  const js = (cond) => new Function('D', 'V', 'return ' + cond.replace(/\\\n/g, ' ')
+    .replace(/defined\((\w+)\)/g, 'D["$1"]')
+    .replace(/(^|[^"\w])([A-Za-z_]\w*)\b(?!\[)/g, (m, pre, n) => (n === 'D' ? m : pre + 'V("' + n + '")')) + ';');
+  const [, c2, c8] = /^#ifndef PEARL_AMD_W12_WR\n#if (.*)\n#define PEARL_AMD_W12_WR 2\n#elif ((?:.*\\\n)*.*)\n#define PEARL_AMD_W12_WR 8\n#else\n#define PEARL_AMD_W12_WR 4\n#endif\n#endif\n$/
+    .exec(block);
+  const rows = (macros) => {
+    const D = Object.fromEntries(Object.keys(macros).map((n) => [n, true])), V = (n) => macros[n] || 0;
+    return js(c2)(D, V) ? 2 : js(c8)(D, V) ? 8 : 4;
+  };
+  const LINUX = { __gfx1201__: 1, PEARL_AMD_WAVE64: 1 };
+
+  it('is the default in the release\'s wave64 passes, gfx1200 and gfx1201, and nowhere else', () => {
+    expect(rows(LINUX)).toBe(8);
+    expect(rows({ __gfx1200__: 1, PEARL_AMD_WAVE64: 1 })).toBe(8);
+    // The host pass and every other target, a wave32 pass, the Windows core and a stamp build.
+    expect(rows({})).toBe(4);
+    expect(rows({ __gfx1100__: 1 })).toBe(4);
+    expect(rows({ __gfx1201__: 1 })).toBe(4);
+    expect(rows({ ...LINUX, PEARL_AMD_WAVE64: 0 })).toBe(4);
+    expect(rows({ __gfx1201__: 1, PEARL_AMD_RDNA4_SET: 0 })).toBe(2);
+    expect(rows({ __gfx1201__: 1, PEARL_AMD_STAMP: 1 })).toBe(2);
+    // An ablation build, and one that gives the wave64 fold other parts: the block is measured with these only.
+    for (const [n, v] of [['PEARL_AMD_ABLATE', 8], ['PEARL_AMD_W64', 1], ['PEARL_AMD_W64K', 0], ['PEARL_AMD_W64KD', 1],
+      ['PEARL_AMD_W64KD', 0], ['PEARL_AMD_W64K_ORD', 2]]) {
+      expect([n, v, rows({ ...LINUX, [n]: v })]).toEqual([n, v, 4]);
+    }
+    for (const [n, v] of [['PEARL_AMD_ABLATE', 0], ['PEARL_AMD_W64K', 1], ['PEARL_AMD_W64KD', 2], ['PEARL_AMD_W64K_ORD', 0]]) {
+      expect([n, v, rows({ ...LINUX, [n]: v })]).toEqual([n, v, 8]);
+    }
+  });
+
+  it('has PEARL_AMD_W64KS\'s and PEARL_AMD_W64KM\'s barriers with it, and only it', () => {
+    expect(FOLD).toContain('#ifndef PEARL_AMD_W64KS\n'
+      + '#define PEARL_AMD_W64KS (PEARL_AMD_W12_WR == 8 && PEARL_AMD_W64K && PEARL_AMD_W64KD == 2 && PEARL_AMD_W64K_ORD == 0)\n#endif\n'
+      + '#ifndef PEARL_AMD_W64KM\n#define PEARL_AMD_W64KM PEARL_AMD_W64KS\n#endif\n');
+    // The macros they read are set above them.
+    const at = FOLD.indexOf('#ifndef PEARL_AMD_W64KS\n');
+    for (const n of ['W12_WR', 'W64K', 'W64KD', 'W64K_ORD']) expect([n, FOLD.indexOf(`#define PEARL_AMD_${n} `) < at]).toEqual([n, true]);
+    // In the slab: the middle barrier after tile 4 of 8, the signal after the last, and one wait where the slab
+    // barrier stood. Every signal has its wait, or the block would hang.
+    const step = slice(FOLD, '              // =0: each tile\'s 16 WMMAs together, k-step by k-step over the B\' tiles.', '#endif\n            };');
+    expect(step).toContain('#if PEARL_AMD_W64KS\n                if (g0 + i + 1 == P::kMT) {');
+    expect(step).toContain('__builtin_amdgcn_s_barrier_signal(-1);');
+    expect(step).toContain('#if PEARL_AMD_W64KM\n                if (g0 + i + 1 == P::kMT / 2) {');
+    expect(step).toContain('asm volatile("s_barrier_signal -1\\n\\ts_barrier_wait -1" : : : "scc");');
+    expect(code(FOLD).match(/__builtin_amdgcn_s_barrier_signal\(-1\)/g)).toHaveLength(1);
+    expect(code(FOLD).match(/__builtin_amdgcn_s_barrier_wait\(-1\)/g)).toHaveLength(1);
+    // Neither compiles into HIP-CPU or the host pass, which has no such instruction.
+    expect(step.indexOf('#if !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)')).toBeLessThan(step.indexOf('#if PEARL_AMD_W64KS'));
+    // Only the wave64 fold signals, so only it waits: any other fold in the same code keeps the whole barrier.
+    expect(code(FOLD)).toContain('#elif PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)\n    \n    \n'
+      + '    if constexpr (kKD) __builtin_amdgcn_s_barrier_wait(-1);\n    else __syncthreads();\n#elif');
+    // Set by hand in an RDNA 4 pass that has no such fold, they stop the build. The host pass and the other targets
+    // get the same flags and have neither.
+    const guard = new Function('D', 'V', 'return ' + /#if (\(PEARL_AMD_W64KS \|\| PEARL_AMD_W64KM\) (?:.*\\\n)*.*)\n#error/.exec(FOLD)[1]
+      .replace(/\\\n/g, ' ').replace(/defined\((\w+)\)/g, 'D["$1"]').replace(/\bPEARL_AMD_\w+/g, 'V.$&') + ';');
+    const stops = (arch, v) => Boolean(guard({ [arch]: true }, { PEARL_AMD_W64KS: 1, PEARL_AMD_W64KM: 0, PEARL_AMD_W64K: 1, PEARL_AMD_W64KD: 2, PEARL_AMD_W64K_ORD: 0, ...v }));
+    expect(stops('__gfx1201__', {})).toBe(false);
+    expect(stops('__gfx1201__', { PEARL_AMD_W64K: 0 })).toBe(true);
+    expect(stops('__gfx1200__', { PEARL_AMD_W64KD: 1 })).toBe(true);
+    expect(stops('__gfx1201__', { PEARL_AMD_W64KS: 0, PEARL_AMD_W64KM: 1, PEARL_AMD_W64K_ORD: 2 })).toBe(true);
+    expect(stops('__gfx1201__', { PEARL_AMD_W64KS: 0, PEARL_AMD_W64K: 0 })).toBe(false);
+    expect(stops('host', { PEARL_AMD_W64K: 0 })).toBe(false);
+  });
+
+  it('is told to the host by a caps bit of its own, with the sizes the host can\'t see', () => {
+    expect(FOLD).toContain('#define PEARL_AMD_CAP_TALL 0x80000u');
+    expect(slice(FOLD, 'extern "C" __global__ void pearl_amd_caps(uint32_t *out) {', '\n}\n'))
+      .toContain('  if (PEARL_AMD_WMMA12 && PEARL_AMD_W12_WR == 8) out[0] |= PEARL_AMD_CAP_TALL;\n');
+    // 64 rows and 128 threads for each of PEARL_AMD_W12_WR's 8.
+    expect(FOLD).toContain('#define PEARL_AMD_W12_BM (64u * PEARL_AMD_W12_WR)');
+    expect(FOLD).toContain('#define PEARL_AMD_W12_T (128u * PEARL_AMD_W12_WR)');
+    expect([64 * 8, 128 * 8].map(String)).toEqual([grab(FOLD, /#define PEARL_AMD_TALL_BM (\d+)u/), grab(FOLD, /#define PEARL_AMD_TALL_T (\d+)u/)]);
+  });
+
+  it('has the host tile A\' by its rows and launch its threads, on that card\'s wmma12 fold only', () => {
+    expect(HOST).toContain('  ctx->tall = (caps[0] & PEARL_AMD_CAP_TALL) != 0;\n');
+    const consts = Object.fromEntries(['TALL_BM', 'TALL_T'].map((n) => ['PEARL_AMD_' + n, Number(grab(FOLD, new RegExp(`#define PEARL_AMD_${n} (\\d+)u`)))]));
+    const body = (name) => grab(HOST, new RegExp(`\\b${name}\\(const Ctx \\*ctx, const FoldInfo &f\\) \\{\\s*return ([^;]*);\\s*\\}`)).replace(/->/g, '.');
+    const names = ['PEARL_AMD_CAP_WMMA12', ...Object.keys(consts)];
+    const tall = new Function('ctx', 'f', ...names, 'return ' + body('fold_tall') + ';');
+    const pick = (name) => (ctx, f) => new Function('ctx', 'f', 'fold_tall', ...names, 'return ' + body(name) + ';')(
+      ctx, f, (c, x) => tall(c, x, 16, 512, 1024), 16, consts.PEARL_AMD_TALL_BM, consts.PEARL_AMD_TALL_T);
+    const w12 = { cap: 16, bm: 256, threads: 512, text: 'table' }, ref = { cap: 1, bm: 32, threads: 256, text: 'table' };
+    expect([pick('fold_bm')({ tall: true }, w12), pick('fold_threads')({ tall: true }, w12)]).toEqual([512, 1024]);
+    expect(pick('fold_text')({ tall: true }, w12)).toMatch(/^wmma 512x256, 16 waves of 128x64/);
+    for (const [ctx, f] of [[{ tall: false }, w12], [{ tall: true }, ref], [{ tall: false }, ref]]) {
+      expect([pick('fold_bm')(ctx, f), pick('fold_threads')(ctx, f), pick('fold_text')(ctx, f)]).toEqual([f.bm, f.threads, f.text]);
+    }
+    // Where the host sizes the fold: the operands' tiles, m's check and its message, and the launch.
+    const draw = slice(HOST, 'void draw_noise(Ctx *ctx, bool isA) {', '\n}\n');
+    expect(draw).toContain('rows % (isA ? fold_bm(ctx, kFolds[ctx->fold]) : kFolds[ctx->fold].bn) == 0u');
+    expect(draw).toContain('isA ? fold_bm(ctx, *tf) : tf->bn, readVecs, fillWord);');
+    const submit = slice(HOST, 'extern "C" bool pearl_host_submit(', '\n}\n');
+    expect(submit).toContain('  if (ctx->profile.m % fbm != 0 ||');
+    expect(submit).toContain('f.name, fbm, f.bn, ctx->profile.m,');
+    expect(submit).toContain('ctx->profile.m / fbm, ctx->strips), block(fold_threads(ctx, f));');
+    // The table's own rows and threads are read there and, for the stamps (which never have this block), at create.
+    expect(code(HOST).match(/\bf\.bm\b/g)).toHaveLength(2);
+    expect(code(HOST).match(/\bf\.threads\b/g)).toHaveLength(1);
+    expect(code(HOST)).not.toMatch(/tf->bm|kFolds\[ctx->fold\]\.bm/);
+  });
+
+  it('has the fold test tile and launch by the same bit, and refuse an m it doesn\'t divide', () => {
+    expect(FOLDTEST).toContain('uint32_t g_bm12 = PEARL_AMD_W12_BM, g_t12 = PEARL_AMD_W12_T;\n');
+    expect(FOLDTEST).toContain('  const dim3 block(f.cap == PEARL_AMD_CAP_WMMA12 ? g_t12 : (uint32_t)PEARL_AMD_THREADS);\n');
+    const main = FOLDTEST.slice(FOLDTEST.indexOf('int main('));
+    const read = main.indexOf('  if (caps[0] & PEARL_AMD_CAP_TALL) { g_bm12 = PEARL_AMD_TALL_BM; g_t12 = PEARL_AMD_TALL_T; }\n  if (m % g_bm12) {\n');
+    expect(read).toBeGreaterThan(main.indexOf('hipMemcpy(caps, dCaps'));
+    expect(read).toBeLessThan(main.indexOf('std::vector<int8_t> A('));
+    expect(main).toContain('m / (f.cap == PEARL_AMD_CAP_WMMA12 ? g_bm12 : (uint32_t)PEARL_AMD_BM))');
+    // Its default m fits every card's block.
+    expect(Number(grab(main, /argc > 1 \? \(uint32_t\)arg_num\(argv\[1\]\) : (\d+)u;/)) % 512).toBe(0);
+  });
+});
+
 describe('the caps bit PEARL_AMD_CAP_SLAB64', () => {
   const caps = slice(FOLD, 'extern "C" __global__ void pearl_amd_caps(uint32_t *out) {', '\n}\n');
 
@@ -287,6 +409,7 @@ describe('the caps bit PEARL_AMD_CAP_SLAB64', () => {
     expect(caps).toContain('  if (PEARL_AMD_REG2_ON) out[0] |= PEARL_AMD_CAP_REG2;\n'
       + '  if (PEARL_AMD_REG2_ON && PEARL_AMD_W64_ON) out[0] |= PEARL_AMD_CAP_W64;\n'
       + '  if (PEARL_AMD_W64_ON && PEARL_AMD_W64K) out[0] |= PEARL_AMD_CAP_SLAB64;\n'
+      + '  if (PEARL_AMD_WMMA12 && PEARL_AMD_W12_WR == 8) out[0] |= PEARL_AMD_CAP_TALL;\n'
       + '  if (PEARL_AMD_KWRAP) out[0] |= PEARL_AMD_CAP_KWRAP;\n');
     expect(code(FOLD).match(/PEARL_AMD_CAP_SLAB64/g)).toHaveLength(2);   // its #define and that line
     // As JS: W64K alone is not enough (a pass with no wave64 fold), and a wave64 fold with the 32-byte slab has no bit.
@@ -361,7 +484,7 @@ describe('the caps bit PEARL_AMD_CAP_SLAB64', () => {
 });
 
 describe('W64K\'s 64-byte LDS rows, run as JS', () => {
-  // The wave64 fold's block at PEARL_AMD_W12_WR=4: 2 x 4 waves64 of 128 x 64, 512 threads, 256 rows of A'. B' goes
+  // The wave64 fold's block at PEARL_AMD_W12_WR=4 (the 512x256 block stages nothing in LDS): 2 x 4 waves64 of 128 x 64, 512 threads, 256 rows of A'. B' goes
   // straight to registers (W64GB), so only A' is staged: 16-byte units, 4 a row.
   const W = 64, WR = 2, WC = 4, MT = 8, TM = 16, WM = MT * TM, S = 64, QR = S / 16, T = W * WR * WC, BM = WR * WM;
   const UA = BM * QR;
@@ -429,6 +552,7 @@ describe('W64K\'s 64-byte LDS rows, run as JS', () => {
 describe('the host and PEARL_AMD_CAP_SLAB64', () => {
   it('learns the slab and the rows from the card\'s caps, never from a macro', () => {
     expect(HOST).toContain('  bool slab64 = false;      // PEARL_AMD_CAP_SLAB64: this card\'s wmma12 fold stages 64 bytes of k (PEARL_AMD_W64K)\n'
+      + '  bool tall = false;        // PEARL_AMD_CAP_TALL: this card\'s wmma12 fold is 512x256 blocks of 1024 threads\n'
       + '  bool w64Cap = false;      // and its rows are PEARL_AMD_W64\'s (PEARL_AMD_CAP_W64: PEARL_AMD_R4_ROWS_*)\n');
     expect(HOST).toContain('  ctx->reg2Cap = (caps[0] & PEARL_AMD_CAP_REG2) != 0;\n'
       + '  ctx->w64Cap = (caps[0] & PEARL_AMD_CAP_W64) != 0;\n'
@@ -478,9 +602,9 @@ describe('the host and PEARL_AMD_CAP_SLAB64', () => {
 describe('the fold test and PEARL_AMD_CAP_SLAB64', () => {
   it('tiles the wmma12 fold\'s A\' and B\' by the slab the caps name, and frees the copies', () => {
     expect(FOLDTEST).toContain('  const uint32_t slab12 = (caps[0] & PEARL_AMD_CAP_SLAB64) ? 64u : (uint32_t)PEARL_AMD_SLAB;\n');
-    expect(FOLDTEST).toContain('    if (PEARL_AMD_W12_BM != PEARL_AMD_BM || slab12 != PEARL_AMD_SLAB) {\n'
+    expect(FOLDTEST).toContain('    if (g_bm12 != PEARL_AMD_BM || slab12 != PEARL_AMD_SLAB) {\n'
       + '      if (!ok(hipMalloc(&dAt12, A.size()), "hipMalloc A tiled (wmma12)")) return 2;\n'
-      + '      const std::vector<int8_t> At12 = tiled(A, m, PEARL_AMD_W12_BM, slab12);\n');
+      + '      const std::vector<int8_t> At12 = tiled(A, m, g_bm12, slab12);\n');
     expect(FOLDTEST).toContain('    if (slab12 != PEARL_AMD_SLAB) {\n'
       + '      if (!ok(hipMalloc(&dBt12, B.size()), "hipMalloc B tiled (wmma12)")) return 2;\n'
       + '      const std::vector<int8_t> Bt12 = tiled(B, n, PEARL_AMD_BN, slab12);\n');

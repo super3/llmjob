@@ -69,6 +69,7 @@ kernel win in this round, but RTX 40 later got a choice between two loops. Every
 |---|---|---|---|
 | RDNA 2 | DOT4_ADDR + DOT4_SWZ (dot4 fold, A' words by DPP) | +2.0%, reaching 120% of SRBMiner | d5702de8 |
 | RDNA 3 | FUSE on gfx1100/1101, FOLDQ2 on gfx1101 | about +0.4% (7900 XT 95.5 to 96.2%) | e8527660 |
+| RDNA 4 | 512x256 wave64 blocks: a wave map for the CUs, a split slab barrier and one in mid-slab (22 December) | +1.2 to 1.9% (9070 XT), +1.3% (9060 XT) | #339 |
 | RDNA 4 | 256x256 blocks at 8 waves | +1.2 to 1.9% | goal/rdna4a |
 | RDNA 4 | C4=2 + RFRAME + QLDS, then QLDS=2 with 5 readout chains | +0.7 to 1.2%, then +1.9% (9070 XT), +1.2 to 1.6% (9060 XT) | d2c8e93a, 00b15d75 |
 | RDNA 4 | REG2, a cheaper readout | +0.2 to 1.0% | on main |
@@ -98,10 +99,16 @@ These came out slower, level or broken. Don't retry them without a new reason.
 
 RDNA 4 (RX 9070 XT, 9060 XT):
 
-- Block shape: 512x256 -4.8%; 256x256 at 4 waves a SIMD -7.8%; W96 tile -5 to -5.8%; tile walks -0.1 to -0.25%;
-  batch 512 -0.3%.
+- Block shape: 512x256 in wave32 -4.8% (the wave64 one ships, above); 256x256 at 4 waves a SIMD -7.8%; W96 tile -5 to
+  -5.8%; tile walks -0.1 to -0.25%; batch 512 -0.3%.
 - A 128x96 wave tile (22 December, timing stubs): -20% in 6-wave blocks, because a WGP holds only one; level (-0.06 to
   +0.18%) in 4-wave blocks, although it loads 22% fewer bytes.
+- Around the 512x256 wave64 block (22 December): without the mid-slab barrier only +0.2 to 1.0%, and without the split
+  one either -0.6 to -0.8%. The barrier after tile 3 or 5 instead of 4 +0.8 to 1.0% and +0.2 to 0.4%, after tiles 2 and 6
+  +0.3%, 2, 4 and 6 +1.2%, every tile -0.5%; before the B' loads -1.7 to -2.2%; an unsplit slab barrier with it -6.5%
+  (it spills in the loop). Loading A' two tiles at a time -0.2 to -1.2%. Two groups of waves half a slab apart -4 to
+  -5%. Any freer barrier loses more: a signal one tile early -1%, two -3.4%, a barrier every other slab -4%, none at all
+  -6%. Both barriers in the 256x256 block +0.1%.
 - No LDS at all (DIRECT=1/2) -5.7 to -7.9%; A' from memory (ADIR) -2.4%; GB on the 9070 XT -0.3 to -2.2%.
 - Barriers and rings: split barriers -5 to -23%; lagged barrier LAGB=2 -4.5% (LAGB=1 level); RING4 -5.5 to
   -6.1%; RING4=3 spills; LAG -1.0 to -1.3%.
@@ -111,8 +118,9 @@ RDNA 4 (RX 9070 XT, 9060 XT):
   -0.15 to -7.3%; QG -3.3 to -4.3%; QS slot -2.2 to -2.7%; STFR -1.7%; GA -5%; STEARLY spills.
 - Wave64 before W64K: W64=1 -8 to -11%; W64=2 -1.2%; W64 (128x64) -2.1 to -2.8%; W64K=2 -3.3 to -4.2%; W64P
   -3.4 to -7%.
-- Scheduling: CU mode -2.8 to -4.5%; s_setprio -1.2%; expert scheduling mode -0.3 to -0.5%. Setting SCHED_MODE
-  by hand hung GPUs.
+- Scheduling: CU mode -2.8 to -4.5% (on the wave64 fold -0.3 to -1.8%, and +1.0 to 1.2% with the split and mid-slab
+  barriers, less than the 512x256 block in WGP mode); s_setprio -1.2%; expert scheduling mode -0.3 to -0.5%. Setting
+  SCHED_MODE by hand hung GPUs.
 - Memory hints: non-temporal loads -21%; LDAUXA hints level to -30%; SOFF -0.8 to -1.0%.
 - Other: KORD/KORDP -2.7 to -8% per clock; run-time FOLDQ2 -1.7%; HASHQ -0.8 to -3.5%; k 16384 on the 9060 XT
   -3.5%; FUSE on the 9070 XT level; LDS padding to 48 or 64 KB level.
@@ -249,9 +257,9 @@ first.
    default on goal/f-amdasm2 (0ac5bf6f; `PEARL_AMD_M=131072` turns it off). Still to do on 20 Nov: the SRBMiner race,
    a second PC, the 7900 XT and 7800 XT, and the Windows core. Worth trying on RDNA 4's cache too.
 
-7. RX 9070 XT, waves sharing operand lines: +2.3 to 2.4% when every wave of a block loads the same lines (22 December,
-   timing only, a generous bound). A layout that keeps correct output and reaches 32 KB of L0 fills a block-slab would get
-   at most about +1.6%. The 256x512 block with a split barrier is the untried form.
+7. RX 9070 XT, waves sharing operand lines: done on 22 December. The 512x256 block in the table above has 32 KB of L0
+   fills a CU and slab and got +1.2 to 1.9%. Every wave of a block loading the same lines, a bound no correct layout
+   reaches, is +2.3 to 2.7%.
 
 ## Quantus
 
