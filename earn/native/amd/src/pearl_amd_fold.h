@@ -1558,9 +1558,17 @@ __device__ __forceinline__ uint32_t pearl_amd_hw_id1() {
 #ifndef PEARL_AMD_W64KM
 #define PEARL_AMD_W64KM 0
 #endif
-#if PEARL_AMD_W64KM < 0 || PEARL_AMD_W64KM > 254 || (PEARL_AMD_W64KM & 1) || \
+// Bit 8 is a barrier after the slab's last WMMA and before its B' loads, so the waves ask for the next slab's B' in
+// step too; PEARL_AMD_W64KE=1 with it leaves out the slab's own barrier, which comes after those loads.
+#if PEARL_AMD_W64KM < 0 || PEARL_AMD_W64KM > 510 || (PEARL_AMD_W64KM & 1) || \
     (PEARL_AMD_W64KM && PEARL_AMD_W64K && (PEARL_AMD_W64KD != 2 || PEARL_AMD_W64K_ORD != 0))
-#error "PEARL_AMD_W64KM is a mask of bits 1 to 7, with W64KD=2 and W64K_ORD=0"
+#error "PEARL_AMD_W64KM is a mask of bits 1 to 8, with W64KD=2 and W64K_ORD=0"
+#endif
+#ifndef PEARL_AMD_W64KE
+#define PEARL_AMD_W64KE 0
+#endif
+#if PEARL_AMD_W64KE && (!(PEARL_AMD_W64KM & 256) || PEARL_AMD_W64KS)
+#error "PEARL_AMD_W64KE needs bit 8 of W64KM, and no W64KS"
 #endif
 #define PEARL_AMD_KM_BARRIER() asm volatile("s_barrier_signal -1\n\ts_barrier_wait -1" : : : "scc")
 // PEARL_AMD_W64KC=1 (s5-cu, 22 December, opt-in): two classes of waves in the block, half a slab apart, on the one
@@ -2967,6 +2975,8 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
     PEARL_AMD_KC_BARRIER(kcClass);   // PEARL_AMD_W64KC (above)
 #elif PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
     __builtin_amdgcn_s_barrier_wait(-1);   // PEARL_AMD_W64KS (above)
+#elif PEARL_AMD_W64KE && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
+    // PEARL_AMD_W64KE (above): the slab's barrier was before its B' loads
 #elif PEARL_AMD_PFX
     // W64KD=1: no slab barrier; =3: only at a chunk's end (place 3), and in the last chunk's slabs.
     if constexpr (!(kKD && (PEARL_AMD_W64KD == 1 || (PEARL_AMD_W64KD == 3 && J == 2)))) pearl_amd_lds_barrier();
