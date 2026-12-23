@@ -465,11 +465,11 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RTX 3070 Ti (8 GB) | Salad (290 W) | f42716f5 | 85.3 (v0.7.9) | 84.8 (2.22.5) | 84.6 (3.9.4) | no rate | 100.6% |
 | RTX 5060 Ti (16 GB) | Salad (198 W) | 5e200381 | 101.5 (v0.7.9) | 102.2 (2.22.5) | 102.2 (3.9.4) | 102.1 (1.8.7) | 99.3% |
 | RX 7900 XT (20 GB) | Salad | 8433b410 | 48.9 (v0.7.9) | — | 48.8 (3.9.4) | — | 100.3% |
-| RTX 2060 (12 GB) | Salad (172 W, 12 GB) | e2c5c0fd | 46.3 (v0.7.9) | 47.2 (2.22.5) | 47.3 (3.9.4) | 46.9 (1.8.7) | 97.9% |
+| RTX 2060 (6 GB) | Salad (172 W, 6 GB) | e2c5c0fd | 46.3 (v0.7.9) | 47.2 (2.22.5) | 47.3 (3.9.4) | 46.9 (1.8.7) | 97.9% |
 | RTX 3070 (8 GB) | Salad (270 W) | 4d4a90fa | 75.1 (v0.7.9) | 78.7 (2.22.5) | 78.1 (3.9.4) | 77.9 (1.8.7) | 95.4% |
 | RX 7800 XT (16 GB) | Salad | 92279ddb | 34.6 (v0.7.9) | — | 34.7 (3.9.4) | — | 99.9% |
 | RTX 5060 Ti (16 GB) | Salad (180 W) | 9aea1078 | 99.1 (v0.7.9) | 99.6 (2.22.5) | 99.6 (3.9.4) | 93.2 (1.8.7) | 99.5% |
-| RTX 2060 (12 GB) | Salad (170 W, 12 GB) | b682f0ea | 46.9 (v0.7.9) | 47.8 (2.22.5) | 48.4 (3.9.4) | 48.0 (1.8.7) | 96.9% |
+| RTX 2060 (6 GB) | Salad (170 W, 6 GB) | b682f0ea | 46.9 (v0.7.9) | 47.8 (2.22.5) | 48.4 (3.9.4) | 48.0 (1.8.7) | 96.9% |
 | RTX 3070 (8 GB) | Salad (220 W) | 231c6ce7 | 82.0 (v0.7.9) | 84.2 (2.22.5) | 85.2 (3.9.4) | 83.4 (1.8.7) | 96.2% |
 | RX 7800 XT (16 GB) | Salad | 83dd9640 | 33.7 (v0.7.9) | — | 33.5 (3.9.4) | — | 100.6% |
 | RTX 3060 Ti (8 GB) | Salad (200 W) | 4a118ffc | 67.9 (v0.7.9) | 69.4 (2.22.5) | 69.7 (3.9.4) | 69.6 (1.8.7) | 97.4% |
@@ -541,7 +541,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RTX 3060 (12 GB) | Salad (170 W, 12 GB) | 6f2c070f | 47.3 (v0.7.9) | 48.8 (2.23.0) | 50.0 (3.9.9) | 48.5 (1.8.7) | 94.7% |
 | RTX 3070 (8 GB) | Salad (220 W) | 14e04570 | 86.2 (v0.7.9) | 86.9 (2.23.0) | 88.4 (3.9.9) | 87.4 (1.8.7) | 97.5% |
 | RTX 5080 (16 GB) | Salad (360 W) | ff9c7bde | 239.5 (v0.7.9) | 226.5 (2.23.0) | 240.7 (3.9.9) | 239.0 (1.8.7) | 99.5% |
-| RTX 2060 (12 GB) | Salad (160 W) | c7391e1d | 45.9 (v0.7.9) | 47.5 (2.23.0) | 46.3 (3.9.9) | 45.2 (1.8.7) | 96.6% |
+| RTX 2060 (6 GB) | Salad (160 W) | c7391e1d | 45.9 (v0.7.9) | 47.5 (2.23.0) | 46.3 (3.9.9) | 45.2 (1.8.7) | 96.6% |
 | RTX 2070 Super (8 GB) | Salad (215 W) | 22b920ea | 64.5 (v0.7.9) | 67.1 (2.23.0) | 66.7 (3.9.9) | 63.2 (1.8.7) | 96.1% |
 | RTX 3060 (12 GB) | Salad (170 W, 12 GB) | f607966b | 48.9 (v0.7.9) | 49.9 (2.23.0) | 49.7 (3.9.9) | 47.4 (1.8.7) | 98.0% |
 | RTX 3080 Ti (12 GB) | Salad (370 W) | e8beb811 | 135.2 (v0.7.9) | 134.4 (2.23.0) | 139.7 (3.9.9) | 129.4 (1.8.7) | 96.8% |
@@ -559,7 +559,7 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RTX 3070 Ti (8 GB) | Salad (310 W) | 28c5e83f | 89.3 (v0.7.9) | 90.7 (2.23.0) | 89.3 (3.9.9) | 89.6 (1.8.7) | 98.5% |
 | RTX 5070 Ti (16 GB) | Salad (300 W) | acf41f4f | 194.9 (v0.7.9) | 189.0 (2.23.0) | 196.3 (3.9.9) | 194.7 (1.8.7) | 99.3% |
 | RTX 3070 Ti (8 GB) | Salad (290 W) | fc884459 | 84.8 (v0.7.9) | 84.2 (2.23.0) | 86.6 (3.9.9) | 86.0 (1.8.7) | 98.0% |
-| RTX 2060 (12 GB) | Salad (154 W) | 4e3fb584 | 43.2 (v0.7.9) | 45.2 (2.23.0) | 45.0 (3.9.9) | 44.9 (1.8.7) | 95.6% |
+| RTX 2060 (6 GB) | Salad (154 W) | 4e3fb584 | 43.2 (v0.7.9) | 45.2 (2.23.0) | 45.0 (3.9.9) | 44.9 (1.8.7) | 95.6% |
 
 **The v0.7.9 release against PeakMiner 2.23.0, SRBMiner 3.9.9 and OneZeroMiner 1.8.7, RTX 20, 30 and 50, 22 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.23.0, SRBMiner 3.9.9 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at a2921951. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t<slot>-r*, every PC at the same time. bench.py in release mode (BENCH_VPOOL=208): every miner on the stand-in pool, and the release's cores each pass a 120 s hit check first. 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
 
