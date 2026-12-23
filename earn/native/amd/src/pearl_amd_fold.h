@@ -1551,6 +1551,18 @@ __device__ __forceinline__ uint32_t pearl_amd_hw_id1() {
 #if PEARL_AMD_W64KS < 0 || PEARL_AMD_W64KS > 8 || (PEARL_AMD_W64KS && PEARL_AMD_W64K && PEARL_AMD_W64KD != 2)
 #error "PEARL_AMD_W64KS is 0 to 8, with PEARL_AMD_W64KD=2"
 #endif
+// PEARL_AMD_W64KM=mask (s5-cu, 22 December, opt-in): barriers inside the slab too, after t of its 8 A' tiles for each
+// bit t (1 to 7) of the mask. Every form that let the waves drift apart lost (no barrier 6%, 2 to 6 tiles of slack 2.6
+// to 3.4%, two classes 4 to 5%), so this asks the other way: does holding them closer than a slab gain? One asm, as
+// the class barriers below, so it doesn't cut the slab into blocks.
+#ifndef PEARL_AMD_W64KM
+#define PEARL_AMD_W64KM 0
+#endif
+#if PEARL_AMD_W64KM < 0 || PEARL_AMD_W64KM > 254 || (PEARL_AMD_W64KM & 1) || \
+    (PEARL_AMD_W64KM && PEARL_AMD_W64K && (PEARL_AMD_W64KD != 2 || PEARL_AMD_W64K_ORD != 0))
+#error "PEARL_AMD_W64KM is a mask of bits 1 to 7, with W64KD=2 and W64K_ORD=0"
+#endif
+#define PEARL_AMD_KM_BARRIER() asm volatile("s_barrier_signal -1\n\ts_barrier_wait -1" : : : "scc")
 // PEARL_AMD_W64KC=1 (s5-cu, 22 December, opt-in): two classes of waves in the block, half a slab apart, on the one
 // barrier. In a block that fills a CU, all four waves of a SIMD reach the slab barrier together, and the last of them
 // runs alone. Here class 0 (the block's even wave rows) signals and waits at its slab's end, as at the plain barrier;
@@ -2766,6 +2778,12 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #if PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
                 if (g0 + i + 1 == PEARL_AMD_W64KS) {   // PEARL_AMD_W64KS (above)
                   __builtin_amdgcn_s_barrier_signal(-1);
+                  PEARL_AMD_W64_PIN();
+                }
+#endif
+#if PEARL_AMD_W64KM && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
+                if ((PEARL_AMD_W64KM >> (g0 + i + 1)) & 1) {   // PEARL_AMD_W64KM (above)
+                  PEARL_AMD_KM_BARRIER();
                   PEARL_AMD_W64_PIN();
                 }
 #endif
