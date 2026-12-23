@@ -1518,6 +1518,10 @@ __device__ __forceinline__ uint32_t pearl_amd_hw_id1() {
 #ifndef PEARL_AMD_W64K_ORD
 #define PEARL_AMD_W64K_ORD 0   // the WMMA order within a group of A' tiles (slab_step)
 #endif
+// PEARL_AMD_W64K_ORD=4 (s5-cu, 22 December, opt-in; W64KD and one B' set): a group's WMMAs one B' tile after another,
+// and in a slab's last group each B' tile's registers take the next slab's as soon as they are done with. In the other
+// orders a wave asks for all four after the slab's last WMMA and needs the first right after the barrier; here the
+// first has three quarters of a group to arrive and the others come up later still. No register more.
 // PEARL_AMD_W64KD (goal-f-amd, opt-in, W64K only): A' straight from memory into registers too, a group of tiles
 // ahead: the next group's loads are issued before this group's WMMAs, so each has a group's time to arrive. Nothing
 // is staged, stored to LDS or read from it. The four waves of a block row ask for the same A' lines; =2 keeps the
@@ -1544,7 +1548,7 @@ __device__ __forceinline__ uint32_t pearl_amd_hw_id1() {
 #ifndef PEARL_AMD_W64KS
 #define PEARL_AMD_W64KS 0
 #endif
-#if PEARL_AMD_W64KS < 0 || PEARL_AMD_W64KS > 8 || (PEARL_AMD_W64KS && PEARL_AMD_W64KD != 2)
+#if PEARL_AMD_W64KS < 0 || PEARL_AMD_W64KS > 8 || (PEARL_AMD_W64KS && PEARL_AMD_W64K && PEARL_AMD_W64KD != 2)
 #error "PEARL_AMD_W64KS is 0 to 8, with PEARL_AMD_W64KD=2"
 #endif
 #if PEARL_AMD_W64KD < 0 || PEARL_AMD_W64KD > 3
@@ -2680,6 +2684,21 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
                   }
                 PEARL_AMD_W64_PIN();
               }
+#elif PEARL_AMD_W64K_ORD == 4
+              // =4 (above): B' tile by B' tile, k-step by k-step over the group's A' tiles, so a sum is written again
+              // four WMMAs later, as in =0.
+#pragma unroll
+              for (int nt = 0; nt < P::kNT; nt++) {
+#pragma unroll
+                for (int j = 0; j < 4; j++)
+#pragma unroll
+                  for (int i = 0; i < G; i++) P::mma(acc[g0 + i][nt], qa[i][j], bq[nt][j]);
+                PEARL_AMD_W64_PIN();
+                if (g0 + G == P::kMT) {
+                  gbQ[nt] = gb_load(s + 1u, nt);
+                  PEARL_AMD_W64_PIN();
+                }
+              }
 #elif PEARL_AMD_W64K_ORD == 2
               // =2: a tile's four k-steps into one sum, then the next B' tile: each sum is written four times running.
 #pragma unroll
@@ -2760,8 +2779,9 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
                 kgroup(g0, &qa[g0]);
               }
             }
+            static_assert(PEARL_AMD_W64K_ORD != 4 || (kKD && !kGb2), "PEARL_AMD_W64K_ORD=4 needs W64KD and one B' set");
 #pragma unroll
-            for (int nt = 0; nt < P::kNT; nt++) {   // B' ahead: the next slab's, or with two sets the one after
+            for (int nt = 0; nt < (PEARL_AMD_W64K_ORD == 4 ? 0 : P::kNT); nt++) {   // B' ahead: the next slab's, or with two sets the one after
               if constexpr (kGb2) gbQ2[B][nt] = gb_load(s + 2u, nt);
               else gbQ[nt] = gb_load(s + 1u, nt);
             }
