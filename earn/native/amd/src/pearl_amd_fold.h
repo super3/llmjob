@@ -1571,6 +1571,14 @@ __device__ __forceinline__ uint32_t pearl_amd_hw_id1() {
                         PEARL_AMD_W64KC_SIG < 1 || PEARL_AMD_W64KC_WAIT < PEARL_AMD_W64KC_SIG || PEARL_AMD_W64KC_WAIT > 8)
 #error "PEARL_AMD_W64KC needs W64KD=2, W64K_ORD=0, no W64KS, and 1 <= SIG <= WAIT <= 8"
 #endif
+// The class tests are one asm each, a scalar branch over the barrier's instructions (4 bytes each): as C++ branches
+// they cut the slab into five blocks and the compiler spilled 154 to 247 VGPRs.
+#define PEARL_AMD_KC_SIGNAL(cls) \
+  asm volatile("s_cmp_eq_u32 %0, 0\n\ts_cbranch_scc1 1\n\ts_barrier_signal -1" : : "s"(cls) : "scc")
+#define PEARL_AMD_KC_WAIT(cls) \
+  asm volatile("s_cmp_eq_u32 %0, 0\n\ts_cbranch_scc1 1\n\ts_barrier_wait -1" : : "s"(cls) : "scc")
+#define PEARL_AMD_KC_BARRIER(cls) \
+  asm volatile("s_cmp_eq_u32 %0, 0\n\ts_cbranch_scc0 2\n\ts_barrier_signal -1\n\ts_barrier_wait -1" : : "s"(cls) : "scc")
 #if PEARL_AMD_W64KD < 0 || PEARL_AMD_W64KD > 3
 #error "PEARL_AMD_W64KD is 0, 1, 2 or 3"
 #endif
@@ -1870,7 +1878,7 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   const int wr = wave / P::kWC, wc = wave % P::kWC;
 #endif
 #if PEARL_AMD_W64KC
-  // PEARL_AMD_W64KC (above): the wave's class, in an SGPR, so the class tests are scalar branches.
+  // PEARL_AMD_W64KC (above): the wave's class, in an SGPR.
   const uint32_t kcClass = (uint32_t)__builtin_amdgcn_readfirstlane(wr & 1);
 #endif
 #if PEARL_AMD_WALK_ON
@@ -2763,11 +2771,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #endif
 #if PEARL_AMD_W64KC && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
                 if (g0 + i + 1 == PEARL_AMD_W64KC_SIG) {   // PEARL_AMD_W64KC (above): class 1's half of the barrier
-                  if (kcClass != 0) __builtin_amdgcn_s_barrier_signal(-1);
+                  PEARL_AMD_KC_SIGNAL(kcClass);
                   PEARL_AMD_W64_PIN();
                 }
                 if (g0 + i + 1 == PEARL_AMD_W64KC_WAIT) {
-                  if (kcClass != 0) __builtin_amdgcn_s_barrier_wait(-1);
+                  PEARL_AMD_KC_WAIT(kcClass);
                   PEARL_AMD_W64_PIN();
                 }
 #endif
@@ -2938,10 +2946,7 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #endif
 #endif
 #elif PEARL_AMD_W64KC && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
-    if (kcClass == 0) {   // PEARL_AMD_W64KC (above)
-      __builtin_amdgcn_s_barrier_signal(-1);
-      __builtin_amdgcn_s_barrier_wait(-1);
-    }
+    PEARL_AMD_KC_BARRIER(kcClass);   // PEARL_AMD_W64KC (above)
 #elif PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
     __builtin_amdgcn_s_barrier_wait(-1);   // PEARL_AMD_W64KS (above)
 #elif PEARL_AMD_PFX

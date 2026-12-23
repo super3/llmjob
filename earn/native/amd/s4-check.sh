@@ -61,3 +61,4 @@ for f in "${FORMS[@]}"; do
   n=${f%%|*}; fl=${f#*|}
   if clang_out=$(PEARL_AMD_CFLAGS="$fl" /opt/rocm/lib/llvm/bin/clang++ -x hip --offload-arch=gfx1201 --rocm-path=/opt/rocm -std=c++17 -E -dM -I../src -Isrc --cuda-host-only $fl src/pearl_amd_fold.h 2>&1 >/dev/null | grep -m2 'error:'); then echo "$n host pass: $clang_out"; else echo "$n host pass ok"; fi
 done
+echo "class barrier as built:"; grep -n -A3 "s_cmp_eq_u32 s[0-9]*, 0 " $O/cukc.gfx1201.s | grep -E "s_cmp|s_cbranch|s_barrier" | sed -E 's/^[0-9]+[:-]\s*//' | head -16
