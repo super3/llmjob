@@ -36,6 +36,7 @@ jest.mock('../src/main/probe', () => ({
   detectCudaCards: jest.fn(),
   detectPciBusIds: jest.fn(),
   detectLlmDevices: jest.fn(),
+  readMesaVersion: jest.fn(),
   postMinerReport: jest.fn(),
   findFreePort: jest.fn(),
   // Shared with the GUI now — one detection path for both shells.
@@ -126,6 +127,8 @@ jest.mock('../src/main/xmrEngine', () => {
       this.start = jest.fn((settings) => { this.settings = settings; this.running = true; return true; });
       this.stop = jest.fn(() => { this.running = false; });
       this.isRunning = jest.fn(() => this.running);
+      this.held = false;
+      this.hold = jest.fn((on) => { const changed = this.held !== !!on; this.held = !!on; return changed; });
       this.snapshot = jest.fn(() => ({ state: 'mining', hashrate: 1845.2, accepted: 3, rejected: 0, threads: 15 }));
       XmrEngine.instances.push(this);
     }
@@ -142,6 +145,43 @@ jest.mock('../src/main/pearlCore', () => ({
   // tests; everything else models a rig that can actually mine.
   coreFactory: jest.fn(() => () => null),
 }));
+// Quantus (--coin quantus): an engine that records what it is asked, and a core
+// factory that finds a core unless a test says otherwise.
+jest.mock('../src/main/quantusEngine', () => {
+  const { EventEmitter } = require('events');
+  class QuantusEngine extends EventEmitter {
+    constructor(opts) {
+      super();
+      this.opts = opts;
+      this.running = false;
+      this.start = jest.fn((settings) => { this.settings = settings; this.running = QuantusEngine.startReturns; return this.running; });
+      this.stop = jest.fn(() => { this.running = false; this.emit('stopped', 0); });
+      this.isRunning = jest.fn(() => this.running);
+      this.poolConnected = jest.fn(() => QuantusEngine.connected);
+      QuantusEngine.instances.push(this);
+    }
+  }
+  QuantusEngine.instances = [];
+  QuantusEngine.startReturns = true;
+  QuantusEngine.connected = true;
+  return { QuantusEngine };
+});
+jest.mock('../src/main/quantusCore', () => ({ quantusCoreFactory: jest.fn() }));
+// NEB (--card-coin N:neb): shared/neb/run starts and runs it, and has its own
+// tests. Here its split of the rig is real and its engine starts are recorded.
+jest.mock('../src/main/nebEngine', () => {
+  class NebEngine {
+    constructor(opts) {
+      this.opts = opts;
+      this.on = jest.fn();
+      NebEngine.instances.push(this);
+    }
+  }
+  NebEngine.instances = [];
+  return { NebEngine };
+});
+jest.mock('../src/main/nebCore', () => ({ nebCoreFactory: jest.fn() }));
+jest.mock('../src/shared/neb/run', () => Object.assign({}, jest.requireActual('../src/shared/neb/run'), { start: jest.fn(), runAlone: jest.fn() }));
 jest.mock('net', () => ({
   connect: jest.fn(() => ({ on: jest.fn(), write: jest.fn(), destroy: jest.fn() })),
   isIP: jest.requireActual('net').isIP,
@@ -282,6 +322,7 @@ function applyDefaults(m) {
   m.probe.detectCudaCards.mockResolvedValue([]);
   m.probe.detectPciBusIds.mockResolvedValue({});
   m.probe.detectLlmDevices.mockResolvedValue([]);
+  m.probe.readMesaVersion.mockResolvedValue(null);
   m.probe.postMinerReport.mockResolvedValue(undefined);
   m.probe.findFreePort.mockResolvedValue(8080);
   m.probe.detectGpuInfo.mockResolvedValue(null); // no identifiable GPU by default
@@ -309,6 +350,7 @@ function applyDefaults(m) {
   m.PearlEngine.startedCards = null;
   m.cpuFacts.readCpuFacts.mockReturnValue({ cpus: 16, quotaCpus: null, memoryBytes: 32 * 2 ** 30, l3Bytes: null });
   m.xmrWorker.findWorker.mockReturnValue('/opt/llmjob-xmr-worker');
+  m.quantusCore.quantusCoreFactory.mockReturnValue({ label: 'cpu', devices: [{ index: 0 }], createCore: () => null });
 }
 
 // Load a fresh earn-cli plus fresh instances of every mocked dependency.
@@ -329,6 +371,11 @@ function load() {
     m.XmrEngine = require('../src/main/xmrEngine').XmrEngine;
     m.cpuFacts = require('../src/main/cpuFacts');
     m.xmrWorker = require('../src/main/xmrWorker');
+    m.QuantusEngine = require('../src/main/quantusEngine').QuantusEngine;
+    m.quantusCore = require('../src/main/quantusCore');
+    m.NebEngine = require('../src/main/nebEngine').NebEngine;
+    m.nebCore = require('../src/main/nebCore');
+    m.nebRun = require('../src/shared/neb/run');
     m.autoGate = require('../src/main/autoGate');
     m.autoGate.createServeGate.instances = [];
     m.pearlCore = require('../src/main/pearlCore');
@@ -1298,6 +1345,288 @@ describe('mining', () => {
   });
 });
 
+// ── Quantus on the GPUs (--coin quantus) ─────────────────────────────────────
+
+describe('Quantus', () => {
+  const QTC = 'qzjTEdq3Wd1d98kaeE1RTDPBBYBfY6XpfCtaLq97wmfcACqCd';
+
+  test('mines on its own engine and core, logs its rate, reports rows with its coin, and stops on a signal', async () => {
+    const m = load();
+    const p = m.run(['--coin', 'quantus', '--quantus-address', QTC, '--no-update', '--gpu-index', '0']);
+    await settle();
+    expect(allOut()).toContain('coin:       Quantus (QTC), experimental');
+    expect(allOut()).toContain('mode:       auto mines only with --coin quantus: the local LLM does not run');
+    expect(allOut()).toContain('address:    qzjTEdq3…cACqCd');
+    expect(allOut()).toContain('pool:       us.quantus.herominers.com:1155  🇺🇸 us  (auto)');
+    expect(allOut()).toContain('worker:     rig-host  (auto)');
+    // None of the Pearl path ran.
+    expect(m.PearlEngine.instances).toHaveLength(0);
+    expect(m.pearlCore.coreFactory).not.toHaveBeenCalled();
+    const q = m.QuantusEngine.instances[0];
+    expect(q.opts.agent).toBe('llmjob-earn/' + pkg.version);
+    expect(q.start).toHaveBeenCalledWith({ address: QTC, worker: 'rig-host', endpoint: 'us.quantus.herominers.com:1155', cards: [0] });
+    // The pool lookup the Pearl and Monero miners use (shared/minerDeps).
+    q.opts.connect('us.quantus.herominers.com', 1155);
+    expect(m.net.connect).toHaveBeenLastCalledWith({ port: 1155, host: 'us.quantus.herominers.com', lookup: expect.any(Function) });
+
+    // nvidia-smi's list and the mining cards go to the loader, which picks the CUDA 13 core from them.
+    expect(m.quantusCore.quantusCoreFactory).toHaveBeenCalledWith(expect.objectContaining({ cards: [], gpus: [{ index: 0 }] }));
+    // The core loader's lines go to the log, warnings and errors to stderr.
+    const coreLog = m.quantusCore.quantusCoreFactory.mock.calls[0][0].log;
+    coreLog('info', 'Quantus core: found');
+    coreLog('warn', 'Quantus core: odd');
+    expect(allOut()).toContain('Quantus core: found');
+    expect(allErr()).toContain('Quantus core: odd');
+
+    q.emit('log', { level: 'info', line: 'quantus: logged in to the pool' });
+    q.emit('log', { level: 'error', line: 'quantus: QTC share rejected (card 0): x' });
+    q.emit('error', new Error('x'));
+    const t0 = Date.now();
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(t0 + 60000);
+    q.emit('event', { type: 'connected', gpuIndex: 0, endpoint: 'us.quantus.herominers.com:1155', gpu: 'Card 0' });
+    q.emit('event', { type: 'status', gpuIndex: 0, hashrate: 1.13e9, accepted: 3, rejected: 1, gpu: 'Card 0', coin: 'quantus' });
+    q.emit('event', { type: 'status', gpuIndex: 0, hashrate: 1.2e9, accepted: 3, rejected: 1, gpu: 'Card 0', coin: 'quantus' });
+    nowSpy.mockRestore();
+    expect(allOut()).toContain('quantus: logged in to the pool');
+    expect(allErr()).toContain('quantus: QTC share rejected (card 0): x');
+    expect(allOut().match(/⛏ {2}1\.13 GH\/s · 3 accepted · 1 rejected · up /g)).toHaveLength(1);
+    expect(allOut()).not.toContain('1.20 GH/s');
+
+    // The board: coin quantus, the Quantus address, the card's H/s; 0 off the pool.
+    // As for Pearl, a card --gpu-index left out gets no row.
+    m.probe.detectBoardGpus.mockResolvedValue([
+      { index: 0, name: 'NVIDIA GeForce RTX 4090', usedMb: 1, totalMb: 24564 },
+      { index: 1, name: 'NVIDIA GeForce RTX 3080', usedMb: 1, totalMb: 10240 },
+    ]);
+    const reporter = intervalFor(NETWORK.reportIntervalMs);
+    m.probe.postMinerReport.mockClear();
+    await reporter.fn();
+    expect(m.probe.postMinerReport).toHaveBeenCalledTimes(1);
+    expect(m.probe.postMinerReport.mock.calls[0][0]).toMatchObject({ address: QTC, coin: 'quantus', hashrate: 1.2e9, worker: 'rig-host' });
+    m.QuantusEngine.connected = false;
+    m.probe.postMinerReport.mockClear();
+    await reporter.fn();
+    expect(m.probe.postMinerReport.mock.calls[0][0].hashrate).toBe(0);
+
+    fire('SIGTERM');
+    await expect(p).resolves.toBe(0);
+    expect(q.stop).toHaveBeenCalled();
+    expect(allOut()).toContain('engine exited (code 0)');
+  });
+
+  test('--quantus-pool, a worker, mining mode and no report', async () => {
+    const m = load();
+    const p = m.run(['--coin', 'quantus', '--quantus-address', QTC, '--quantus-pool', 'qtc-us.kryptex.network:7049',
+      '--mode', 'mining', '-w', 'rig7', '--no-report', '--no-update']);
+    await settle();
+    expect(allOut()).toContain('pool:       qtc-us.kryptex.network:7049  (--quantus-pool)');
+    expect(allOut()).toContain('worker:     rig7\n');
+    expect(allOut()).not.toContain('mines only with --coin quantus');
+    expect(m.probe.detectRegion).not.toHaveBeenCalled();
+    expect(m.QuantusEngine.instances[0].start.mock.calls[0][0]).toMatchObject({ endpoint: 'qtc-us.kryptex.network:7049', cards: null });
+    expect(intervalFor(NETWORK.reportIntervalMs)).toBeUndefined();
+    // The engine stopping on its own ends the run with its code.
+    m.QuantusEngine.instances[0].emit('stopped', 1);
+    await expect(p).resolves.toBe(1);
+    // A signal after that has nothing left to stop.
+    fire('SIGINT');
+  });
+
+  // HiveOS's dashboard reads this file (h-stats.sh): algo quantus, the rate in
+  // MH/s, each card's bus from its core, and 0 while the pool hears nothing.
+  test('writes the stats file for HiveOS: algo quantus, MH/s, each card\'s bus from its core', async () => {
+    const m = load();
+    m.quantusCore.quantusCoreFactory.mockReturnValue({
+      label: 'quantus_hip', devices: [{ index: 0, name: 'RX 7800 XT', pci: '0000:03:00.0' }, { index: 1, name: 'RX 6600' }],
+      createCore: () => null,
+    });
+    // The mock keeps earlier tests' writes.
+    m.fs.writeFileSync.mockClear();
+    const p = m.run(['--coin', 'quantus', '--quantus-address', QTC, '--no-update', '--no-report', '--stats-file', '/tmp/s.json']);
+    await settle();
+    const q = m.QuantusEngine.instances[0];
+    const writes = () => m.fs.writeFileSync.mock.calls.filter((c) => c[0] === STATS_TMP).map((c) => JSON.parse(c[1]));
+    // One at once, before any rate.
+    expect(writes()[0]).toMatchObject({ algo: 'quantus', mhs: 0, ths: 0, gpus: [] });
+    q.running = true;
+    q.emit('event', { type: 'status', gpuIndex: 0, hashrate: 172.5e6, accepted: 30, rejected: 1, gpu: 'RX 7800 XT', coin: 'quantus' });
+    q.emit('event', { type: 'status', gpuIndex: 1, hashrate: 52e6, accepted: 9, rejected: 0, gpu: 'RX 6600', coin: 'quantus' });
+    const writer = intervalFor(10000);
+    expect(writer.unref).toHaveBeenCalled();
+    m.fs.writeFileSync.mockClear();
+    writer.fn();
+    const w = writes()[0];
+    expect(w).toMatchObject({ algo: 'quantus', mhs: 224.5, accepted: 39, rejected: 1, mode: 'mining', mining: true });
+    expect(w.gpus.map((g) => [g.index, g.mhs, g.pciBusId])).toEqual([[0, 172.5, '0000:03:00.0'], [1, 52, null]]);
+    // Off the pool: no rate, as on the board.
+    m.QuantusEngine.connected = false;
+    m.fs.writeFileSync.mockClear();
+    writer.fn();
+    expect(writes()[0]).toMatchObject({ mhs: 0, gpus: [{ mhs: 0 }, { mhs: 0 }] });
+    // A write that fails is silent.
+    m.fs.writeFileSync.mockImplementation(() => { throw new Error('read-only /run'); });
+    writer.fn();
+    m.fs.writeFileSync.mockImplementation(() => {});
+    expect(allErr()).not.toContain('read-only /run');
+    // It stops with the run.
+    q.emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+    expect(clearInterval).toHaveBeenCalledWith(writer);
+  });
+
+  test('a region given by hand is used, and said without (auto)', async () => {
+    const m = load();
+    const p = m.run(['--coin', 'quantus', '--quantus-address', QTC, '-r', 'kr', '--no-update', '--no-report']);
+    await settle();
+    expect(allOut()).toContain('pool:       jp.quantus.herominers.com:1155  🇰🇷 kr\n');
+    expect(m.probe.detectRegion).not.toHaveBeenCalled();
+    fire('SIGINT');
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('no Quantus core: exits 1 and says what there is', async () => {
+    const m = load();
+    m.quantusCore.quantusCoreFactory.mockReturnValue(null);
+    await expect(m.run(['--coin', 'quantus', '--quantus-address', QTC, '--no-update'])).resolves.toBe(1);
+    expect(allErr()).toContain('Fix: no Quantus core loaded; the lines above say why. QUANTUS_CORE=cpu runs the CPU reference, for testing only.');
+    expect(m.QuantusEngine.instances).toHaveLength(0);
+  });
+
+  // HiveOS's Pool URL (--hive-pool-url, from h-config.sh) is the Quantus pool on
+  // a Quantus rig. It used to be ignored, so the rig mined on HeroMiners anyway.
+  async function withPoolUrl(m, extra) {
+    const p = m.run(['--coin', 'quantus', '--quantus-address', QTC, '--no-update', '--no-report'].concat(extra));
+    await settle();
+    const q = m.QuantusEngine.instances[0];
+    q.emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+    return q.start.mock.calls[0][0];
+  }
+  const hiveLoad = () => {
+    const m = load();
+    m.hive.isHiveos.mockReturnValue(true);
+    return m;
+  };
+
+  test('Pool URL under HiveOS: another Quantus pool is mined on, and the log and the dashboard say so', async () => {
+    const m = hiveLoad();
+    const started = await withPoolUrl(m, ['--hive-pool-url=stratum+tcp://qtc-us.kryptex.network:7049']);
+    expect(started.endpoint).toBe('qtc-us.kryptex.network:7049');
+    expect(allOut()).toContain('pool:       qtc-us.kryptex.network:7049  (the flight sheet\'s Pool URL)');
+    expect(m.probe.detectRegion).not.toHaveBeenCalled();
+    expect(m.hive.postMessage).toHaveBeenCalledWith('info', 'Mining on qtc-us.kryptex.network:7049 from the flight sheet\'s Pool URL');
+  });
+
+  // A Pearl flight sheet whose wallet became a qz… one still has our setup steps' Pearl address.
+  test('Pool URL under HiveOS: a Pearl pool there is not used, and the miner picks the HeroMiners region', async () => {
+    const m = hiveLoad();
+    m.probe.detectRegion.mockResolvedValue('de');
+    const started = await withPoolUrl(m, ['--hive-pool-url=us.pearl.herominers.com:1200']);
+    expect(started.endpoint).toBe('de.quantus.herominers.com:1155');
+    expect(allOut()).toMatch(/pool: {7}de\.quantus\.herominers\.com:1155 .*\(auto\)/);
+    expect(allOut()).toContain('The flight sheet\'s Pool URL (us.pearl.herominers.com:1200) is a pool for another coin, so the '
+      + 'miner mines Quantus on HeroMiners.');
+    expect(m.hive.postMessage).not.toHaveBeenCalled();
+  });
+
+  test('Pool URL under HiveOS: --quantus-pool in Extra config beats it', async () => {
+    const m = hiveLoad();
+    const started = await withPoolUrl(m, ['--hive-pool-url=qtc-us.kryptex.network:7049', '--quantus-pool', 'pool.example:3333']);
+    expect(started.endpoint).toBe('pool.example:3333');
+    expect(allOut()).toContain('pool:       pool.example:3333  (--quantus-pool)');
+    expect(allOut()).toContain('The flight sheet\'s Pool URL is not used: --quantus-pool in Extra config wins');
+    expect(m.hive.postMessage).not.toHaveBeenCalled();
+  });
+
+  test('Pool URL off HiveOS: the same, with no dashboard to post to', async () => {
+    const m = load();
+    const started = await withPoolUrl(m, ['--hive-pool-url=prl-us.kryptex.network:7048']);
+    expect(started.endpoint).toBe('us.quantus.herominers.com:1155');
+    expect(allOut()).toContain('The flight sheet\'s Pool URL (prl-us.kryptex.network:7048) is a pool for another coin');
+    expect(m.hive.postMessage).not.toHaveBeenCalled();
+  });
+
+  test('an engine that will not start: exits 1, and a signal after it changes nothing', async () => {
+    const m = load();
+    m.QuantusEngine.startReturns = false;
+    await expect(m.run(['--coin', 'quantus', '--quantus-address', QTC, '--no-update', '--no-report'])).resolves.toBe(1);
+    expect(allErr()).toContain('engine failed to start — see the error above');
+    fire('SIGINT');
+  });
+
+  // The Quantus run used to return before the HiveOS timers started: an update
+  // on trial was never confirmed, and a running rig never looked for a release.
+  describe('under HiveOS, the trial and the update check run as for Pearl', () => {
+    const { TRIAL_CHECK_MS } = require('../src/shared/hiveos');
+    const DIR = '/hive/miners/custom/llmjob-earn';
+    const run = (m, extra) => m.run(['--coin', 'quantus', '--quantus-address', QTC, '--no-report'].concat(extra || []));
+
+    test('a version on trial passes once the cards hash', async () => {
+      const m = hiveLoad();
+      m.hive.readTrial.mockReturnValue({ from: '0.7.7', to: pkg.version });
+      const p = run(m, ['--no-update']);
+      await settle();
+      const trial = intervalFor(TRIAL_CHECK_MS);
+      const q = m.QuantusEngine.instances[0];
+      q.emit('event', { type: 'status', gpuIndex: 0, hashrate: 0, accepted: 0, rejected: 0 });
+      trial.fn();
+      expect(m.hive.confirmTrial).not.toHaveBeenCalled();
+      q.emit('event', { type: 'status', gpuIndex: 0, hashrate: 5e6, accepted: 0, rejected: 0 });
+      trial.fn();
+      expect(m.hive.confirmTrial).toHaveBeenCalledWith(DIR);
+      expect(m.hive.postMessage).toHaveBeenCalledWith('success', 'LLMJob Earn updated to v' + pkg.version + ' from v0.7.7.');
+      fire('SIGINT');
+      fire('SIGINT'); // already stopping: nothing
+      await expect(p).resolves.toBe(0);
+    });
+
+    test('a stop during a trial ends it undecided, with exit code 0', async () => {
+      const m = hiveLoad();
+      m.hive.readTrial.mockReturnValue({ from: '0.7.7', to: pkg.version });
+      const p = run(m, ['--no-update']);
+      await settle();
+      const trial = intervalFor(TRIAL_CHECK_MS);
+      fire('SIGINT');
+      await expect(p).resolves.toBe(0);
+      expect(clearInterval).toHaveBeenCalledWith(trial);
+      expect(m.hive.confirmTrial).not.toHaveBeenCalled();
+    });
+
+    test('a version on trial that has not hashed in ten minutes exits 75', async () => {
+      let now = 1e12;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      const m = hiveLoad();
+      m.hive.readTrial.mockReturnValue({ from: '0.7.7', to: pkg.version });
+      const p = run(m, ['--no-update']);
+      await settle();
+      now += 10 * 60 * 1000;
+      intervalFor(TRIAL_CHECK_MS).fn();
+      expect(m.QuantusEngine.instances[0].stop).toHaveBeenCalled();
+      await expect(p).resolves.toBe(75);
+    });
+
+    test('checks for a release while it mines, and restarts into one with exit code 0', async () => {
+      const m = hiveLoad();
+      m.selfUpdater.isPackaged.mockReturnValue(true);
+      const p = run(m);
+      await settle();
+      const timer = intervalFor(NETWORK.updateCheckIntervalMs);
+      expect(timer.unref).toHaveBeenCalled();
+      m.selfUpdater.fetchLatestRelease.mockResolvedValue({ version: '9.9.9' });
+      m.selfUpdate.planUpdate.mockReturnValue({
+        updateAvailable: true, reason: 'update-available', currentVersion: pkg.version, latestVersion: '9.9.9',
+        packageUrl: 'https://dl/llmjob-earn-9.9.9.tar.gz',
+      });
+      timer.fn();
+      await settle();
+      expect(m.hive.updatePackage).toHaveBeenCalledTimes(1);
+      expect(m.QuantusEngine.instances[0].stop).toHaveBeenCalled();
+      await expect(p).resolves.toBe(0);
+      expect(clearInterval).toHaveBeenCalledWith(timer);
+    });
+  });
+});
+
 // A 32 GB AMD card, read from sysfs (probe.detectLlmGpus), gets the 32 GB tier like an NVIDIA one.
 // It got Gemma, because only nvidia-smi's cards were read (a Radeon AI PRO R9700, 9 Dec).
 describe('LLM model on an AMD card', () => {
@@ -1984,6 +2313,8 @@ describe('--gpu-index', () => {
 });
 
 describe('local LLM', () => {
+  // Every shipped model names its llama.cpp build (LLM.servers), Gemma included.
+  const OWN = LLM.servers[LLM.model.server];
   test('refuses to start the LLM without enough free VRAM (nothing to run → 1)', async () => {
     const m = load();
     // One card with 1000 MB free (8000 − 7000) — below the model's floor. The
@@ -2034,8 +2365,8 @@ describe('local LLM', () => {
       const m = load();
       m.LlmEngineManager.serverError = new Error('stop here');
       await expect(m.run(['--mode', 'llm', '--no-update'])).resolves.toBe(1);
-      expect(m.LlmEngineManager.instances[0].opts.serverUrl).toBe(LLM.serverUrl[key]);
-      expect(allOut()).toContain('downloading llama-server from ' + LLM.serverUrl[key]);
+      expect(m.LlmEngineManager.instances[0].opts.serverUrl).toBe(OWN.serverUrl[key]);
+      expect(allOut()).toContain('downloading llama-server from ' + OWN.serverUrl[key]);
       out = [];
     }
   });
@@ -2188,6 +2519,54 @@ describe('local LLM', () => {
 
     miner.emit('stopped', 0);
     await expect(p).resolves.toBe(0);
+  });
+
+  // The CPU goes to the LLM too: llama-server needs host threads even with
+  // every layer on the card (shared/cpuHold).
+  const XMR_ADDR = '87wTMj88rEGV3BFiYXJc2UHeTGmHikMRWAvAskmPgaF3PZxuxonkKaJZsprNmuhM1Aca7P6UbyatGFHkQfUTYgoNN1JxND9';
+  test('a prompt holds CPU mining, in any mode, and lets it go a little after', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'setInterval', 'clearInterval'] });
+    try {
+      const m = load();
+      fiveNinety(m);
+      const p = m.run([...argvCoRun, '--xmr-address', XMR_ADDR]);
+      await settle();
+      const cpu = m.XmrEngine.instances[0];
+      const llm = m.LlmManager.instances[0];
+      llm.emit('busy', true);
+      expect(cpu.hold).toHaveBeenLastCalledWith(true);
+      expect(allOut()).toContain('cpu: paused while the local LLM answers a prompt');
+      llm.emit('busy', false);
+      jest.advanceTimersByTime(LLM.promptPause.resumeAfterMs);
+      expect(cpu.hold).toHaveBeenLastCalledWith(false);
+      expect(allOut()).toContain('cpu: mining again');
+      m.PearlEngine.instances[0].emit('stopped', 0);
+      await expect(p).resolves.toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a CPU miner that starts during a prompt starts held; with none, a prompt holds nothing', async () => {
+    const m = load();
+    fiveNinety(m);
+    const p = m.run(argvCoRun);
+    await settle();
+    m.LlmManager.instances[0].emit('busy', true);
+    expect(m.XmrEngine.instances).toHaveLength(0);
+    expect(allOut()).not.toContain('cpu: paused while the local LLM answers a prompt');
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+
+    // Module state is per load: a second run, already held when its miner starts.
+    const m2 = load();
+    fiveNinety(m2);
+    const p2 = m2.run([...argvCoRun, '--xmr-address', XMR_ADDR]);
+    await settle();
+    m2.LlmManager.instances[0].emit('busy', true);
+    m2.LlmManager.instances[0].emit('stopped', 1);
+    m2.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p2).resolves.toBe(0);
   });
 
   test('a card busy for 10 minutes without a break mines again, and the warning goes to stderr', async () => {
@@ -2478,7 +2857,7 @@ describe('local LLM', () => {
     // its own: the extractor names the tool that failed (tar on Linux), and the
     // resolver adds the --llm-binary way out. A hint here said "install unzip",
     // the wrong tool, and named --llm-binary twice.
-    const le = m.LlmEngineManager.instances.find((e) => e.opts.extract && !e.opts.dir.includes(LLM.cudaServer.dir));
+    const le = m.LlmEngineManager.instances.find((e) => e.opts.extract && !e.opts.dir.includes(OWN.cudaServer.dir));
     await le.opts.extract('/z.zip', '/dest');
     expect(m.io.extractLlamaZip).toHaveBeenCalledWith('/z.zip', '/dest');
 
@@ -2802,6 +3181,31 @@ describe('local LLM', () => {
     await expect(p).resolves.toBe(0);
   });
 
+  // On Linux an AMD card runs the Vulkan build on the system's Mesa, and an old
+  // Mesa costs prefill speed (shared/mesa).
+  test('on Linux, an AMD card on an old Mesa gets the advice to update it', async () => {
+    const m = load();
+    m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'NVIDIA GeForce RTX 4070', usedMb: 500, totalMb: 12282 }]);
+    m.probe.detectLlmDevices.mockResolvedValue([{ device: 'Vulkan0', name: 'AMD Radeon AI PRO R9700 (RADV GFX1201)' }]);
+    m.probe.readMesaVersion.mockResolvedValue('25.0.7');
+    const p = m.run(['--mode', 'llm', '--no-update', '--llm-binary', '/lb']);
+    await settle();
+    expect(allErr()).toContain('Mesa (25.0.7) is old for AMD cards');
+    fire('SIGINT');
+    await expect(p).resolves.toBe(0);
+
+    // A new one: nothing to say.
+    const m2 = load();
+    m2.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'NVIDIA GeForce RTX 4070', usedMb: 500, totalMb: 12282 }]);
+    m2.probe.detectLlmDevices.mockResolvedValue([{ device: 'Vulkan0', name: 'AMD Radeon AI PRO R9700 (RADV GFX1201)' }]);
+    m2.probe.readMesaVersion.mockResolvedValue('26.1.6');
+    const p2 = m2.run(['--mode', 'llm', '--no-update', '--llm-binary', '/lb']);
+    await settle();
+    expect(m2.probe.readMesaVersion).toHaveBeenCalled();
+    fire('SIGINT');
+    await expect(p2).resolves.toBe(0);
+  });
+
   // On an NVIDIA card the CUDA build comes first (LLM.cudaServer): faster, and
   // it runs in Salad's WSL2 containers, which have no NVIDIA Vulkan driver.
   test('runs the CUDA build first on an NVIDIA card, and never fetches the Vulkan one', async () => {
@@ -2810,9 +3214,9 @@ describe('local LLM', () => {
     m.probe.detectLlmDevices.mockResolvedValue([{ device: 'CUDA0', name: 'NVIDIA GeForce RTX 3060' }]);
     const p = m.run(['--mode', 'llm', '--no-update']);
     await settle();
-    const cuda = m.LlmEngineManager.instances.find((e) => e.opts.dir.includes(LLM.cudaServer.dir));
+    const cuda = m.LlmEngineManager.instances.find((e) => e.opts.dir.includes(OWN.cudaServer.dir));
     expect(cuda.opts.serverUrl).toBe('https://github.com/super3/llmjob/releases/download/v' + pkg.version + '/'
-      + LLM.cudaServer.asset);
+      + OWN.cudaServer.asset);
     expect(allOut()).toContain('downloading llama-server (CUDA) from ' + cuda.opts.serverUrl);
     expect(allOut()).not.toContain('downloading llama-server from');
     expect(allOut()).toContain('LLM device: CUDA0 (NVIDIA GeForce RTX 3060) for GPU 0');
@@ -2827,16 +3231,16 @@ describe('local LLM', () => {
     m.probe.detectGpusVram.mockResolvedValue([{ index: 0, name: 'NVIDIA GeForce RTX 3060', usedMb: 3000, totalMb: 12288 }]);
     m.LlmEngineManager.serverError = new Error('stop here');
     await m.run(['--mode', 'llm', '--no-update']);
-    const cuda = m.LlmEngineManager.instances.find((e) => e.opts.dir.includes(LLM.cudaServer.dir));
-    expect(cuda.opts.serverUrl).toBe(LLM.cudaServer.win32.url);
-    expect(cuda.opts.runtime).toEqual(LLM.cudaServer.win32.runtime);
+    const cuda = m.LlmEngineManager.instances.find((e) => e.opts.dir.includes(OWN.cudaServer.dir));
+    expect(cuda.opts.serverUrl).toBe(OWN.cudaServer.win32.url);
+    expect(cuda.opts.runtime).toEqual(OWN.cudaServer.win32.runtime);
   });
 
   test('a run with no NVIDIA card never fetches the CUDA build', async () => {
     const m = load();
     const p = m.run(['--mode', 'llm', '--no-update']);
     await settle();
-    expect(m.LlmEngineManager.instances.some((e) => e.opts.dir.includes(LLM.cudaServer.dir))).toBe(false);
+    expect(m.LlmEngineManager.instances.some((e) => e.opts.dir.includes(OWN.cudaServer.dir))).toBe(false);
     fire('SIGINT');
     await expect(p).resolves.toBe(0);
   });
@@ -2858,7 +3262,7 @@ describe('local LLM', () => {
     await expect(p).resolves.toBe(0);
   });
 
-  const isCuda = (opts) => opts.dir.includes(LLM.cudaServer.dir);
+  const isCuda = (opts) => opts.dir.includes(OWN.cudaServer.dir);
 
   test('uses the Vulkan build when the CUDA build can\'t be fetched', async () => {
     const m = load();
@@ -2868,7 +3272,7 @@ describe('local LLM', () => {
     const p = m.run(['--mode', 'llm', '--no-update']);
     await settle();
     expect(allErr()).toContain('LLM: could not get the CUDA build of llama-server (404 Not Found); using the Vulkan build');
-    expect(allOut()).toContain('downloading llama-server from ' + LLM.serverUrl.linux);
+    expect(allOut()).toContain('downloading llama-server from ' + OWN.serverUrl.linux);
     expect(m.probe.detectLlmDevices).toHaveBeenCalledTimes(1);
     expect(m.LlmManager.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ device: 'Vulkan0' }));
     fire('SIGINT');
@@ -2884,7 +3288,7 @@ describe('local LLM', () => {
     const p = m.run(['--mode', 'llm', '--no-update']);
     await settle();
     expect(allErr()).toContain('LLM: the CUDA build of llama-server lists no NVIDIA card; using the Vulkan build');
-    expect(allOut()).toContain('downloading llama-server from ' + LLM.serverUrl.linux);
+    expect(allOut()).toContain('downloading llama-server from ' + OWN.serverUrl.linux);
     expect(m.LlmManager.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ device: 'Vulkan0' }));
     fire('SIGINT');
     await expect(p).resolves.toBe(0);
@@ -4618,6 +5022,474 @@ describe('--gpu-index keeps the rest of the run on the chosen cards', () => {
         expect.objectContaining({ mainGpu: 0, device: 'Vulkan0' }));
       expect(m.LlmManager.instances[0].start.mock.calls[0][0].visibleDevices).toBeUndefined();
       expect(m.probe.detectLlmDevices).toHaveBeenCalledTimes(1);
+      fire('SIGINT');
+      await expect(p).resolves.toBe(0);
+    });
+  });
+});
+
+// ── A coin per card, and Pearl's FP8 fork (shared/forkPlan) ──────────────────
+describe('a coin per card, and the FP8 fork', () => {
+  const QTC = 'qzjTEdq3Wd1d98kaeE1RTDPBBYBfY6XpfCtaLq97wmfcACqCd';
+  const NOTICE = 'Pearl\'s planned FP8 upgrade drops support for this card; it can mine Quantus instead.';
+  const RTX50 = { index: 0, name: 'NVIDIA GeForce RTX 5080' };
+  const RTX30 = { index: 1, name: 'NVIDIA GeForce RTX 3080' };
+  const two = (m) => {
+    m.probe.detectGpuInfo.mockResolvedValue({ name: RTX50.name, count: 2 });
+    m.probe.detectMinerGpus.mockResolvedValue([RTX50, RTX30]);
+    m.probe.detectCudaCards.mockResolvedValue([
+      { index: 0, major: 12, minor: 0, driverMajor: 590 }, { index: 1, major: 8, minor: 6, driverMajor: 590 },
+    ]);
+    m.probe.detectBoardGpus.mockResolvedValue([
+      { index: 0, name: RTX50.name, usedMb: 1, totalMb: 16000 }, { index: 1, name: RTX30.name, usedMb: 1, totalMb: 10000 },
+    ]);
+  };
+  const one = (m) => {
+    m.probe.detectGpuInfo.mockResolvedValue({ name: RTX30.name, count: 1 });
+    m.probe.detectMinerGpus.mockResolvedValue([{ index: 0, name: RTX30.name }]);
+    m.probe.detectCudaCards.mockResolvedValue([{ index: 0, major: 8, minor: 6, driverMajor: 590 }]);
+    m.probe.detectBoardGpus.mockResolvedValue([{ index: 0, name: RTX30.name, usedMb: 1, totalMb: 10000 }]);
+  };
+  const rows = (m) => m.probe.postMinerReport.mock.calls.map((c) => c[0]);
+  const writes = (m) => m.fs.writeFileSync.mock.calls.filter((c) => c[0] === STATS_TMP).map((c) => JSON.parse(c[1]));
+  const MINING = ['--address', ADDR, '--mode', 'mining', '--no-update'];
+  // The real engine stops itself after reporting the fork.
+  const fork = (miner) => {
+    miner.emit('event', { type: 'fork', certVersion: 4, height: 200000 });
+    miner.isRunning.mockReturnValue(false);
+    miner.emit('stopped', 0);
+  };
+
+  const NEB = 'neb1kwgy6lnm774h2cckdag40sj6sw25cpustla0gu5e37n0mn30wnzsjvwr4n';
+
+  test('--card-coin 1:neb: Pearl on the other card, NEB on an engine of its own, stopped with the run', async () => {
+    const m = load();
+    two(m);
+    const neb = { isRunning: jest.fn(() => true), stop: jest.fn() };
+    m.nebRun.start.mockReturnValue(neb);
+    const p = m.run(MINING.concat(['--neb-address', NEB, '--card-coin', '1:neb,7:neb']));
+    await settle();
+    expect(allOut()).toContain('warning: --card-coin gives GPU 7 to NEB, but this run has no such card');
+    const miner = m.PearlEngine.instances[0];
+    expect(miner.start).toHaveBeenCalledWith(expect.objectContaining({ gpus: [expect.objectContaining({ index: 0 })] }));
+    expect(m.nebRun.start).toHaveBeenCalledTimes(1);
+    const d = m.nebRun.start.mock.calls[0][0];
+    expect(d).toMatchObject({ cards: [1], coreFactory: m.nebCore.nebCoreFactory, version: expect.any(String) });
+    expect(typeof d.proc.on).toBe('function');
+    expect(d.settings.nebAddress).toBe(NEB);
+    expect(typeof d.dataDir).toBe('string');
+    expect(d.now()).toBeGreaterThan(0);
+    // What it hands the NEB run: the CLI's log, and an engine from the same parts as the others.
+    d.err('neb: a line for stderr');
+    expect(allErr()).toContain('neb: a line for stderr');
+    const engine = d.engineFor({ factory: { label: 'neb_cuda' } });
+    expect(engine).toBe(m.NebEngine.instances[0]);
+    expect(engine.opts).toMatchObject({ factory: { label: 'neb_cuda' }, agent: expect.stringMatching(/^llmjob-earn\//) });
+    expect(engine.on).toHaveBeenCalledWith('authorized', expect.any(Function));
+    fire('SIGINT');
+    expect(neb.stop).toHaveBeenCalledTimes(1);
+    miner.emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('a NEB engine that is not running, or never started, is left alone when the run ends', async () => {
+    const m = load();
+    two(m);
+    const neb = { isRunning: jest.fn(() => false), stop: jest.fn() };
+    m.nebRun.start.mockReturnValue(neb);
+    const p = m.run(MINING.concat(['--neb-address', NEB, '--card-coin', '1:neb']));
+    await settle();
+    // The Pearl engine ends on its own: the run finishes, and takes NEB down with it.
+    const miner = m.PearlEngine.instances[0];
+    miner.isRunning.mockReturnValue(false);
+    miner.emit('stopped', 1);
+    await p;
+    expect(neb.stop).not.toHaveBeenCalled();
+
+    const m2 = load();
+    two(m2);
+    m2.nebRun.start.mockReturnValue(null);
+    const p2 = m2.run(MINING.concat(['--neb-address', NEB, '--card-coin', '1:neb']));
+    await settle();
+    fire('SIGINT');
+    m2.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p2).resolves.toBe(0);
+    expect(m2.nebRun.start).toHaveBeenCalledTimes(1);
+  });
+
+  test('every card on NEB, or no Pearl address: a NEB run of its own', async () => {
+    const m = load();
+    one(m);
+    m.nebRun.runAlone.mockResolvedValue(0);
+    expect(await m.run(MINING.concat(['--neb-address', NEB, '--card-coin', '0:neb']))).toBe(0);
+    expect(m.PearlEngine.instances.length).toBe(0);
+    let d = m.nebRun.runAlone.mock.calls[0][0];
+    expect(d).toMatchObject({ cards: [0], settings: expect.objectContaining({ worker: 'rig-host' }) });
+
+    // No Pearl address: the cards as given, before the rig is even looked at.
+    const m2 = load();
+    m2.nebRun.runAlone.mockResolvedValue(1);
+    expect(await m2.run(['--mode', 'mining', '--no-update', '--worker', 'mine', '--neb-address', NEB, '--card-coin', '0:neb,3:neb'])).toBe(1);
+    d = m2.nebRun.runAlone.mock.calls[0][0];
+    expect(d).toMatchObject({ cards: [0, 3], settings: expect.objectContaining({ worker: 'mine' }) });
+    expect(m2.probe.detectMinerGpus).not.toHaveBeenCalled();
+  });
+
+  test('--card-coin: Pearl on one card and Quantus on the other, each to its own address', async () => {
+    const m = load();
+    two(m);
+    m.fs.writeFileSync.mockClear();
+    const p = m.run(MINING.concat(['--quantus-address', QTC, '--card-coin', '1:quantus', '--stats-file', '/tmp/s.json']));
+    await settle();
+    expect(allOut()).toContain('coins:      Pearl on GPU 0 · Quantus on GPU 1');
+    expect(allOut()).toContain('quantus:    GPU 1 → ' + QTC.slice(0, 4));
+    const miner = m.PearlEngine.instances[0];
+    expect(miner.start).toHaveBeenCalledWith(expect.objectContaining({ gpus: [RTX50], fp8: false }));
+    const q = m.QuantusEngine.instances[0];
+    expect(q.start).toHaveBeenCalledWith({ address: QTC, worker: 'rig-host', endpoint: 'us.quantus.herominers.com:1155', cards: [1] });
+    expect(m.quantusCore.quantusCoreFactory).toHaveBeenCalledWith(expect.objectContaining({ gpus: [{ index: 1 }] }));
+    // The Pearl card is an RTX 50, which the fork keeps: no notice.
+    expect(allOut()).not.toContain('notice:');
+
+    // Both engines feed one set of stats, and the Quantus one has its own line.
+    const t0 = Date.now();
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(t0);
+    miner.emit('event', { type: 'status', gpuIndex: 0, hashrate: 230, accepted: 2, rejected: 0 });
+    q.emit('log', { level: 'info', line: 'quantus: logged in to the pool' });
+    q.emit('error', new Error('already logged'));
+    q.emit('event', { type: 'connected', gpuIndex: 1, gpu: RTX30.name });
+    q.emit('event', { type: 'status', gpuIndex: 1, hashrate: 0, accepted: 0, rejected: 0, coin: 'quantus' });
+    q.emit('event', { type: 'status', gpuIndex: 1, hashrate: 9e8, accepted: 3, rejected: 1, coin: 'quantus' });
+    nowSpy.mockReturnValue(t0 + 11000);
+    q.emit('event', { type: 'status', gpuIndex: 1, hashrate: 9e8, accepted: 3, rejected: 1, coin: 'quantus' });
+    nowSpy.mockRestore();
+    expect(allOut()).toContain('quantus: logged in to the pool');
+    expect(allOut()).toContain('⛏  quantus 900.00 MH/s · 3 accepted · 1 rejected');
+    expect(allOut()).toContain('⛏  230.0 TH/s · ');
+
+    // The board: one row a card, under its own coin and address.
+    m.probe.postMinerReport.mockClear();
+    intervalFor(NETWORK.reportIntervalMs).fn();
+    await settle();
+    expect(rows(m)).toEqual([
+      expect.objectContaining({ address: ADDR, worker: 'rig-host/gpu0', hashrate: 230 }),
+      expect.objectContaining({ address: QTC, worker: 'rig-host/gpu1', hashrate: 9e8, coin: 'quantus' }),
+    ]);
+    expect(rows(m)[0]).not.toHaveProperty('coin');
+
+    // The stats file: a Pearl file with the Quantus card in MH/s.
+    q.running = true;
+    const writer = intervalFor(10000);
+    m.fs.writeFileSync.mockClear();
+    writer.fn();
+    expect(writes(m)[0]).toMatchObject({ algo: 'pearlhash', ths: 230, quantusMhs: 900, mining: true });
+    expect(writes(m)[0].gpus[1]).toMatchObject({ index: 1, coin: 'quantus', mhs: 900 });
+    // Each coin's cards follow their own pool connection.
+    miner.poolConnected.mockReturnValue(false);
+    m.fs.writeFileSync.mockClear();
+    writer.fn();
+    expect(writes(m)[0]).toMatchObject({ ths: 0, quantusMhs: 900 });
+    miner.poolConnected.mockReturnValue(true);
+    m.QuantusEngine.connected = false;
+    m.fs.writeFileSync.mockClear();
+    writer.fn();
+    expect(writes(m)[0]).toMatchObject({ ths: 230, quantusMhs: 0 });
+
+    // A stop stops both.
+    fire('SIGINT');
+    expect(q.stop).toHaveBeenCalled();
+    expect(allOut()).toContain('quantus engine exited (code 0)');
+    expect(miner.stop).toHaveBeenCalled();
+    miner.emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('--coin quantus with one card kept on Pearl is the same run, the other way round', async () => {
+    const m = load();
+    two(m);
+    const p = m.run(['--coin', 'quantus', '--quantus-address', QTC, '--address', ADDR, '--card-coin', '0:pearl',
+      '--mode', 'mining', '--no-update', '--no-report']);
+    await settle();
+    expect(m.PearlEngine.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ gpus: [RTX50] }));
+    expect(m.QuantusEngine.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ cards: [1] }));
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+    // The end of the run stops the Quantus cards too.
+    expect(m.QuantusEngine.instances[0].stop).toHaveBeenCalled();
+  });
+
+  test('with every card set to Quantus it is a Quantus run', async () => {
+    const m = load();
+    one(m);
+    const p = m.run(MINING.concat(['--quantus-address', QTC, '--card-coin', '0:quantus', '--no-report']));
+    await settle();
+    expect(m.PearlEngine.instances).toHaveLength(0);
+    expect(allOut()).toContain('coin:       Quantus (QTC), experimental');
+    expect(m.QuantusEngine.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ cards: [0] }));
+    m.QuantusEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('--card-coin on a rig whose cards are not listed is said, and every card mines --coin', async () => {
+    const m = load();
+    const p = m.run(MINING.concat(['--quantus-address', QTC, '--card-coin', '0:quantus', '--no-report']));
+    await settle();
+    expect(allErr()).toContain('warning: --card-coin needs the cards listed, and none was: every card mines pearl');
+    expect(m.QuantusEngine.instances).toHaveLength(0);
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('the Quantus cards mine nothing when no Quantus core loads, or their engine does not start', async () => {
+    let m = load();
+    two(m);
+    m.quantusCore.quantusCoreFactory.mockReturnValue(null);
+    let p = m.run(MINING.concat(['--quantus-address', QTC, '--card-coin', '1:quantus', '--no-report']));
+    await settle();
+    expect(allErr()).toContain('no Quantus core loaded; the lines above say why. GPU 1 mines nothing.');
+    expect(m.QuantusEngine.instances).toHaveLength(0);
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+
+    m = load();
+    two(m);
+    m.QuantusEngine.startReturns = false;
+    p = m.run(MINING.concat(['--quantus-address', QTC, '--card-coin', '1:quantus', '--no-report']));
+    await settle();
+    expect(allErr()).toContain('quantus engine failed to start — see the error above');
+    // Nothing of it is running, so a stop has nothing to stop there.
+    fire('SIGINT');
+    expect(m.QuantusEngine.instances[0].stop).not.toHaveBeenCalled();
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('the Quantus cards still mine when the Pearl core is missing and the LLM runs', async () => {
+    const m = load();
+    two(m);
+    m.pearlCore.coreFactory.mockReturnValue(null);
+    const p = m.run(['-a', ADDR, '--mode', 'auto', '--no-update', '--no-report', '--quantus-address', QTC, '--card-coin', '1:quantus']);
+    await settle();
+    expect(allErr()).toContain('continuing with the local LLM only.');
+    expect(m.QuantusEngine.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ cards: [1] }));
+    fire('SIGINT');
+    await expect(p).resolves.toBe(0);
+    expect(m.QuantusEngine.instances[0].stop).toHaveBeenCalled();
+  });
+
+  test('before the fork, a card it will drop gets the notice, in the log and on HiveOS', async () => {
+    const m = load();
+    one(m);
+    m.hive.isHiveos.mockReturnValue(true);
+    const p = m.run(MINING.concat(['--no-report']));
+    await settle();
+    const line = 'GPU 0: ' + NOTICE + ' Add a Quantus address and it switches by itself.';
+    expect(allOut()).toContain('notice:     ' + line);
+    expect(m.hive.postMessage).toHaveBeenCalledWith('warning', line);
+    // Nothing else changes: Pearl on the card, no Quantus engine.
+    expect(m.PearlEngine.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ gpus: [{ index: 0, name: RTX30.name }], fp8: false }));
+    expect(m.QuantusEngine.instances).toHaveLength(0);
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('the notice names the cards with a Quantus address set, and LLMJOB_FORK_NOTICE=0 turns it off', async () => {
+    let m = load();
+    two(m);
+    let p = m.run(MINING.concat(['--no-report', '--quantus-address', QTC]));
+    await settle();
+    expect(allOut()).toContain('notice:     GPU 1: ' + NOTICE + '\n');
+    expect(m.hive.postMessage).not.toHaveBeenCalled();
+    m.PearlEngine.instances[0].emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+
+    await withEnv({ LLMJOB_FORK_NOTICE: '0' }, async () => {
+      out = [];
+      m = load();
+      two(m);
+      p = m.run(MINING.concat(['--no-report']));
+      await settle();
+      expect(allOut()).not.toContain('notice:');
+      m.PearlEngine.instances[0].emit('stopped', 0);
+      await expect(p).resolves.toBe(0);
+    });
+  });
+
+  test('an AMD or Intel rig gets the notice for every card, however the rig was told apart', async () => {
+    const R9700 = { name: 'AMD Radeon AI PRO R9700' };
+    const A750 = { name: 'Intel(R) Arc(TM) A750 Graphics' };
+    const cases = [
+      [{ name: R9700.name, count: 2, amd: [R9700, R9700] }, [], 'GPU 0, 1: '],
+      [{ name: A750.name, count: 2, amd: [], intel: [A750, A750] }, [], 'GPU 0, 1: '],
+      [null, ['--core', 'amd', '--gpu-index', '0'], 'GPU 0: '],
+      [null, ['--core', 'intel', '--gpu-index', '0'], 'GPU 0: '],
+    ];
+    for (const [info, extra, who] of cases) {
+      await withEnv({ PEARL_CORE_VARIANT: undefined, PEARL_GPU_INDEX: undefined }, async () => {
+        out = [];
+        const m = load();
+        m.probe.detectGpuInfo.mockResolvedValue(info);
+        const p = m.run(MINING.concat(['--no-report', '--quantus-address', QTC], extra));
+        await settle();
+        expect(allOut()).toContain('notice:     ' + who + NOTICE);
+        m.PearlEngine.instances[0].emit('stopped', 0);
+        await expect(p).resolves.toBe(0);
+      });
+    }
+  });
+
+  test('at the fork a card that cannot mine FP8 moves to Quantus, and the run stays up', async () => {
+    const m = load();
+    one(m);
+    m.hive.isHiveos.mockReturnValue(true);
+    m.fs.writeFileSync.mockClear();
+    const p = m.run(MINING.concat(['--quantus-address', QTC, '--stats-file', '/tmp/s.json']));
+    await settle();
+    const miner = m.PearlEngine.instances[0];
+    expect(m.QuantusEngine.instances).toHaveLength(0);
+    fork(miner);
+    const moved = 'Pearl has switched to FP8, which GPU 0 cannot mine. Mining Quantus instead.';
+    expect(allErr()).toContain(moved);
+    expect(m.hive.postMessage).toHaveBeenCalledWith('warning', moved);
+    const q = m.QuantusEngine.instances[0];
+    expect(q.start).toHaveBeenCalledWith({ address: QTC, worker: 'rig-host', endpoint: 'us.quantus.herominers.com:1155', cards: [0] });
+    // Pearl is not started again, and the run has not ended.
+    expect(miner.start).toHaveBeenCalledTimes(1);
+    expect(allOut()).not.toContain('engine exited');
+
+    // The card's numbers are Quantus's from here on: the board row, and the stats file.
+    q.running = true;
+    q.emit('event', { type: 'status', gpuIndex: 0, hashrate: 9e8, accepted: 1, rejected: 0, coin: 'quantus' });
+    m.probe.postMinerReport.mockClear();
+    intervalFor(NETWORK.reportIntervalMs).fn();
+    await settle();
+    expect(rows(m)).toEqual([expect.objectContaining({ address: QTC, coin: 'quantus', hashrate: 9e8, worker: 'rig-host' })]);
+    const writer = intervalFor(10000);
+    m.fs.writeFileSync.mockClear();
+    writer.fn();
+    expect(writes(m)[0]).toMatchObject({ algo: 'quantus', mhs: 900, mining: true });
+    q.running = false;
+    m.fs.writeFileSync.mockClear();
+    writer.fn();
+    expect(writes(m)[0]).toMatchObject({ mining: false });
+    q.running = true;
+
+    // An engine started again later meets the same job and stops again: nothing more happens.
+    fork(miner);
+    expect(m.QuantusEngine.instances).toHaveLength(1);
+    expect(allErr().split(moved)).toHaveLength(2);
+
+    fire('SIGINT');
+    expect(q.stop).toHaveBeenCalled();
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('at the fork a rig with no Quantus address stops mining with a reason, and waits', async () => {
+    const m = load();
+    one(m);
+    m.hive.isHiveos.mockReturnValue(true);
+    const p = m.run(MINING.concat(['--no-report']));
+    await settle();
+    const miner = m.PearlEngine.instances[0];
+    const before = intervals.length;
+    fork(miner);
+    const why = 'GPU 0 cannot mine Pearl since its FP8 upgrade, and there is no Quantus address to mine to instead. Add one and start again.';
+    expect(allErr()).toContain(why);
+    expect(m.hive.postMessage).toHaveBeenCalledWith('danger', why);
+    expect(allErr()).toContain('no card mines: waiting until stopped');
+    expect(m.QuantusEngine.instances).toHaveLength(0);
+    // Something holds the process open, so a supervisor does not start it again at once.
+    expect(intervals.length).toBe(before + 1);
+    expect(intervals[before].fn()).toBeUndefined();
+    fire('SIGINT');
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('a fork that arrives while the run is stopping ends the run', async () => {
+    const m = load();
+    one(m);
+    const p = m.run(MINING.concat(['--no-report', '--quantus-address', QTC]));
+    await settle();
+    const miner = m.PearlEngine.instances[0];
+    fire('SIGINT');
+    miner.emit('event', { type: 'fork', certVersion: 4, height: 1 });
+    miner.emit('stopped', 0);
+    await expect(p).resolves.toBe(0);
+    expect(m.QuantusEngine.instances).toHaveLength(0);
+  });
+
+  test('a rig whose cards are not listed moves as one', async () => {
+    const m = load();
+    const p = m.run(MINING.concat(['--no-report', '--quantus-address', QTC]));
+    await settle();
+    fork(m.PearlEngine.instances[0]);
+    expect(allErr()).toContain('Pearl has switched to FP8, which this rig cannot mine. Mining Quantus instead.');
+    expect(allOut()).toContain('quantus:    every card → ');
+    expect(m.QuantusEngine.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ cards: null }));
+    fire('SIGINT');
+    await expect(p).resolves.toBe(0);
+  });
+
+  test('PEARL_FP8=1 on an RTX 50 rig: the run is an FP8 one and carries on through the fork', async () => {
+    await withEnv({ PEARL_FP8: '1' }, async () => {
+      const m = load();
+      m.probe.detectGpuInfo.mockResolvedValue({ name: RTX50.name, count: 1 });
+      m.probe.detectMinerGpus.mockResolvedValue([RTX50]);
+      m.probe.detectCudaCards.mockResolvedValue([{ index: 0, major: 12, minor: 0, driverMajor: 590 }]);
+      const p = m.run(MINING.concat(['--no-report', '--quantus-address', QTC]));
+      await settle();
+      const miner = m.PearlEngine.instances[0];
+      expect(miner.start).toHaveBeenCalledWith(expect.objectContaining({ fp8: true }));
+      miner.emit('event', { type: 'fork', certVersion: 4, height: 1 });
+      expect(m.QuantusEngine.instances).toHaveLength(0);
+      expect(allErr()).not.toContain('FP8');
+      // A stop after that is an ordinary one.
+      miner.emit('stopped', 1);
+      await expect(p).resolves.toBe(1);
+    });
+  });
+
+  test('PEARL_FP8=1 on a rig of both kinds: the RTX 50 keeps Pearl, the other card moves', async () => {
+    await withEnv({ PEARL_FP8: '1' }, async () => {
+      const m = load();
+      two(m);
+      const p = m.run(MINING.concat(['--no-report', '--quantus-address', QTC]));
+      await settle();
+      const miner = m.PearlEngine.instances[0];
+      expect(miner.start).toHaveBeenLastCalledWith(expect.objectContaining({ gpus: [RTX50, RTX30], fp8: false }));
+      fork(miner);
+      expect(allErr()).toContain('Pearl has switched to FP8, which GPU 1 cannot mine. Mining Quantus instead.');
+      expect(m.QuantusEngine.instances[0].start).toHaveBeenCalledWith(expect.objectContaining({ cards: [1] }));
+      expect(miner.start).toHaveBeenCalledTimes(2);
+      expect(miner.start).toHaveBeenLastCalledWith(expect.objectContaining({ gpus: [RTX50], fp8: true, endpoint: 'us.pearl.herominers.com:1200' }));
+      // From here the Pearl run is an FP8 one: the pool's next FP8 job changes nothing, and a stop ends the run.
+      miner.emit('event', { type: 'fork', certVersion: 4, height: 2 });
+      miner.emit('stopped', 0);
+      await expect(p).resolves.toBe(0);
+      expect(m.QuantusEngine.instances[0].stop).toHaveBeenCalled();
+    });
+  });
+
+  test('a Pearl engine that will not start again after the fork says so, and Quantus mines on', async () => {
+    await withEnv({ PEARL_FP8: '1' }, async () => {
+      const m = load();
+      const third = { index: 2, name: 'NVIDIA GeForce RTX 3080' };
+      m.probe.detectGpuInfo.mockResolvedValue({ name: RTX50.name, count: 3 });
+      m.probe.detectMinerGpus.mockResolvedValue([RTX50, RTX30, third]);
+      m.probe.detectCudaCards.mockResolvedValue([
+        { index: 0, major: 12, minor: 0, driverMajor: 590 }, { index: 1, major: 8, minor: 6, driverMajor: 590 },
+        { index: 2, major: 8, minor: 6, driverMajor: 590 },
+      ]);
+      // Quantus was already on a card of its own: that engine is replaced by one for both Quantus cards.
+      const p = m.run(MINING.concat(['--no-report', '--quantus-address', QTC, '--card-coin', '2:quantus']));
+      await settle();
+      const first = m.QuantusEngine.instances[0];
+      expect(first.start).toHaveBeenCalledWith(expect.objectContaining({ cards: [2] }));
+      m.PearlEngine.startReturns = false;
+      fork(m.PearlEngine.instances[0]);
+      expect(first.stop).toHaveBeenCalled();
+      expect(m.QuantusEngine.instances[1].start).toHaveBeenCalledWith(expect.objectContaining({ cards: [1, 2] }));
+      expect(allErr()).toContain('engine failed to start — see the error above');
       fire('SIGINT');
       await expect(p).resolves.toBe(0);
     });

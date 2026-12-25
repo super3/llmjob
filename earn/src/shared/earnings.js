@@ -4,8 +4,8 @@ const { ECON } = require('./config');
 
 // Earnings estimates from a hashrate in TH/s, at the network difficulty, block
 // reward, fee and PRL price. Probabilistic in reality — these are expectations.
-// An `econ` override may be passed so the app can feed live values from the
-// prlscan API (see shared/economics.js); it defaults to the static ECON
+// An `econ` override may be passed so the app can feed live values from
+// HeroMiners' pool stats (see shared/economics.js); it defaults to the static ECON
 // constants, which are only a fallback and drift over time.
 
 // The hashes a block takes on average, per unit of difficulty, in the unit

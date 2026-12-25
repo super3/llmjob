@@ -124,7 +124,7 @@ describe('the AMD host (pearl_host_hip.cpp)', () => {
 });
 
 // A stand-in addon: it prints the options it was opened with, and on setJob reports STUB_SALTS genuine hits,
-// each with one transcript word changed when STUB_WRONG is set.
+// each with one transcript word changed when STUB_WRONG is set. STUB_TILE is a tile of the core's own (core.tile).
 const STUB = `
 const { EventEmitter } = require('events');
 const { hitFor } = require(${JSON.stringify(HELPER)});
@@ -132,6 +132,8 @@ module.exports = { createCore(profile, opts = {}) {
   console.log('OPTS ' + JSON.stringify(opts));
   const c = new EventEmitter();
   c.k = profile.k;
+  console.log('ASKED ' + JSON.stringify([profile.m, profile.n]));
+  if (process.env.STUB_TILE) { c.tile = JSON.parse(process.env.STUB_TILE); profile = { ...profile, ...c.tile }; }
   c.device = { index: 0, name: 'stand-in', fold: 'js' };
   const tamper = process.env.STUB_WRONG ? (jp) => { jp[9] ^= 1; } : undefined;
   c.setJob = (job) => setImmediate(() => {
@@ -150,13 +152,14 @@ describe('verify-hits-profile.js, with the check the app runs', () => {
     fs.writeFileSync(path.join(tmp, 'stub.js'), STUB);
   });
   afterAll(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const run = (env) => {
+  const run = (env, args = ['1', '256', '64', '64', '1']) => {
     const e = { ...process.env, STUB_SALTS: '20', ...env };
-    for (const k of ['PEARL_CARD_K', 'PEARL_SHARE_DUMP', 'STUB_WRONG']) if (!(k in env)) delete e[k];
+    for (const k of ['PEARL_CARD_K', 'PEARL_SHARE_DUMP', 'STUB_WRONG', 'STUB_TILE']) if (!(k in env)) delete e[k];
     const r = spawnSync(process.execPath, [path.join(NATIVE, 'amd', 'test', 'verify-hits-profile.js'), path.join(tmp, 'stub.js'),
-      '1', '256', '64', '64', '1'], { env: e, encoding: 'utf8' });
+      ...args], { env: e, encoding: 'utf8' });
     const out = r.stdout.trim().split('\n');
-    return { status: r.status, opts: JSON.parse(out.find((l) => l.startsWith('OPTS ')).slice(5)), json: JSON.parse(out.pop()) };
+    const asked = JSON.parse(out.find((l) => l.startsWith('ASKED ')).slice(6));
+    return { status: r.status, asked, opts: JSON.parse(out.find((l) => l.startsWith('OPTS ')).slice(5)), json: JSON.parse(out.pop()) };
   };
 
   it('opens the core with checkHits, passes right hits and fails wrong ones with the check\'s reason', () => {
@@ -169,5 +172,18 @@ describe('verify-hits-profile.js, with the check the app runs', () => {
     expect(bad.json).toMatchObject({ verified: 0, failed: 20, PASS: false });
     expect(bad.json.fails[0].why).toBe('jackpot hash mismatch (fold/transcript)');
     expect(bad.status).toBe(1);
+  }, 60000);
+
+  it('checks the hits of a core with a tile of its own, as RDNA 4 has, by that tile', () => {
+    const rows = [0, 1, 2, 3, 16, 17, 18, 19, 32, 33, 34, 35, 48, 49, 50, 51];
+    const cols = [0, 1, 4, 5, 8, 9, 12, 13, 16, 17, 20, 21, 24, 25, 28, 29];
+    const own = run({ STUB_TILE: JSON.stringify({ rows, cols }) });
+    expect(own.json).toMatchObject({ verified: 20, failed: 0, PASS: true });
+    const bad = run({ STUB_TILE: JSON.stringify({ rows, cols }), STUB_WRONG: '1' });
+    expect(bad.json).toMatchObject({ verified: 0, failed: 20, PASS: false });
+  }, 60000);
+
+  it('asks for 512 rows by default, which every fold\'s tile divides', () => {
+    expect(run({ STUB_SALTS: '0' }, ['1']).asked).toEqual([512, 512]);
   }, 60000);
 });

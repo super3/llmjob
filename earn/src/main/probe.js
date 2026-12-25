@@ -13,6 +13,7 @@ const { execFile, spawn } = require('child_process');
 
 const { REGIONS, DEFAULTS, NETWORK } = require('../shared/config');
 const { pickFastestRegion } = require('../shared/region');
+const { parseMesaVersion } = require('../shared/mesa');
 const {
   parseGpuStats, pickGpu, countGpus, parseMacGpu, readGpuIndexEnv, planMinerGpus,
   parsePciBusIds, parsePciIds, amdCardName, parseVideoControllers, isDiscreteAmd,
@@ -303,6 +304,21 @@ function detectPciBusIds(opts) {
   });
 }
 
+// The system's Mesa Vulkan driver version on Linux, as its package manager has
+// it (Debian/Ubuntu, Fedora/openSUSE, Arch), or null. For the old-Mesa advice
+// on AMD rigs (shared/mesa). Never rejects.
+const MESA_QUERIES = [
+  ['dpkg-query', ['-W', '-f=${Version}', 'mesa-vulkan-drivers']],
+  ['rpm', ['-q', '--qf', '%{VERSION}', 'mesa-vulkan-drivers']],
+  ['pacman', ['-Q', 'vulkan-radeon']],
+];
+function readMesaVersion() {
+  const ask = ([cmd, args]) => new Promise((resolve) => {
+    execFile(cmd, args, { timeout: 5000, windowsHide: true }, (err, stdout) => resolve(err ? null : parseMesaVersion(stdout)));
+  });
+  return MESA_QUERIES.reduce((p, q) => p.then((v) => v || ask(q)), Promise.resolve(null));
+}
+
 // The cards llama-server can load on, in its own order, as [{ device, name }]
 // (see shared/llama.parseDeviceList). `binaryPath` is the installed
 // llama-server. Asked before each start so the model can be put on the card it
@@ -506,6 +522,7 @@ function detectGpuInfo(opts) {
 }
 
 module.exports = {
+  readMesaVersion,
   pingEndpoint,
   detectRegion,
   detectVram,

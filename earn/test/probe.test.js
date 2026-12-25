@@ -227,6 +227,36 @@ describe('detectPciBusIds', () => {
   });
 });
 
+// The system Mesa on Linux, for the old-Mesa advice on AMD rigs.
+describe('readMesaVersion', () => {
+  // Answer each package manager in turn: an Error, or its output.
+  const answer = (...outs) => {
+    execFile.mockImplementation((cmd, args, opts, cb) => {
+      const o = outs.shift();
+      if (o instanceof Error) cb(o); else cb(null, o);
+    });
+  };
+
+  it('asks dpkg first', async () => {
+    answer('1:25.0.7-2+deb13u1');
+    expect(await probe.readMesaVersion()).toBe('25.0.7');
+    expect(execFile.mock.calls.map((c) => c[0])).toEqual(['dpkg-query']);
+    expect(execFile.mock.calls[0][1]).toEqual(['-W', '-f=${Version}', 'mesa-vulkan-drivers']);
+    expect(execFile.mock.calls[0][2]).toEqual({ timeout: 5000, windowsHide: true });
+  });
+
+  it('then rpm, then pacman', async () => {
+    answer(new Error('dpkg-query: not found'), 'package mesa-vulkan-drivers is not installed', 'vulkan-radeon 26.1.6-1');
+    expect(await probe.readMesaVersion()).toBe('26.1.6');
+    expect(execFile.mock.calls.map((c) => c[0])).toEqual(['dpkg-query', 'rpm', 'pacman']);
+  });
+
+  it('null when none of them knows', async () => {
+    answer(new Error('a'), new Error('b'), new Error('c'));
+    expect(await probe.readMesaVersion()).toBeNull();
+  });
+});
+
 // llama-server's own card list, so the model goes on the card it was planned for.
 describe('detectLlmDevices', () => {
   it('asks the installed llama-server, hidden, and reads its list', async () => {

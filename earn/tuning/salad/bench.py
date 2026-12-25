@@ -193,6 +193,9 @@ ONLY = [c.strip() for c in os.environ.get("BENCH_CLASSES", "").split(";") if c.s
 if ONLY:
     PLAN = [p for p in PLAN if p[0] in ONLY]
 HOSTS = int(os.environ.get("BENCH_HOSTS") or HOSTS)
+# BENCH_SECOND=1: this run is a card's second PC, when each PC is a run of its own (BENCH_HOSTS=1) so they race at the
+# same time. It takes the order the second PC takes (see order); without it both PCs would run ours first.
+SECOND = 1 if os.environ.get("BENCH_SECOND", "") == "1" else 0
 # BENCH_WANT: the table rows a probe is after (";" between them), when they are cards a class only sometimes hands
 # out (EXTRA): a 4070 Super from the 4070 class (16 November, to replace a 14 November row). The class's boxes go
 # on until each is recorded HOSTS times; a card that isn't wanted is still recorded, under its own row.
@@ -233,11 +236,17 @@ def hit_check(body):
     return out
 
 
+# A share from a second card, in the last lines of SRBMiner, PeakMiner and OneZeroMiner (they number from 0):
+# "GPU1[t0] share accepted", "GPU 1  lat 141ms", "GPU 1 Share accepted".
+SECOND_CARD = re.compile(r"GPU ?[1-9]\d*(?:\[t\d+\])?\s+(?:[Ss]hare accepted|lat )")
+
+
 def parse(lines):
     """A box's "[bench]" lines into what it did: the card, each miner's samples, end, exit, and whether it's done.
     On AMD also the PC's copy rate, the hit check, the core's commit and any miner the box left out, and why."""
     out = {"card": None, "miners": {}, "done": False, "fail": None, "phase": None, "copy": None, "hitcheck": None,
-           "core": None, "loaded": None, "skipped": {}, "fold": {}, "built": [], "hitchecks": []}
+           "core": None, "loaded": None, "skipped": {}, "fold": {}, "built": [], "hitchecks": [],
+           "checked": None, "second": False}
     for text in lines:
         m = re.search(r"\[bench\] \S+ (.*)", text)
         if not m:
@@ -250,10 +259,17 @@ def parse(lines):
             # A release box checks up to two cores, and says "hitcheck <core> ..." around each: every result is
             # kept, and the last one stays in "hitcheck".
             h = hit_check(body)
+            if re.match(r'hitcheck \S+ \{"device":\{"index":[1-9]', body):
+                out["second"] = True
+            dev = re.match(r'hitcheck \S+ \{"device":\{"index":0,"name":"([^"]+)"', body)
+            if dev:
+                out["checked"] = dev.group(1)      # the card the hit check ran on, for a box whose card line is lost
             if h is not None or not out["hitchecks"]:
                 out["hitcheck"] = h
             if h is not None:
                 out["hitchecks"].append(h)
+        elif re.match(r"end (srb|peak|ozm):", body):
+            out["second"] = out["second"] or bool(SECOND_CARD.search(body))
         elif body.startswith("skip "):
             s = re.match(r"skip (\w+): (.*)", body)
             if s:
@@ -295,6 +311,14 @@ def parse(lines):
                 mm["samples"].append({"t": t, "th": th, "acc": s.group(4), "rej": s.group(5),
                                       "w": float(pw) if re.fullmatch(r"\d+(\.\d+)?", pw) else None})
                 out["phase"] = f"{name} {t}s"
+        elif body.startswith("retry "):
+            # "retry ozm: no rate in 300s, restarting it": bench.sh ran that leg again. Its samples so far are kept
+            # apart, and the figure comes from the second leg's.
+            r = re.match(r"retry (\w+): (.*)", body)
+            if r:
+                mm = out["miners"].setdefault(r.group(1), {"samples": []})
+                mm["retry"] = {"why": r.group(2), "first": mm["samples"]}
+                mm["samples"] = []
         elif body.startswith("exited "):
             # "exited srb t=15:" with nothing after it: SRBMiner 3.8.6 quit with no output (9 November).
             e = re.match(r"exited (\w+) t=(\d+):\s*(.*)", body)
@@ -304,13 +328,15 @@ def parse(lines):
 
 
 def whole_run(samples):
-    """A miner's readings over its whole run, startup included, in TH/s. A sample with no reading ("hs=?") before
-    the miner's first one counts as 0: it was starting and showed no rate. One after that is a failed read of its
-    API or log, and is left out."""
+    """A miner's readings over its whole run, startup included, in TH/s. A sample with no reading ("hs=?") is left
+    out: in the first minute the miner isn't showing a rate yet, and later it is a failed read of its API or log.
+    Only a miner still without its first reading after a minute gets 0 for each such sample: it is slow to start.
+    Until 22 December the first minute's counted as 0 too. SRBMiner's first one is sometimes missing, which took 5%
+    off its 5-minute mean and put three of our rows above 100% (RX 9070 XT, RX 9060 XT, RTX 4080)."""
     out, seen = [], False
     for x in samples:
         if x["th"] is None:
-            if not seen:
+            if not seen and x["t"] >= 60:
                 out.append(0.0)
             continue
         seen = True
@@ -341,8 +367,8 @@ def mean_watts(m):
 
 
 def late_mean(m):
-    """The mean of a miner's rates after its first minute, the rule ours was scored by until 15 November. Kept beside
-    each result so new rows can be set against old ones."""
+    """The mean of a miner's rates after its first minute, the rule ours was scored by until 15 November. Shown under
+    the table beside each row's figure (steady_note), because a miner that is slow to start scores low there."""
     late = [x["th"] for x in (m or {}).get("samples", []) if x["t"] >= 60 and x["th"]]
     return sum(late) / len(late) if late else None
 
@@ -366,6 +392,19 @@ NAMES = {"peak": "PeakMiner", "srb": "SRBMiner", "wild": "WildRig", "ozm": "OneZ
 
 def cell(v, why):
     return f"{v:.1f}" if v is not None else why
+
+
+def steady_note(row, h):
+    """The line under the table for one PC: each miner's mean after the first minute, and ours against the best of
+    them. None for a result without them (from before 11 November)."""
+    m = h.get("means") or {}
+    theirs = {k: m[k] for k in COMPETITORS if m.get(k)}
+    if not m.get("ours") or not theirs:
+        return None
+    best = max(theirs, key=theirs.get)
+    return (f"- {row} `{h['machine'][:8]}` after the first minute: ours {m['ours']:.1f}, "
+            + ", ".join(f"{NAMES[k]} {v:.1f}" for k, v in theirs.items())
+            + f": {m['ours'] / theirs[best] * 100:.1f}% of {NAMES[best]}.")
 
 
 def pc_note(row, h):
@@ -393,7 +432,7 @@ def pc_note(row, h):
 def render(st, sections=None):
     """Both tables, in earn/tuning/benchmark.md's shape, with what's filled so far. On AMD PeakMiner and OneZeroMiner
     aren't run and show 0, so "% of best" is ours against SRBMiner, and a line for each PC under the table
-    gives its copy rate and hit check."""
+    gives its copy rate and hit check. Every set has a line for each PC with the rates after the first minute."""
     out = []
     for title, rows in sections or SECTIONS:
         # A section whose results have a leg without the rotation fold (BENCH_NOFOLD) shows it beside ours, and
@@ -404,6 +443,7 @@ def render(st, sections=None):
                 "|---|---|---|---|" + ("---|" if two else "") + "---|" * len(COMPETITORS) + "---|"
                 + ("---|" if two else "")]
         notes = [pc_note(r, h) for r in rows for h in st["results"].get(r, []) if SET == "amd"]
+        notes += [n for r in rows for h in st["results"].get(r, []) if (n := steady_note(r, h))]
         for r in rows:
             hosts = st["results"].get(r, [])
             extra = any(r in e for e in EXTRA.values())
@@ -467,7 +507,7 @@ class Bench:
         """Which miner goes first, and so gets the warm-up. GTX: by box. AMD and RTX: by how many PCs of the class
         are recorded, so its two PCs take turns (each gets a group of its own, see move_on). RTX alternates ours
         first and SRBMiner first, as earn/tuning/benchmark.md's "How a host is tested" does."""
-        n = sum(len(self.st["results"].get(r, [])) for r in self.plan()[1])
+        n = SECOND + sum(len(self.st["results"].get(r, [])) for r in self.plan()[1])
         if SET == "amd":
             return "ours,srb" if n % 2 == 0 else "srb,ours"
         if SET == "rtx" and NOFOLD:
@@ -524,6 +564,11 @@ class Bench:
                 sys.exit(f"{name} is not a t<slot>-<agent>-[<lane>-]<card>-<n> name for {PREFIX}: leave BENCH_TAG out "
                          "or make it part of the lane")
             if not self.lease_ok():
+                return
+            try:
+                lease.require_racewatch()
+            except SystemExit as e:
+                log(f"{e} The lane asks again on its next tick.")
                 return
             self.record(name, "creating")   # before the POST, so a crash mid-create still leaves a record
         order = self.order()
@@ -743,6 +788,16 @@ class Bench:
         if items:
             self.st["log_t"] = max(self.st["log_t"], w.parse_iso(items[-1]["time"]) - 30)
 
+    def raced_beside(self, machine):
+        """True when another run of the set, in this folder, has recorded this PC. Runs of one PC each (BENCH_HOSTS=1)
+        go side by side with a state file each: on 22 December one was given the RX 7900 XT PC the other had raced."""
+        for f in os.listdir(w.D) if LANE and HOSTS == 1 else []:
+            if re.fullmatch(rf"bench-{SET}-\w+\.json", f) and f != os.path.basename(STATE):
+                for hosts in ((w.load(os.path.join(w.D, f), None) or {}).get("results") or {}).values():
+                    if any(h.get("machine") == machine for h in hosts):
+                        return True
+        return False
+
     def stopped(self):
         s, j = w.http("GET", f"{w.CB}/{self.st['group']}")
         return s == 200 and ((j or {}).get("current_state") or {}).get("status") == "stopped"
@@ -781,7 +836,7 @@ class Bench:
                 self.st.update(machine=m, instance=on[0].get("instance_id") or on[0].get("id"), pc_t=t, lines=[],
                                log_t=t - 120)
                 log(f"PC {self.st['group']}: {m[:8]}" + (f" (was {old[:8]})" if old else ""))
-                if m in self.st["seen"]:
+                if m in self.st["seen"] or self.raced_beside(m):
                     self.move_on(f"PC {m[:8]} was benchmarked already")
                     return True
         elif not self.st.get("pc_t") and t - self.st.get("start_t", 0) >= MIN and self.stopped():
@@ -811,11 +866,23 @@ class Bench:
                                                         else f"not {' or '.join(WANT)} (BENCH_WANT_ONLY)"
                                                         if unwanted else f"{row} has its {HOSTS} hosts"))
                 return True
+        if r["second"] and not r["fail"]:
+            r["fail"] = "more than one card on this PC, and a row is one card"      # bench.sh's own count missed it
         if r["fail"]:
             self.note(f"{self.st['machine'][:8]}: {r['fail']}")
             self.st["seen"].append(self.st["machine"])
             self.move_on(r["fail"])
             return True
+        if r["done"] and not r["card"] and self.st.get("reread") != self.st["machine"]:
+            # A box's lines carry its PC's own clock. One ran 4 minutes slow on 22 December, so its first lines were
+            # stamped before the 2 minutes we read back, and the race wasn't recorded. Read again from 30 minutes back.
+            log(f"REREAD {self.st['group']}: done, but no card line; reading again from 30 min before its PC")
+            self.st.update(reread=self.st["machine"], lines=[], log_t=self.st["pc_t"] - 1800)
+            return True
+        if r["done"] and not r["card"] and r["checked"]:
+            # Salad lost another box's first lines that day. The hit check names the card; its driver and power
+            # limit stay blank.
+            r["card"] = {"name": r["checked"], "driver": "", "power": "", "mem": ""}
         if r["done"] and r["card"]:
             row = row_for(r["card"]["name"], rows + EXTRA.get(cls, []))
             res = {"machine": self.st["machine"], "card": r["card"]["name"], "power": r["card"]["power"],
@@ -834,7 +901,11 @@ class Bench:
                    "samples": {k: [[x["t"], x["th"]] for x in v.get("samples", [])]
                                for k, v in r["miners"].items()},
                    "means": {k: late_mean(v) for k, v in r["miners"].items()},
-                   "watts": {k: mean_watts(v) for k, v in r["miners"].items()}}
+                   "watts": {k: mean_watts(v) for k, v in r["miners"].items()},
+                   # A leg that showed no rate at all and ran again: the first leg's samples, and why.
+                   "retries": {k: {"why": v["retry"]["why"],
+                                   "first": [[x["t"], x["th"]] for x in v["retry"]["first"]]}
+                               for k, v in r["miners"].items() if v.get("retry")} or None}
             if res["ours"][0] is None and res["ours"][1] in ("didn't start", "no rate", "not run") and ours == 90:
                 res["ours"] = (None, "no build")
             if SET == "amd":
@@ -843,6 +914,10 @@ class Bench:
                     res["ours"] = (None, r["skipped"]["ours"])
                     # bench.sh left ours out of the order too, so SRBMiner went first.
                     res["order"] = ",".join(x for x in (res["order"] or "").split(",") if x and x != "ours") or None
+            for k in COMPETITORS:        # a retried leg that still showed no rate
+                if res[k][0] is None and k in (res["retries"] or {}):
+                    self.note(f"{self.st['machine'][:8]} ({r['card']['name']}): {NAMES[k]} showed no rate in its "
+                              "leg or in its retry")
             for k in COMPETITORS:        # a competitor the box left out, and why ("skip wild: no OpenCL")
                 if res[k][0] is None and r["skipped"].get(k):
                     res[k] = (None, r["skipped"][k])
@@ -918,7 +993,7 @@ class Bench:
             self.adopt_lease()
         elif re.match(r"t[0-9]+-", PREFIX):
             sys.exit(f"BENCH_PREFIX {PREFIX!r} looks like a test-box prefix but isn't one: use t<slot>-<agent>- "
-                     "(slot 5-9, agent 1-16 lowercase letters or digits), e.g. t6-bnv2030-")
+                     "(slot 5-44, agent 1-16 lowercase letters or digits), e.g. t6-bnv2030-")
         while True:
             try:
                 self.beat()

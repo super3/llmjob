@@ -16,7 +16,7 @@
 #   CHECK_CC    the HIP compiler (default ROCm's, as build-amd.sh's)
 #
 # A variant is kept with no scratch and no spills, the base's LDS and waves a SIMD (the release's are 36864 bytes and
-# 6 waves on RDNA 3, and 24576 bytes and 7 by registers on RDNA 4 since PEARL_AMD_LDS32), the base's LDS stores and
+# 6 waves on RDNA 3, and 32768 bytes and 4 on RDNA 4 with the 512x256 block), the base's LDS stores and
 # global loads (so the compiler kept all of the operand staging), and its twin's VGPRs. If the base's code can't be
 # read, the counts aren't compared, and a line says so. The LDS loads between the
 # last WMMA and a barrier are counted, not held against a variant: the release fence before the barrier waits for

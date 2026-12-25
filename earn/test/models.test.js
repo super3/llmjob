@@ -216,7 +216,7 @@ describe('config-shape fallbacks', () => {
 });
 
 // The founder's call of 4 Dec 2026: Qwen4-35B-A3B at UD-IQ4_XS on 32 GB cards
-// and up, with his settings, on llama.cpp b12969.
+// and up, with his settings, on llama.cpp b13146 (Qwen4 needs b12969 or later).
 describe('the Qwen4 35B A3B tier', () => {
   const { buildServerArgs, modelServer } = require('../src/shared/llama');
   const q4 = () => allModels().find((m) => m.key === 'qwen4-35b-a3b');
@@ -240,9 +240,9 @@ describe('the Qwen4 35B A3B tier', () => {
     expect(needsMmproj(m)).toBe(false);
   });
 
-  test('runs on llama.cpp b12969, the first build with Qwen4', () => {
-    expect(q4().server).toBe('b12969');
-    expect(modelServer(q4())).toBe(LLM.servers.b12969);
+  test('runs on llama.cpp b13146, newer than b12969, the first build with Qwen4', () => {
+    expect(q4().server).toBe('b13146');
+    expect(modelServer(q4())).toBe(LLM.servers.b13146);
   });
 
   test('starts llama-server with the founder\'s settings', () => {

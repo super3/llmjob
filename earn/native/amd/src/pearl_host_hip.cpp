@@ -229,6 +229,7 @@ struct Ctx {
   bool reg2Cap = false;     // and its RDNA 4 fold folds 32 x 8 regions (PEARL_AMD_CAP_REG2)
   bool reg2 = false;        // this context mines that tile: reg2Cap and the wmma12 fold (pearl_host_create)
   bool slab64 = false;      // PEARL_AMD_CAP_SLAB64: this card's wmma12 fold stages 64 bytes of k (PEARL_AMD_W64K)
+  bool tall = false;        // PEARL_AMD_CAP_TALL: this card's wmma12 fold is 512x256 blocks of 1024 threads
   bool w64Cap = false;      // and its rows are PEARL_AMD_W64's (PEARL_AMD_CAP_W64: PEARL_AMD_R4_ROWS_*)
   bool checkHits = false;   // the opener recomputes every hit before it sends it (pearl_host_create_checked)
   bool untested = false;    // the card's fold has not run on its kind of card, and mines because of checkHits
@@ -361,6 +362,15 @@ struct Ctx {
 // The draw's kernels and copies go on the work stream (pearl_host_common.inc).
 gpuStream_t pearl_draw_stream(const Ctx *ctx) { return ctx->work; }
 void draw_noise(Ctx *ctx, bool isA);
+
+// The fold's A' rows and block threads on this card: its table entry's, or PEARL_AMD_CAP_TALL's for an RDNA 4 card
+// whose code object says so. This pass's PEARL_AMD_W12_WR can't know the card's.
+bool fold_tall(const Ctx *ctx, const FoldInfo &f) { return ctx->tall && f.cap == PEARL_AMD_CAP_WMMA12; }
+uint32_t fold_bm(const Ctx *ctx, const FoldInfo &f) { return fold_tall(ctx, f) ? PEARL_AMD_TALL_BM : f.bm; }
+uint32_t fold_threads(const Ctx *ctx, const FoldInfo &f) { return fold_tall(ctx, f) ? PEARL_AMD_TALL_T : f.threads; }
+const char *fold_text(const Ctx *ctx, const FoldInfo &f) {
+  return fold_tall(ctx, f) ? "wmma 512x256, 16 waves of 128x64, v_wmma_i32_16x16x16_iu8 (RDNA4)" : f.text;
+}
 #include "pearl_host_common.inc"
 
 double now_ms() {
@@ -604,6 +614,7 @@ void resolve_fold(Ctx *ctx) {
   ctx->reg2Cap = (caps[0] & PEARL_AMD_CAP_REG2) != 0;
   ctx->w64Cap = (caps[0] & PEARL_AMD_CAP_W64) != 0;
   ctx->slab64 = (caps[0] & PEARL_AMD_CAP_SLAB64) != 0;
+  ctx->tall = (caps[0] & PEARL_AMD_CAP_TALL) != 0;
   if (ctx->strips > 1u && !(caps[0] & PEARL_AMD_CAP_STRIP)) {
     snprintf(err, err_len, "this card's code folds no strips (PEARL_AMD_STRIP), and %u were asked for%s", ctx->strips,
              ctx->stripAsked ? " (PEARL_AMD_STRIPS)" : "");
@@ -972,7 +983,7 @@ extern "C" void *pearl_host_create_checked(const PearlProfile *profile, bool che
   HIP_OK(hipMalloc(&ctx->dA, ctx->compact ? 2048 : aBytes), "allocating A");
   HIP_OK(hipMalloc(&ctx->dB, ctx->compact ? 2048 : bBytes), "allocating B");
   // 64 KiB of slack after each: the RDNA 4 folds load the next slab of B' (PEARL_AMD_GB) and of A' (PEARL_AMD_W64KD)
-  // a step ahead, so on a tile's last slab they read up to 16 KiB past the end. Nothing uses those bytes, but the
+  // a step ahead, so on a tile's last slab they read up to 28 KiB past the end. Nothing uses those bytes, but the
   // read must land in memory this context owns.
   const size_t kAhead = 64u << 10;
   HIP_OK(hipMalloc(&ctx->dAp, aBytes + kAhead), "allocating the noised A");
@@ -1264,7 +1275,7 @@ void draw_noise(Ctx *ctx, bool isA) {
   // end of the buffer. pearl_host_submit refuses such a profile for the matrix folds anyway,
   // but the first draw runs before that, in set_job.
   const FoldInfo *tf = PEARL_AMD_TILED && ctx->fold >= 0 && kFolds[ctx->fold].cap != PEARL_AMD_CAP_REF &&
-                               rows % (isA ? kFolds[ctx->fold].bm : kFolds[ctx->fold].bn) == 0u
+                               rows % (isA ? fold_bm(ctx, kFolds[ctx->fold]) : kFolds[ctx->fold].bn) == 0u
                            ? &kFolds[ctx->fold] : nullptr;
   if (kPow2 && tf) {
     uint32_t kbLog2 = 0;
@@ -1273,7 +1284,7 @@ void draw_noise(Ctx *ctx, bool isA) {
     while ((1u << kbLog2) < slab) kbLog2++;
     hipLaunchKernelGGL(pearl_materialize16_tiled, dim3(draw_blocks(len / 16)), dim3(kDrawThreads), 0, ctx->work,
                        src, (const int8_t *)dense, (const uint32_t *)perm, dst, rows, kLog2, rank, kbLog2,
-                       isA ? tf->bm : tf->bn, readVecs, fillWord);
+                       isA ? fold_bm(ctx, *tf) : tf->bn, readVecs, fillWord);
   } else if (kPow2) {
     hipLaunchKernelGGL(pearl_materialize16, dim3(draw_blocks(len / 16)), dim3(kDrawThreads), 0, ctx->work, src,
                        (const int8_t *)dense, (const uint32_t *)perm, dst, rows, kLog2, rank, readVecs,
@@ -1513,10 +1524,11 @@ extern "C" bool pearl_host_submit(void *handle, uint64_t nonce_base, uint32_t ba
   }
   const uint32_t batchCols = ctx->colBatch * PEARL_COLS_COUNT;
   const uint32_t colsCount = ctx->reg2 ? PEARL_AMD_R2_COLS_COUNT : PEARL_COLS_COUNT;   // PEARL_AMD_REG2's tile
-  if (ctx->profile.m % f.bm != 0 || batchCols % f.bn != 0 || ctx->colsValid % ctx->colBatch != 0) {
+  const uint32_t fbm = fold_bm(ctx, f);
+  if (ctx->profile.m % fbm != 0 || batchCols % f.bn != 0 || ctx->colsValid % ctx->colBatch != 0) {
     if (err && err_len)
       snprintf(err, err_len, "the %s fold tiles %ux%u: m %u, a batch of %u columns (%u of %u column offsets)",
-               f.name, f.bm, f.bn, ctx->profile.m, batchCols, ctx->colBatch, ctx->colsValid);
+               f.name, fbm, f.bn, ctx->profile.m, batchCols, ctx->colBatch, ctx->colsValid);
     return false;
   }
   const int slot = (ctx->pendHead + ctx->pendCount) % Ctx::kSlots;
@@ -1552,7 +1564,7 @@ extern "C" bool pearl_host_submit(void *handle, uint64_t nonce_base, uint32_t ba
   if (ctx->trace.on) hipEventRecord(ctx->trace.f0[slot], st);
 
   // PEARL_AMD_STRIP: the grid's z is the strips, each a batch of the card's width (grid.x column tiles). 1 without it.
-  const dim3 grid(batchCols / f.bn / ctx->strips, ctx->profile.m / f.bm, ctx->strips), block(f.threads);
+  const dim3 grid(batchCols / f.bn / ctx->strips, ctx->profile.m / fbm, ctx->strips), block(fold_threads(ctx, f));
   const int8_t *ap = ctx->dAp, *bp = ctx->dBp;
   const uint32_t rv = ctx->rowsValid;
   uint32_t *tr = ctx->dTr[slot];
@@ -1718,7 +1730,7 @@ extern "C" const char *pearl_host_fold_name(void *handle) {
   if (!ctx || ctx->fold < 0) return "unresolved";
   const bool fused = ctx->fuse && kFolds[ctx->fold].cap != PEARL_AMD_CAP_REF;
   snprintf(ctx->foldName, sizeof ctx->foldName, "%s, %s, batch %u column offsets, k %u%s%s%s%s",
-           kFolds[ctx->fold].text, fused ? "hash in the fold" : "hash in its own kernel", ctx->colBatch,
+           fold_text(ctx, kFolds[ctx->fold]), fused ? "hash in the fold" : "hash in its own kernel", ctx->colBatch,
            ctx->profile.k, ctx->kwrap ? ", wrap readout" : "",
            ctx->emulated ? ", emulated on the CPU (HIP-CPU)" : "", ctx->arch[0] ? ", " : "", ctx->arch);
   return ctx->foldName;

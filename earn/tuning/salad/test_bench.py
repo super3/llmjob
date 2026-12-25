@@ -32,7 +32,7 @@ def load_bench(**env):
     whatever another test module set SALAD_MINE_DIR to."""
     keys = ("BENCH_SET", "BENCH_LANE", "BENCH_COMMIT", "BENCH_BASE_SHA", "BENCH_VERIFY_SECS", "BENCH_CLASSES", "BENCH_HOSTS",
             "BENCH_TAP", "BENCH_OURS_SRC", "BENCH_FOLD", "BENCH_NOFOLD", "BENCH_PART", "BENCH_TAG", "BENCH_WANT", "BENCH_WANT_ONLY",
-            "BENCH_VER", "BENCH_VPOOL", "BENCH_SECS", "BENCH_PREFIX", "SALAD_MINE_DIR")
+            "BENCH_VER", "BENCH_VPOOL", "BENCH_SECS", "BENCH_PREFIX", "BENCH_SECOND", "SALAD_MINE_DIR")
     old = {k: os.environ.get(k) for k in keys}
     for k in keys:
         os.environ.pop(k, None)
@@ -108,11 +108,32 @@ class TestBench(unittest.TestCase):
         self.assertAlmostEqual(v, sum(ths) / len(ths))
         self.assertNotEqual(round(v, 1), 83.0)
 
-    def test_no_reading_counts_as_0_while_starting_and_is_left_out_after(self):
+    def test_no_reading_is_left_out_in_the_first_minute_and_after_the_first_rate(self):
+        # A displayed 0 still counts; a missing reading doesn't.
         m = {"samples": [{"t": 15, "th": None}, {"t": 30, "th": 0.0}, {"t": 45, "th": 30.0}, {"t": 60, "th": None},
                          {"t": 75, "th": 30.0}]}
-        self.assertEqual(b.whole_run(m["samples"]), [0.0, 0.0, 30.0, 30.0])
-        self.assertEqual(b.figure(m), (15.0, None))
+        self.assertEqual(b.whole_run(m["samples"]), [0.0, 30.0, 30.0])
+        self.assertEqual(b.figure(m), (20.0, None))
+
+    def test_a_missing_first_reading_costs_a_miner_nothing(self):
+        # SRBMiner 3.9.4 on the RX 9070 XT 56664781: no reading at t=15 took its mean from 141.5 to 134.5 TH/s and
+        # put ours at 102.2%.
+        m = {"samples": [{"t": 15, "th": None}] + [{"t": t, "th": 142.0} for t in range(30, 301, 15)]}
+        self.assertEqual(b.figure(m), (142.0, None))
+
+    def test_a_miner_with_no_rate_after_a_minute_gets_0_for_it(self):
+        m = {"samples": [{"t": 15 * i, "th": None if i < 7 else 40.0} for i in range(1, 21)]}
+        self.assertEqual(b.whole_run(m["samples"]), [0.0] * 3 + [40.0] * 14)   # t=60, 75 and 90
+        self.assertAlmostEqual(b.figure(m)[0], 40.0 * 14 / 17)
+
+    def test_render_adds_each_pc_s_rates_after_the_first_minute(self):
+        h = {"machine": "9318a331-xx", "power": "250.00 W", "ours": (41.0, None), "peak": (42.5, None),
+             "srb": (39.0, None), "means": {"ours": 41.2, "peak": 42.0, "srb": 43.0}}
+        text = b.render({"results": {"GTX 1080 Ti": [h]}})
+        self.assertIn("- GTX 1080 Ti `9318a331` after the first minute: ours 41.2, PeakMiner 42.0, SRBMiner 43.0: "
+                      "95.8% of SRBMiner.", text)
+        for means in (None, {"ours": None, "peak": 42.0}, {"ours": 41.2, "peak": None}):
+            self.assertIsNone(b.steady_note("GTX 1080 Ti", {**h, "means": means}))
 
     def test_render_fills_rows_in_order_and_leaves_the_rest_empty(self):
         st = {"results": {"GTX 1080 Ti": [{"machine": "9318a331-xx", "power": "250.00 W", "ours": (None, "no build"),
@@ -336,6 +357,34 @@ class TestBenchRTX(unittest.TestCase):
             self.assertEqual("m1" in x.st["seen"], moved, only)
             self.assertEqual(any(u.endswith("/reallocate") for _, u, _ in calls), moved, only)
 
+    def test_a_pc_with_two_cards_is_left_for_another_and_never_recorded(self):
+        # 22 December: an RTX 2060 PC and an RTX 3070 Ti PC with a second card each gave both cards' speed as one's.
+        card = "[bench] 10:00:00 card NVIDIA GeForce RTX 2060, 610.88, 160.00 W, 160.00 W, 6144 MiB, 7.5"
+        rates = [f"[bench] 10:05:00 sample {k} t={s} hs=50000000000000 acc=1 rej=0 gpu=150.0,1700,70,6800,100,1,900"
+                 for k in ("ours", "srb", "peak", "ozm") for s in range(15, 301, 15)]
+        done = "[bench] 10:30:00 all done"
+        for extra, moved in (
+                (["[bench] 10:00:00 FAIL 2 cards on this PC, and a row is one card"], True),
+                (['[bench] 10:02:00 hitcheck pearl_core.node {"device":{"index":1,"name":"NVIDIA GeForce RTX 2060"}}'], True),
+                (["[bench] 10:07:00 end srb: \x1b[32mGPU0[t0] share accepted [  121ms] \x1b[32mGPU1[t0] share accepted"], True),
+                (["[bench] 10:12:00 end peak: accepted   GPU 1  lat 141ms  diff 281.47 TH"], True),
+                (["[bench] 10:17:00 end ozm: [pearlhash] GPU 1 Share accepted (138 ms)"], True),
+                (['[bench] 10:02:00 hitcheck pearl_core.node {"device":{"index":0,"name":"NVIDIA GeForce RTX 2060"}}',
+                  "[bench] 10:07:00 end srb: GPU0[t0] share accepted [  110ms]",
+                  "[bench] 10:12:00 end peak: accepted   GPU 0  lat 120ms  diff 281.47 TH  GPU 100%  GPU 1710 MHz",
+                  "[bench] 10:17:00 end ozm: [pearlhash] GPU 0 Share accepted (123 ms)"], False)):
+            m = load_bench(BENCH_SET="rtx", BENCH_LANE="20", BENCH_COMMIT="c0ffee", BENCH_CLASSES="RTX 2060 (6 GB)")
+            calls, logs = [], [card, *extra, *rates, done]
+            x = self.bench(m, calls, classes=["RTX 2060 (6 GB)"], cls=0, tries=0, group="t", created=m.w.now(),
+                           machine="m1", instance="i1", pc_t=m.w.now(), log_t=m.w.now(),
+                           lines=[f"x|{l}" for l in logs])
+            m.w.http = salad(calls, instances=[{"machine_id": "m1", "instance_id": "i1", "state": "running"}], logs=[])
+            x.st["results"], x.st["seen"] = {}, []
+            x.tick()
+            self.assertEqual(any(u.endswith("/reallocate") for _, u, _ in calls), moved, extra)
+            self.assertEqual(list(x.st["results"]), [] if moved else ["RTX 2060"], extra)
+            self.assertIn("m1", x.st["seen"])
+
     def test_each_result_keeps_every_miner_s_mean_power_draw(self):
         lines = ["[bench] 10:00:00 sample ours t=15 hs=40000000000000 acc=0 rej=0 gpu=150.5,1800,60,7000,100,90,3000",
                  "[bench] 10:00:15 sample ours t=30 hs=41000000000000 acc=1 rej=0 gpu=152.5,1800,61,7000,100,90,3000",
@@ -365,6 +414,9 @@ class TestBenchRTX(unittest.TestCase):
         self.assertEqual(x.order(), "ours,peak,srb,ozm")
         x.st["results"] = {"RTX 2080 Ti": [res]}
         self.assertEqual(x.order(), "srb,peak,ozm,ours")
+        # A second PC that is a run of its own (BENCH_HOSTS=1, at the same time as the first) takes the same turn.
+        two = load_bench(BENCH_SET="rtx", BENCH_LANE="20", BENCH_PART="b", BENCH_HOSTS="1", BENCH_SECOND="1")
+        self.assertEqual(self.bench(two, cls=0, tries=0, group=None, results={}).order(), "srb,peak,ozm,ours")
         x.move_on("done")                       # a moved PC would keep the first group's order
         self.assertIsNone(x.st["group"])
 
@@ -628,6 +680,48 @@ class TestBenchRTX(unittest.TestCase):
                       text)
         self.assertIn("| RTX 3090 | Salad (— W) | — | not run | not run | not run | not run | not run | — | — |", text)
 
+    def tick_result(self, lines):
+        m = self.src_lane()
+        cls = [p[0] for p in m.PLAN].index("RTX 3080 (10 GB)")
+        x = self.bench(m, cls=cls, tries=0, group="bench-30-rtx3080-1", machine="1dc212e0ab", pc_t=1,
+                       lines=[f"{i}|{l}" for i, l in enumerate(lines)], results={}, seen=[], notes=[])
+        x.read = lambda: None
+        x.status = lambda force=False: None
+        x.move_on = lambda why: None
+        old = m.w.http
+        m.w.http = lambda *a, **k: (200, {"instances": [{"machine_id": "1dc212e0ab", "state": "running"}]})
+        self.addCleanup(lambda: setattr(m.w, "http", old))
+        x.tick()
+        return x.st["results"]["RTX 3080"][0], x.st["notes"]
+
+    def retry_lines(self, second):
+        lines = ["[bench] 12:00:00 card NVIDIA GeForce RTX 3080, 580.88, 320.00 W, 320.00 W, 10240 MiB, 8.6"]
+        for leg in ("ours", "ours0", "peak", "srb"):
+            lines += [f"[bench] 12:10:00 sample {leg} t={t} hs=100000000000000 acc=1 rej=0 gpu=1" for t in (15, 30)]
+        lines += [f"[bench] 12:20:00 sample ozm t={t} hs=0 acc=0 rej=0 gpu=1" for t in (15, 30)]
+        lines.append("[bench] 12:25:00 retry ozm: no rate in 300s, restarting it")
+        lines += [f"[bench] 12:30:00 sample ozm t={t} hs={second} acc=0 rej=0 gpu=1" for t in (15, 30)]
+        return lines + ["[bench] 12:40:00 all done"]
+
+    def test_a_result_keeps_the_retried_leg_s_rate_and_its_first_leg(self):
+        h, notes = self.tick_result(self.retry_lines(110000000000000))
+        self.assertEqual(h["ozm"], (110.0, None))
+        self.assertEqual(h["retries"], {"ozm": {"why": "no rate in 300s, restarting it", "first": [[15, 0.0], [30, 0.0]]}})
+        self.assertEqual(h["samples"]["ozm"], [[15, 110.0], [30, 110.0]])
+        self.assertFalse([n for n in notes if "retry" in n])
+
+    def test_a_retry_with_no_rate_either_is_no_rate_with_a_note(self):
+        h, notes = self.tick_result(self.retry_lines(0))
+        self.assertEqual(h["ozm"], (None, "no rate"))
+        self.assertIn("ozm", h["retries"])
+        self.assertTrue([n for n in notes if n.endswith("1dc212e0 (NVIDIA GeForce RTX 3080): OneZeroMiner showed no "
+                                                          "rate in its leg or in its retry")], notes)
+
+    def test_a_result_with_no_retry_has_none(self):
+        lines = [l for l in self.retry_lines(0) if " ozm" not in l]
+        h, _ = self.tick_result(lines)
+        self.assertIsNone(h["retries"])
+
     def test_a_table_without_the_second_leg_keeps_its_columns(self):
         st = {"results": {"RTX 2080": [{"machine": "0123456789", "power": "200.00 W", "ours": (70.0, None),
                                         "peak": (69.0, None), "srb": (71.5, None)}]}}
@@ -665,6 +759,9 @@ class TestBenchLease(unittest.TestCase):
         p = mock.patch.multiple(self.m, STATE=f"{d}/s.json", STATUS=f"{d}/s.md", LOG=f"{d}/s.log")
         p.start()
         self.addCleanup(p.stop)
+        w = mock.patch.object(self.m.lease, "RACEWATCH_DIR", os.path.join(d, "no-watch-here"))
+        w.start()
+        self.addCleanup(w.stop)
         self.calls = []
         self.answers = {}            # (method, name) -> list of statuses used up front to back
         self.m.w.http = self.http
@@ -708,6 +805,17 @@ class TestBenchLease(unittest.TestCase):
         self.assertEqual(self.at_post["groups"], [{"name": self.G, "state": "creating"}])
         self.assertEqual(self.groups(), [(self.G, "live")])
         self.assertEqual(x.st["group"], self.G)
+
+    def test_no_box_while_the_race_watch_is_off(self):
+        self.m.lease.take("bnv2030", 6)
+        x = self.bench()
+        with mock.patch.object(self.m.lease, "RACEWATCH_DIR", tempfile.mkdtemp()):    # a watch that never ran
+            x.create()
+        self.assertFalse([c for c in self.calls if c[0] == "POST"])
+        self.assertEqual(self.groups(), [])
+        self.assertIn("race watch isn't running", read(self.m.LOG))
+        x.create()                                                   # the lane goes on once the watch is back
+        self.assertEqual(self.groups(), [(self.G, "live")])
 
     def test_no_box_without_the_agent_s_lease(self):
         self.m.lease.take("someone", 6)
@@ -947,6 +1055,51 @@ class TestBenchAMD(unittest.TestCase):
         self.assertEqual(x.order(), "ours,srb")
         x.st["results"] = {"RX 9070 XT": [{"machine": "m1"}]}
         self.assertEqual(x.order(), "srb,ours")
+
+    def test_a_run_of_one_pc_knows_the_pcs_the_runs_beside_it_raced(self):
+        m = load_bench(BENCH_SET="amd", BENCH_LANE="b", BENCH_PART="2", BENCH_HOSTS="1", BENCH_COMMIT="c0ffee")
+        d = tempfile.mkdtemp()
+        with mock.patch.object(m.w, "D", d), mock.patch.object(m, "STATE", os.path.join(d, "bench-amd-b2.json")):
+            x = self.bench(m)
+            for f, pc in (("bench-amd-b3.json", "m1"), ("bench-amd-b2.json", "own"), ("bench-rtx-40a.json", "m2")):
+                m.w.save(os.path.join(d, f), {"results": {"RX 7900 XT": [{"machine": pc}]}})
+            self.assertEqual([x.raced_beside(p) for p in ("m1", "own", "m2", "m3")], [True, False, False, False])
+            with mock.patch.object(m, "HOSTS", 2):          # a run of two PCs keeps its own list
+                self.assertFalse(x.raced_beside("m1"))
+
+    def test_a_finished_box_with_no_card_line_has_its_log_read_again_once(self):
+        calls = []
+        self.with_salad(self.la, calls, now=30_000)
+        x = self.bench(self.la, cls=0, tries=0, group="bench-a-rx9070xt-1", machine="m1", instance="i1",
+                       pc_t=28_000, log_t=29_900, lines=["2026-12-22T18:33:19Z|[bench] 18:33:19 all done"])
+        with mock.patch.object(x, "read"), mock.patch.object(self.la, "log"), \
+                mock.patch.object(self.la.w, "http", lambda *a, **k: (200, {"instances": [
+                    {"machine_id": "m1", "instance_id": "i1", "state": "running"}]})):
+            x.tick()
+            self.assertEqual((x.st["lines"], x.st["log_t"], x.st["reread"]), ([], 28_000 - 1800, "m1"))
+            x.st.update(lines=["2026-12-22T18:33:19Z|[bench] 18:33:19 all done"], log_t=29_900)
+            x.tick()                                         # once a PC: it doesn't read the same log for ever
+            self.assertEqual(x.st["log_t"], 29_900)
+
+    def test_a_box_whose_card_line_salad_lost_is_named_by_its_hit_check(self):
+        r = b.parse(['[bench] 18:21:23 hitcheck PASS secs=120 hits=1158 verified=400 failed=0 salts=149',
+                     '[bench] 18:21:23 hitcheck pearl_core_cu13.node {"device":{"index":0,"name":"NVIDIA GeForce RTX '
+                     '4060 Ti","fold":"tall"},"k":2048}'])
+        self.assertEqual((r["card"], r["checked"], len(r["hitchecks"])), (None, "NVIDIA GeForce RTX 4060 Ti", 1))
+        calls = []
+        self.with_salad(self.la, calls, now=30_000)
+        x = self.bench(self.la, cls=0, tries=0, group="bench-a-rx9070xt-1", machine="m1", instance="i1",
+                       pc_t=28_000, log_t=29_900, reread="m1", lines=[
+                           '2026-12-22T18:21:23Z|[bench] 18:21:23 hitcheck core.node {"device":{"index":0,"name":'
+                           '"AMD Radeon RX 9070 XT"}}',
+                           "2026-12-22T18:22:00Z|[bench] 18:22:00 sample srb t=60 hs=140e12 acc=3 rej=0",
+                           "2026-12-22T18:33:19Z|[bench] 18:33:19 all done"])
+        with mock.patch.object(x, "read"), mock.patch.object(self.la, "log"), mock.patch.object(x, "move_on"), \
+                mock.patch.object(self.la.w, "http", lambda *a, **k: (200, {"instances": [
+                    {"machine_id": "m1", "instance_id": "i1", "state": "running"}]})):
+            x.tick()
+        got = x.st["results"]["RX 9070 XT"][0]
+        self.assertEqual((got["machine"], got["card"], got["power"], got["driver"]), ("m1", "AMD Radeon RX 9070 XT", "", ""))
 
     def test_after_a_recorded_pc_the_next_one_gets_a_new_group_with_the_other_order(self):
         calls = []
@@ -1370,7 +1523,7 @@ STUBS = {
     "date": 'case "$*" in "+%s") cat "$CLOCK" ;; *%T*) "$REAL_DATE" -u -d "@$(cat "$CLOCK")" +%T ;; '
             '*) exec "$REAL_DATE" "$@" ;; esac',
     "sleep": '[ "$1" = infinity ] && { kill -TERM $PPID; exit 0; }\n'
-             'echo $(( $(cat "$CLOCK") + ${1%.*} )) > "$CLOCK"; "$REAL_SLEEP" 0.02',
+             'echo $(( $(cat "$CLOCK") + ${1%.*} )) > "$CLOCK"; "$REAL_SLEEP" "${FAKE_REAL_SLEEP:-0.02}"',
     "curl": r'''out=; url=
 while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift ;; -m|--retry) shift ;; -*) ;; *) url=$1 ;; esac; shift; done
 case "$url" in http://127.0.0.1*) ;; *) echo "curl $url${out:+ -> $out}" >> "$CALLS" ;; esac
@@ -1378,7 +1531,9 @@ case "$url" in
   *127.0.0.1:21550*) echo '{"algorithms":[{"hashrate":{"gpu":{"total":80000000000000}},"shares":{"accepted":3,"rejected":0}}]}' ;;
   *127.0.0.1:4068*) echo '{"hashrate":40000000000000,"accepted":1,"rejected":0}' ;;
   *127.0.0.1:21551*) echo '{"hashrate":{"total":[60000000000000,0,0]},"results":{"shares_good":5,"shares_total":6}}' ;;
-  *127.0.0.1:21552*) echo '{"algos":[{"total_hashrate":70000000000000,"total_accepted_shares":4,"total_rejected_shares":1,"total_invalid_shares":1}]}' ;;
+  *127.0.0.1:21552*) n=$(grep -c '^onezerominer ' "$CALLS"); [ "$n" -ge 1 ] || n=1; hs=$(echo "${FAKE_OZM_HS:-70000000000000}" | cut -d, -f"$n")
+    [ -n "$hs" ] || hs=${FAKE_OZM_HS##*,}
+    echo '{"algos":[{"total_hashrate":'"$hs"',"total_accepted_shares":4,"total_rejected_shares":1,"total_invalid_shares":1}]}' ;;
   *wildrig-multi-linux*) cp "$STUBS/miner" wildrig-multi && tar czf "$out" wildrig-multi && rm wildrig-multi ;;
   *onezerominer-linux*) mkdir -p onezerominer-linux && cp "$STUBS/miner" onezerominer-linux/onezerominer                 && tar czf "$out" onezerominer-linux && rm -rf onezerominer-linux ;;
   *SRBMiner*) mkdir -p SRBMiner-Multi-3-7-1 && cp "$STUBS/srbminer" SRBMiner-Multi-3-7-1/SRBMiner-MULTI \
@@ -1387,6 +1542,7 @@ case "$url" in
   *) : > "$out" ;;
 esac''',
     "miner": 'echo "$(basename "$0") $*" >> "$CALLS"\n'
+             '[ "$(basename "$0")" = onezerominer ] && [ -n "${FAKE_OZM_EXIT:-}" ] && { echo "CUDA error"; exit 3; }\n'
              '[ "$(basename "$0")" = cli ] && echo "[12:00:00] Pearl core: CUDA 13 build · driver 621, mining card is compute 12.0"\n'
              'echo "⛏  30.0 TH/s · 1 accepted · 0 rejected · up 00m 05s"\n'
              'exec "$REAL_SLEEP" 30',
@@ -1483,8 +1639,8 @@ class TestBenchShDryRun(unittest.TestCase):
         out, calls = dry_run(self.SRC, amd=False, env={"ORDER": "peak,srb,ours", "OURS_SECS": "300"})
         rel = "https://github.com/super3/llmjob/releases/download/v0.6.13"
         self.assertEqual([l for l in calls.splitlines() if not l.startswith("pkill")], [
-            "curl https://github.com/peakminer/peakminer/releases/download/v2.21.0/peakminer-2.21.0-linux-x86_64 -> peak",
-            "curl https://github.com/doktor83/SRBMiner-Multi/releases/download/3.9.0/SRBMiner-Multi-3-9-0-Linux.tar.gz"
+            "curl https://github.com/peakminer/peakminer/releases/download/v2.23.0/peakminer-2.23.0-linux-x86_64 -> peak",
+            "curl https://github.com/doktor83/SRBMiner-Multi/releases/download/3.9.9/SRBMiner-Multi-3-9-9-Linux.tar.gz"
             " -> srb.tgz",
             f"curl {rel}/llmjob-earn-cli-linux -> llmjob-earn-cli-linux",
             f"curl {rel}/pearl_core.node -> pearl_core.node",
@@ -1499,7 +1655,7 @@ class TestBenchShDryRun(unittest.TestCase):
         self.assertNotIn("src/cli/earn-cli.js", calls)
         lines = self.bench_lines(out)
         self.assertIn("card NVIDIA GeForce GTX 1660, 550.54, 120.00 W, 120.00 W, 6144 MiB, 7.5", lines[0])
-        self.assertIn("ready PeakMiner 2.21.0, SRBMiner 3.9.0, ours v0.6.13", lines[1])
+        self.assertIn("ready PeakMiner 2.23.0, SRBMiner 3.9.9, ours v0.6.13", lines[1])
         # Each sample's gpu= has the memory readings after power, clock and temperature, memory in use last.
         samples = [l for l in lines if " sample " in l]
         self.assertTrue(samples)
@@ -1534,7 +1690,7 @@ class TestBenchShDryRun(unittest.TestCase):
         self.assertIn("card AMD Radeon RX 9070 XT, ?, , , ? MiB, gfx1201", bodies)
         self.assertIn("copy 564 GB/s", bodies)
         self.assertIn("hitcheck PASS secs=600 hits=2202 verified=400 failed=0 salts=277", bodies)
-        self.assertIn("ready SRBMiner 3.9.0, ours HIP core 0123456789ab for gfx1201", bodies)
+        self.assertIn("ready SRBMiner 3.9.9, ours HIP core 0123456789ab for gfx1201", bodies)
         self.assertEqual([x for x in bodies if x.startswith("start ")],
                          ["start build gfx1201", "start hitcheck 600s", "start ours 60s", "start ours 300s",
                           "start srb 300s"])
@@ -1554,6 +1710,15 @@ class TestBenchShDryRun(unittest.TestCase):
         for a, b in self.NO_OPENCL:
             src = src.replace(a, b)
         return src
+
+    def test_an_nvidia_pc_with_two_cards_stops_before_a_miner_is_fetched(self):
+        real = STUBS["nvidia-smi"]
+        self.addCleanup(STUBS.__setitem__, "nvidia-smi", real)
+        STUBS["nvidia-smi"] = real + "\n" + real
+        out, calls = dry_run(self.SRC, amd=False)
+        bodies = [l.split(" ", 2)[2] for l in self.bench_lines(out)]
+        self.assertEqual(bodies[-2:], ["FAIL 2 cards on this PC, and a row is one card", "all done"])
+        self.assertNotIn("SRBMiner", calls)
 
     def test_an_nvidia_box_without_opencl_leaves_wildrig_out(self):
         # Salad's PCs run containers in WSL2, whose NVIDIA driver has no OpenCL (a 3090 Ti, 9 November).
@@ -1584,14 +1749,14 @@ class TestBenchShDryRun(unittest.TestCase):
         out, calls = dry_run(src, amd=False, env={"ORDER": "ours,peak,srb,wild,ozm", "OURS_SECS": "300"})
         self.assertIn("curl https://github.com/andru-kun/wildrig-multi/releases/download/0.52.3/"
                       "wildrig-multi-linux-0.52.3.tar.gz -> wild.tgz", calls)
-        self.assertIn("curl https://github.com/OneZeroMiner/onezerominer/releases/download/v1.8.6/"
-                      "onezerominer-linux-1.8.6.tar.gz -> ozm.tgz", calls)
+        self.assertIn("curl https://github.com/OneZeroMiner/onezerominer/releases/download/v1.8.7/"
+                      "onezerominer-linux-1.8.7.tar.gz -> ozm.tgz", calls)
         self.assertIn("wildrig-multi --algo pearlhash --url stratum+tcp://prl-us.kryptex.network:7048 "
                       "--user prl1test.bench-wild --pass x --api-port 21551", calls)
         self.assertIn("onezerominer -a pearl -w prl1test --worker bench-ozm "
                       "-o stratum+tcp://prl-us.kryptex.network:7048 --api-port 21552", calls)
         lines = self.bench_lines(out)
-        self.assertIn("ready PeakMiner 2.21.0, SRBMiner 3.9.0, WildRig 0.52.3, OneZeroMiner 1.8.6, ours v0.6.13", lines[1])
+        self.assertIn("ready PeakMiner 2.23.0, SRBMiner 3.9.9, WildRig 0.52.3, OneZeroMiner 1.8.7, ours v0.6.13", lines[1])
         self.assertEqual([l.split(" ", 2)[2] for l in lines if " start " in l],
                          ["start ours 60s", "start ours 300s", "start peak 300s", "start srb 300s", "start wild 300s",
                           "start ozm 300s"])
@@ -1605,6 +1770,51 @@ class TestBenchShDryRun(unittest.TestCase):
         self.assertEqual(r["miners"]["wild"]["samples"][-1]["rej"], "1")
         self.assertEqual(r["miners"]["ozm"]["samples"][-1]["rej"], "2")
 
+    def ozm_run(self, **env):
+        out, calls = dry_run(self.SRC, amd=False, env=dict({"ORDER": "ours,ozm", "OURS_SECS": "300"}, **env))
+        lines = self.bench_lines(out)
+        bodies = [l.split(" ", 2)[2] for l in lines]
+        return lines, bodies, [l for l in calls.splitlines() if l.startswith("onezerominer ")]
+
+    # OneZeroMiner at 0 H/s for a whole leg (RTX 3080, 3070 Ti and 4080, 10 December): it runs once more, and the
+    # second leg's rate is its figure.
+    def test_a_competitor_leg_with_no_rate_at_all_runs_again_and_its_rate_counts(self):
+        lines, bodies, starts = self.ozm_run(FAKE_OZM_HS="0,70000000000000")
+        self.assertEqual([x for x in bodies if x.startswith("start ")],
+                         ["start ours 60s", "start ours 300s", "start ozm 300s", "start ozm 300s"])
+        self.assertIn("retry ozm: no rate in 300s, restarting it", bodies)
+        self.assertEqual(len(starts), 2)
+        self.assertEqual(bodies[-1], "all done")
+        r = b.parse(lines)
+        self.assertEqual(b.figure(r["miners"]["ozm"]), (70.0, None))
+        first = r["miners"]["ozm"]["retry"]["first"]
+        self.assertTrue(first and all(x["th"] == 0.0 for x in first))
+        self.assertEqual(r["miners"]["ozm"]["retry"]["why"], "no rate in 300s, restarting it")
+
+    def test_a_retry_that_also_shows_no_rate_is_no_rate_and_is_not_retried_again(self):
+        lines, bodies, starts = self.ozm_run(FAKE_OZM_HS="0")
+        self.assertEqual([x for x in bodies if x.startswith("retry ")], ["retry ozm: no rate in 300s, restarting it"])
+        self.assertEqual(len(starts), 2)
+        r = b.parse(lines)
+        self.assertEqual(b.figure(r["miners"]["ozm"]), (None, "no rate"))
+        self.assertIn("retry", r["miners"]["ozm"])
+
+    def test_a_leg_with_a_rate_is_not_retried(self):
+        lines, bodies, starts = self.ozm_run()
+        self.assertFalse([x for x in bodies if x.startswith("retry ")])
+        self.assertEqual(len(starts), 1)
+        self.assertEqual(b.figure(b.parse(lines)["miners"]["ozm"]), (70.0, None))
+
+    def test_a_miner_that_exits_is_not_retried_and_did_not_start(self):
+        # A slower clock here, so the stub has exited before the leg's first sample at t=15.
+        lines, bodies, starts = self.ozm_run(FAKE_OZM_EXIT="1", FAKE_REAL_SLEEP="0.3", OURS_SECS="30")
+        self.assertFalse([x for x in bodies if x.startswith("retry ")])
+        self.assertEqual(len(starts), 1)
+        self.assertTrue([x for x in bodies if x.startswith("exited ozm t=15: rc=3")])
+        r = b.parse(lines)
+        self.assertEqual(b.figure(r["miners"]["ozm"]), (None, "didn't start"))
+        self.assertNotIn("retry", r["miners"]["ozm"])
+
     def test_an_amd_box_runs_wildrig_but_not_onezerominer(self):
         out, calls = dry_run(self.SRC, amd=True, env={"ORDER": "ours,srb,wild,ozm", "OURS_SECS": "300",
                                                       "BASE_SHA": "0123456789abcdef"})
@@ -1613,7 +1823,7 @@ class TestBenchShDryRun(unittest.TestCase):
         self.assertEqual([l for l in calls.splitlines() if l.startswith("onezerominer ")], [])
         self.assertIn("wildrig-multi --algo pearlhash", calls)
         bodies = [l.split(" ", 2)[2] for l in self.bench_lines(out)]
-        self.assertIn("ready SRBMiner 3.9.0, WildRig 0.52.3, ours HIP core 0123456789ab for gfx1201", bodies)
+        self.assertIn("ready SRBMiner 3.9.9, WildRig 0.52.3, ours HIP core 0123456789ab for gfx1201", bodies)
         self.assertEqual([x for x in bodies if x.startswith("start ") and "s" == x[-1]][-3:],
                          ["start ours 300s", "start srb 300s", "start wild 300s"])
 
@@ -1629,7 +1839,7 @@ class TestBenchShDryRun(unittest.TestCase):
         bodies = [l.split(" ", 2)[2] for l in self.bench_lines(out)]
         self.assertIn("hitcheck FAIL secs=600 hits=2202 verified=400 failed=1 salts=277 why=seed chain mismatch", bodies)
         self.assertIn("skip ours: hit check failed", bodies)
-        self.assertIn("ready SRBMiner 3.9.0", bodies)
+        self.assertIn("ready SRBMiner 3.9.9", bodies)
         self.assertEqual([x for x in bodies if x.startswith("start srb")], ["start srb 60s", "start srb 300s"])
         self.assertEqual(bodies[-1], "all done")
         r = self.parse_amd(self.bench_lines(out))

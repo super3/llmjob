@@ -15,7 +15,7 @@
 //   pearl_amd_fold_mfma16  CDNA3/CDNA4 (gfx942, gfx950): v_mfma_i32_32x32x16_i8, wave64.
 //   pearl_amd_fold_mfma8   CDNA1/CDNA2 (gfx908, gfx90a): v_mfma_i32_32x32x8_i8, wave64.
 //   pearl_amd_fold_wmma11  RDNA3 (gfx11): v_wmma_i32_16x16x16_iu8, wave32.
-//   pearl_amd_fold_wmma12  RDNA4 (gfx12): v_wmma_i32_16x16x16_iu8, wave32, RDNA4's layout.
+//   pearl_amd_fold_wmma12  RDNA4 (gfx12): v_wmma_i32_16x16x16_iu8, RDNA4's layout, wave64 (wave32 on Windows).
 //   pearl_amd_fold_dot4    RDNA2 (gfx103x), which has no matrix instruction: v_dot4 from
 //                          registers, wave32, in the matrix folds' tile. An RDNA3 or RDNA4
 //                          build with -DPEARL_AMD_PF2=0 has it too, to run it on those cards.
@@ -146,20 +146,21 @@ static const uint8_t PEARL_AMD_R2_COLS_PATTERN_BYTES[6] = {0, 1, 7, 3, 0, 0};
 #define PEARL_AMD_CAP_W64 0x10000u     // PEARL_AMD_W64: REG2's regions with PEARL_AMD_R4_ROWS_PATTERN's rows
 #define PEARL_AMD_CAP_SLAB64 0x20000u  // PEARL_AMD_W64K: the wmma12 fold's slab is 64 bytes, and its operands tiled by it
 #define PEARL_AMD_CAP_STRIP 0x40000u   // PEARL_AMD_STRIP: a launch's grid z is strips, batches folded one after another
+#define PEARL_AMD_CAP_TALL 0x80000u    // PEARL_AMD_W12_WR=8: the wmma12 fold's block is 512x256, 1024 threads
 static constexpr uint32_t PEARL_AMD_R4_ROWS_PATTERN[PEARL_AMD_R2_ROWS_COUNT] = {
     0, 1, 2, 3, 16, 17, 18, 19, 32, 33, 34, 35, 48, 49, 50, 51, 64, 65, 66, 67, 80, 81, 82, 83, 96, 97, 98, 99,
     112, 113, 114, 115};
 #define PEARL_AMD_R4_ROWS_MASK 0x73u
 static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 
-// Every fold is 256 threads a block.
+// Every fold is 256 threads a block but the wmma12 one, whose block is its own (PEARL_AMD_W12_T, below).
 #define PEARL_AMD_THREADS 256u
 // The matrix folds' tile: 128 rows of A' by 256 columns (rows of B'), staged through LDS
 // PEARL_AMD_SLAB bytes of k at a time, double-buffered. A row in LDS is the slab plus 16
 // bytes, which keeps 16-byte stores aligned and spreads rows over the banks.
 #define PEARL_AMD_BM 128u
 #define PEARL_AMD_BN 256u
-// PEARL_AMD_W12_WR (goal-rdna4a, 14 November): rows of waves in the RDNA 4 fold's block. 4 by default: 256x256 tiles
+// PEARL_AMD_W12_WR (goal-rdna4a, 14 November): rows of waves in the RDNA 4 fold's block. 4 in wave32 builds: 256x256 tiles
 // of 16 waves (512 threads), so each slab byte loaded feeds twice the WMMAs for A' and as many for B', a third fewer
 // bytes loaded a MAC. On the power-capped RX 9070 XT the slab loads cost about 8% of the clock (ablation 128: the
 // loads alone, 5% on an RX 9060 XT). It runs 8 waves a SIMD (two blocks a WGP, PEARL_AMD_W12_WAVES) in 192 VGPRs,
@@ -169,9 +170,19 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 // 2 is the old 128x256 block of 8 waves: the Windows core (built with PEARL_AMD_RDNA4_SET=0) and the stamp builds,
 // which count 8 waves a block, keep it. The wmma12 fold's tile and threads are its own (PEARL_AMD_W12_BM and _T, in the
 // host's fold table and the fold test); every other fold keeps PEARL_AMD_BM and PEARL_AMD_THREADS.
+// 8 (s5-cu, 22 December; the default where the wave64 fold below is, PEARL_AMD_W64K): 512x256 blocks of 16 waves64,
+// 1024 threads, one block a WGP. A quarter fewer bytes from L2 a MAC than 256x256. With PEARL_AMD_QMAP, PEARL_AMD_W64KS
+// and PEARL_AMD_W64KM (below). hashrate.js, in turn with the 256x256 build and a twin of it: RX 9070 XT +1.9% and
+// +1.2% on two PCs, RX 9060 XT +1.3% (earn/tuning/benchmark.md). The host pass can't see this default, so the code
+// object says PEARL_AMD_CAP_TALL, and the host and the fold test tile and launch that card's fold by it.
 #ifndef PEARL_AMD_W12_WR
 #if (defined(PEARL_AMD_RDNA4_SET) && !PEARL_AMD_RDNA4_SET) || (defined(PEARL_AMD_STAMP) && PEARL_AMD_STAMP)
 #define PEARL_AMD_W12_WR 2
+#elif (defined(__gfx1201__) || defined(__gfx1200__)) && defined(PEARL_AMD_WAVE64) && PEARL_AMD_WAVE64 && \
+    !defined(PEARL_AMD_W64) && !(defined(PEARL_AMD_W64K) && !PEARL_AMD_W64K) && \
+    !(defined(PEARL_AMD_W64KD) && PEARL_AMD_W64KD != 2) && !(defined(PEARL_AMD_W64K_ORD) && PEARL_AMD_W64K_ORD != 0) && \
+    !(defined(PEARL_AMD_ABLATE) && PEARL_AMD_ABLATE)
+#define PEARL_AMD_W12_WR 8
 #else
 #define PEARL_AMD_W12_WR 4
 #endif
@@ -181,6 +192,21 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 #endif
 #define PEARL_AMD_W12_BM (64u * PEARL_AMD_W12_WR)
 #define PEARL_AMD_W12_T (128u * PEARL_AMD_W12_WR)
+// The 512x256 block, for a host pass whose PEARL_AMD_W12_WR isn't the card's (PEARL_AMD_CAP_TALL).
+#define PEARL_AMD_TALL_BM 512u
+#define PEARL_AMD_TALL_T 1024u
+// PEARL_AMD_QMAP (on with the 512x256 block): which wave folds which tile. The dispatcher deals a block's waves to
+// SIMDs 0, 2, 1, 3 in turn, and a CU is SIMDs 0 and 2, or 1 and 3, so waves go to the CUs two at a time. In plain order
+// each CU would fold all four A' rows by two B' columns, 40 KB of lines a slab; with the map it folds two A' rows by
+// all four B' columns, 32 KB, the size of its L0. The words are the same.
+#ifndef PEARL_AMD_QMAP
+#define PEARL_AMD_QMAP (PEARL_AMD_W12_WR == 8)
+#endif
+#define PEARL_AMD_QMAP_WR(w) (2 * (((w) >> 1) & 1) + ((w) >> 3))
+#define PEARL_AMD_QMAP_WC(w) (((w) & 1) + 2 * (((w) >> 2) & 1))
+#if PEARL_AMD_QMAP && PEARL_AMD_W12_WR != 8 && (defined(__gfx1200__) || defined(__gfx1201__))
+#error "PEARL_AMD_QMAP is for the 512x256 block (PEARL_AMD_W12_WR=8)"
+#endif
 #ifndef PEARL_AMD_SLAB
 #define PEARL_AMD_SLAB 32u
 #endif
@@ -255,7 +281,9 @@ static const uint8_t PEARL_AMD_R4_ROWS_PATTERN_BYTES[6] = {0, 3, 3, 7, 0, 0};
 // 256x256 blocks a WGP (PEARL_AMD_W12_WR=4), RDNA 3 3 of its 128x256. gfx1201 (RX 9070 XT, 32 WGPs in 8 arrays):
 // 8 x 8, sub-tiles 2 x 4 (8 x 12 for the 128-row tiles before). gfx1200 (RX 9060 XT, 16 WGPs in 4): 4 x 8, 2 x 4
 // (4 x 12). With 256-row tiles, 8 x 6 and 8 x 12 on the 9070 XT and 4 x 6 and 4 x 12 on the 9060 XT were within 0.2%
-// of each other in hashrate.js; these keep a supertile at about the blocks the card holds. gfx1100 (RX 7900 XTX, 48 WGPs in 12): 8 x 18, 2 x 6. gfx1101 (RX 7800 XT, 30 WGPs in 6):
+// of each other in hashrate.js; these keep a supertile at about the blocks the card holds. The 512-row tiles
+// (PEARL_AMD_W12_WR=8, one a WGP) keep them: on the 9070 XT 8 x 4, 8 x 2, 4 x 8 and the plain order were +0.1 to -0.4%
+// of 8 x 8. gfx1100 (RX 7900 XTX, 48 WGPs in 12): 8 x 18, 2 x 6. gfx1101 (RX 7800 XT, 30 WGPs in 6):
 // 8 x 12, 4 x 4. At RDNA 3's batch of 128 (8 column tiles) 1 is the old order, so there 1 against 0 times what
 // compiling the map in costs, and 2 against 1 the sub-tiles alone.
 // The code (ROCm 7.2, CI on 6 November): the map is 43-53 scalar instructions in the prologue, with the release's
@@ -531,7 +559,8 @@ struct PearlAmdWmma12 {
 // C[g + 8 ((l / 16) & 1) + 4 (l / 32)][l % 16]. So at 128 x 64 a lane holds 32 rows by 4 columns, as in wave32, and
 // REG2's two-lane regions carry over with another row pattern: rows {0-3, 16-19, .., 112-115} (PEARL_AMD_R4_*, the
 // code object says PEARL_AMD_CAP_W64). goal-rdna4b's wave64 fold (64 x 128, 16 x 16 regions) lost 1.2-1.4%.
-// The block is 8 waves64 (2 x 4), the wmma12 fold's 512 threads over 256 x 256, 4 waves64 a SIMD.
+// The block was 8 waves64 (2 x 4), 512 threads over 256 x 256, and is now 16 over 512 x 256 (PEARL_AMD_W12_WR); 4 waves64
+// a SIMD either way.
 // With PEARL_AMD_W12_WR=2 (goal-amd19, W64H) the block is one row of 4 waves64, 256 threads over 128 x 256, and a
 // WGP holds 4 of them (still 4 waves64 a SIMD). With W64GB each wave loads its own B' either way (every B' byte is
 // read from L2 once a row of waves), so a MAC moves the same bytes from L2 as at 256 x 256; but the slab barrier
@@ -550,7 +579,7 @@ struct PearlAmdWmma12 {
 #if PEARL_AMD_WMMA12 && (defined(__gfx1201__) || defined(__gfx1200__)) && !PEARL_AMD_EMU && !defined(PEARL_AMD_W64) && \
     defined(PEARL_AMD_WAVE64) && PEARL_AMD_WAVE64 && \
     !(defined(PEARL_AMD_RDNA4_SET) && !PEARL_AMD_RDNA4_SET) && !(defined(PEARL_AMD_STAMP) && PEARL_AMD_STAMP) && \
-    !(defined(PEARL_AMD_ABLATE) && PEARL_AMD_ABLATE) && !(defined(PEARL_AMD_W12_WR) && PEARL_AMD_W12_WR != 4)
+    !(defined(PEARL_AMD_ABLATE) && PEARL_AMD_ABLATE) && !(defined(PEARL_AMD_W12_WR) && PEARL_AMD_W12_WR != 4 && PEARL_AMD_W12_WR != 8)
 #define PEARL_AMD_W64K 1
 #else
 #define PEARL_AMD_W64K 0
@@ -1084,7 +1113,7 @@ __device__ __forceinline__ void pearl_amd_mma_step(typename P::Acc (&acc)[P::kMT
 // at compile time. Its slabs load slab s + 2 with no clamp, store slab s + 1 with no test, and run the readout after
 // the fourth with no test: the scalar compares, selects and branches of each slab go (pearl_amd_cost: an SALU
 // instruction costs the SIMD about as much as a VALU one). The last chunk runs the slab pairs as before.
-// On by default (=2) in RDNA 4 code with the 256x256 block, with RFRAME and QLDS below (goal-rdna4g).
+// On by default (=2) in RDNA 4 code with the 256x256 or 512x256 block, with RFRAME and QLDS below (goal-rdna4g).
 #ifndef PEARL_AMD_C4
 #define PEARL_AMD_C4 (2 * (PEARL_AMD_RDNA4_SET && (PEARL_AMD_W12_WR == 4 || PEARL_AMD_W64)))
 #endif
@@ -1459,6 +1488,25 @@ __device__ __forceinline__ uint32_t pearl_amd_hw_id1() {
 // =3: the barrier only at chunk ends (every other slab). With PEARL_AMD_W12_WR=8 the block is 512x256, 16 waves64
 // (1024 threads, one block a WGP): a quarter fewer bytes from L2 a MAC, and with nothing staged the barrier has no
 // stores or reads waiting on it.
+// PEARL_AMD_W64KS=1 (s5-cu, 22 December; on with the 512x256 block): the slab barrier split in two. A wave signals
+// after the slab's last WMMA and waits where the barrier stood, so its B' loads and readout come in between, and the
+// waves that share lines still leave together. Any more slack than that loses: a signal one tile earlier 1%, two
+// tiles 3.4%, no barrier 6%.
+// PEARL_AMD_W64KM=1 (with it): a barrier in the middle of the slab too, after the fourth of its eight A' tiles. A wave
+// asks for each half of a slab's A' half a slab early: the second half right after the slab barrier, the next slab's
+// first half right after this one. So the waves ask for both in step, and share the loads. One asm, so it doesn't cut
+// the slab into blocks. After the third or fifth tile, after two or three of them, or before the B' loads all gave
+// less (earn/tuning/benchmark.md).
+#ifndef PEARL_AMD_W64KS
+#define PEARL_AMD_W64KS (PEARL_AMD_W12_WR == 8 && PEARL_AMD_W64K && PEARL_AMD_W64KD == 2 && PEARL_AMD_W64K_ORD == 0)
+#endif
+#ifndef PEARL_AMD_W64KM
+#define PEARL_AMD_W64KM PEARL_AMD_W64KS
+#endif
+#if (PEARL_AMD_W64KS || PEARL_AMD_W64KM) && (defined(__gfx1200__) || defined(__gfx1201__)) && \
+    (!PEARL_AMD_W64K || PEARL_AMD_W64KD != 2 || PEARL_AMD_W64K_ORD != 0)
+#error "PEARL_AMD_W64KS and PEARL_AMD_W64KM are for the wave64 fold with PEARL_AMD_W64KD=2 and PEARL_AMD_W64K_ORD=0"
+#endif
 #if PEARL_AMD_W64KD < 0 || PEARL_AMD_W64KD > 3
 #error "PEARL_AMD_W64KD is 0, 1, 2 or 3"
 #endif
@@ -1584,7 +1632,7 @@ __device__ __forceinline__ void pearl_amd_walk(uint32_t bx, uint32_t by, uint32_
 // against 9.72 ms), RX 7800 XT level alone and +0.3 to +0.5% with PEARL_AMD_FOLDQ2 (the default there);
 // verify-hits 400 of 400 (earn/tuning/benchmark.md). The Windows core leaves it out (FUSE_OS in build-amd.sh).
 // On since 17 November in RDNA 4's gfx1200 code too (goal-rdna4r), with the REG2 readout's own form: the words are
-// in LDS already (QLDS), so threads 0-255 each read a region's 16 and hash it. RX 9060 XT +0.5% a round against
+// in LDS already (QLDS), so the first half of the block's threads each read a region's 16 and hash it. RX 9060 XT +0.5% a round against
 // the release and a twin; the RX 9070 XT (gfx1201, power-held) read level, so it keeps the hash kernel.
 // On since 26 November in gfx1201's wave64 code too (R1, goal/r1-amd). With the wave64 fold (PEARL_AMD_W64K) the
 // fused hash is no longer level there: RX 9070 XT, hashrate.js, 5 rounds in turn with a twin, +0.7% alone and
@@ -1743,7 +1791,13 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
   // (always A') with an exec-mask branch; told, the branch goes and the fold needs ~17 fewer VGPRs.
   __builtin_assume(t >= 0 && t < T);
 #endif
+#if PEARL_AMD_QMAP
+  // PEARL_AMD_QMAP (above), in the 16-wave fold: another fold in the same code has fewer waves a block.
+  const int wr = kW64 ? PEARL_AMD_QMAP_WR(wave) : wave / P::kWC;
+  const int wc = kW64 ? PEARL_AMD_QMAP_WC(wave) : wave % P::kWC;
+#else
   const int wr = wave / P::kWC, wc = wave % P::kWC;
+#endif
 #if PEARL_AMD_WALK_ON
   uint32_t tileX, tileY;   // PEARL_AMD_WALK (above): this block's tile
   pearl_amd_walk(blockIdx.x, blockIdx.y, gridDim.x, gridDim.y, tileX, tileY);
@@ -2596,6 +2650,20 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
 #pragma unroll
                   for (int nt = 0; nt < P::kNT; nt++) P::mma(acc[g0 + i][nt], qa[i][j], bq[nt][j]);
                 PEARL_AMD_W64_PIN();
+#if !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
+#if PEARL_AMD_W64KS
+                if (g0 + i + 1 == P::kMT) {   // PEARL_AMD_W64KS (above): the slab barrier's signal
+                  __builtin_amdgcn_s_barrier_signal(-1);
+                  PEARL_AMD_W64_PIN();
+                }
+#endif
+#if PEARL_AMD_W64KM
+                if (g0 + i + 1 == P::kMT / 2) {   // PEARL_AMD_W64KM (above): the barrier in the middle
+                  asm volatile("s_barrier_signal -1\n\ts_barrier_wait -1" : : : "scc");
+                  PEARL_AMD_W64_PIN();
+                }
+#endif
+#endif
               }
 #endif
             };
@@ -2747,6 +2815,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
     __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup");
 #endif
 #endif
+#elif PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)
+    // PEARL_AMD_W64KS (above): the signal came after the slab's last WMMA. Only that fold signals, so any other in
+    // the same code keeps the whole barrier: a wait with no signal never ends.
+    if constexpr (kKD) __builtin_amdgcn_s_barrier_wait(-1);
+    else __syncthreads();
 #elif PEARL_AMD_PFX
     // W64KD=1: no slab barrier; =3: only at a chunk's end (place 3), and in the last chunk's slabs.
     if constexpr (!(kKD && (PEARL_AMD_W64KD == 1 || (PEARL_AMD_W64KD == 3 && J == 2)))) pearl_amd_lds_barrier();
@@ -3027,7 +3100,11 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
       (void)chunksAll;
       // A wave holds W / 2 regions. PEARL_AMD_W64 (goal-f-amd): its lane map's rows, as the store below has them.
       const int gw = (int)(g / (uint32_t)(W / 2)), gl = 2 * (int)(g % (uint32_t)(W / 2));
+#if PEARL_AMD_QMAP
+      const int gwr = PEARL_AMD_QMAP_WR(gw), gwc = PEARL_AMD_QMAP_WC(gw);
+#else
       const int gwr = gw / P::kWC, gwc = gw % P::kWC;
+#endif
       const uint32_t rowIdx = kW64 ? 4u * ((tileRow + (uint32_t)(gwr * WM)) / 128u) + 2u * (uint32_t)((gl >> 4) & 1)
                                          + (uint32_t)(gl >> 5)
                                    : 2u * ((tileRow + (uint32_t)(gwr * WM)) / 64u) + (uint32_t)(gl >> 4);
@@ -3050,6 +3127,13 @@ __device__ __forceinline__ void pearl_amd_fold_body(const int8_t *__restrict__ A
     const uint32_t chunksAll = slabs / perChunk, turn = (chunksAll >> 1) & 7u;
     // PEARL_AMD_W64: rows tileRow + 128 wr + 8 ((lane / 16) & 1) + 4 (lane / 32) + {0-3, 16-19, ..}; the free row
     // bits (mask 0x73) are 2, 3 and 7 up.
+#if PEARL_AMD_QMAP
+    // The wave's place again, from the thread's number: kept from the top of the fold, its two registers would be
+    // spilled across the slab loop.
+    int te = t;
+    asm volatile("" : "+v"(te));
+    const int wr = PEARL_AMD_QMAP_WR(te / W), wc = PEARL_AMD_QMAP_WC(te / W);
+#endif
     const uint32_t rowIdx = kW64 ? 4u * ((tileRow + (uint32_t)(wr * WM)) / 128u) + 2u * (uint32_t)((lane >> 4) & 1)
                                        + (uint32_t)(lane >> 5)
                                  : 2u * ((tileRow + (uint32_t)(wr * WM)) / 64u) + (uint32_t)(lane >> 4);
@@ -3322,6 +3406,7 @@ extern "C" __global__ void pearl_amd_caps(uint32_t *out) {
   if (PEARL_AMD_REG2_ON) out[0] |= PEARL_AMD_CAP_REG2;
   if (PEARL_AMD_REG2_ON && PEARL_AMD_W64_ON) out[0] |= PEARL_AMD_CAP_W64;
   if (PEARL_AMD_W64_ON && PEARL_AMD_W64K) out[0] |= PEARL_AMD_CAP_SLAB64;
+  if (PEARL_AMD_WMMA12 && PEARL_AMD_W12_WR == 8) out[0] |= PEARL_AMD_CAP_TALL;
   if (PEARL_AMD_KWRAP) out[0] |= PEARL_AMD_CAP_KWRAP;
 #if PEARL_AMD_ABLATE
   out[0] |= PEARL_AMD_CAP_TIMING;

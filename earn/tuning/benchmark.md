@@ -423,6 +423,301 @@ newest races, and a figure is yellow (amber on the site) only when its own row r
 | RX 9070 XT (16 GB) | Salad | 9b19e243 | 133.3 (9cf629c5) | — | 137.2 (3.9.0) | — | 97.1% |
 | RX 9060 XT (16 GB) | Salad | 8e244d04 | 76.5 (9cf629c5) | — | 78.8 (3.9.0) | — | 97.1% |
 | RX 9060 XT (16 GB) | Salad | 8f94d178 | 60.9 (9cf629c5) | — | 61.5 (3.9.0) | — | 99.1% |
+| RX 9070 XT (16 GB) | Salad | 56664781 | 137.5 (v0.7.9) | — | 141.6 (3.9.4) | — | 97.1% |
+| RTX 3090 Ti (24 GB) | Salad (450 W) | b4ac529f | 145.6 (v0.7.9) | 151.6 (2.22.5) | 151.6 (3.9.4) | 151.1 (1.8.7) | 96.1% |
+| RTX 4090 (24 GB) | Salad (480 W) | 7976f6cf | 352.1 (v0.7.9) | 353.3 (2.22.5) | 353.3 (3.9.4) | 352.1 (1.8.7) | 99.6% |
+| RTX 5090 (32 GB) | Salad (600 W) | da137a40 | 449.4 (v0.7.9) | 466.9 (2.22.5) | 467.8 (3.9.4) | 465.2 (1.8.7) | 96.1% |
+| RTX 2080 Ti (11 GB) | Salad (200 W) | f3e04e16 | 85.1 (v0.7.9) | 83.9 (2.22.5) | 87.7 (3.9.4) | 86.6 (1.8.7) | 97.0% |
+| RX 9070 XT (16 GB) | Salad | ba718ae7 | 141.3 (v0.7.9) | — | 146.8 (3.9.4) | — | 96.2% |
+| RTX 3090 Ti (24 GB) | Salad (450 W) | 4a50b288 | 158.3 (v0.7.9) | 160.6 (2.22.5) | 160.4 (3.9.4) | 160.2 (1.8.7) | 98.6% |
+| RTX 4090 (24 GB) | Salad (480 W) | 0ebe05be | 353.7 (v0.7.9) | 359.1 (2.22.5) | 359.7 (3.9.4) | 358.5 (1.8.7) | 98.3% |
+| RTX 5090 (32 GB) | Salad (575 W) | f8163c17 | 442.8 (v0.7.9) | 458.5 (2.22.5) | 459.3 (3.9.4) | 454.4 (1.8.7) | 96.4% |
+| RTX 2080 Ti (11 GB) | Salad (221 W) | 183b3f22 | 87.0 (v0.7.9) | 86.3 (2.22.5) | 91.0 (3.9.4) | 91.3 (1.8.7) | 95.3% |
+| RTX 3090 (24 GB) | Salad (350 W) | 3d1d1c1b | 140.4 (v0.7.9) | 144.1 (2.22.5) | 145.3 (3.9.4) | 144.7 (1.8.7) | 96.7% |
+| RTX 4080 (16 GB) | Salad (320 W) | 36b67564 | 210.3 (v0.7.9) | 212.9 (2.22.5) | 211.3 (3.9.4) | 212.6 (1.8.7) | 98.7% |
+| RTX 5080 (16 GB) | Salad (288 W) | 2ce13af6 | 225.4 (v0.7.9) | 231.0 (2.22.5) | 232.5 (3.9.4) | 228.8 (1.8.7) | 96.9% |
+| RX 9060 XT (16 GB) | Salad | 33e44c5e | 38.4 (v0.7.9) | — | 38.1 (3.9.4) | — | 100.7% |
+| RTX 2080 (8 GB) | Salad (225 W) | 7dde7a7e | 68.3 (v0.7.9) | 68.0 (2.22.5) | 64.3 (3.9.4) | 64.4 (1.8.7) | 100.4% |
+| RTX 3090 (24 GB) | Salad (420 W) | 7c6d9c8e | 145.5 (v0.7.9) | 148.5 (2.22.5) | 148.6 (3.9.4) | 147.3 (1.8.7) | 97.9% |
+| RTX 4080 (16 GB) | Salad (320 W) | 9b7dde47 | 208.4 (v0.7.9) | 210.0 (2.22.5) | 208.1 (3.9.4) | no rate | 99.2% |
+| RX 9060 XT (16 GB) | Salad | b6acff47 | 78.6 (v0.7.9) | — | 80.4 (3.9.4) | — | 97.9% |
+| RTX 2080 (8 GB) | Salad (176 W) | a454f11c | 61.8 (v0.7.9) | 62.3 (2.22.5) | 63.5 (3.9.4) | 61.7 (1.8.7) | 97.4% |
+| RTX 5080 (16 GB) | Salad (360 W) | 5b033fd2 | 195.8 (v0.7.9) | 196.5 (2.22.5) | 191.0 (3.9.4) | 194.3 (1.8.7) | 99.7% |
+| RTX 3080 Ti (12 GB) | Salad (340 W) | b243c651 | 138.7 (v0.7.9) | 141.9 (2.22.5) | 141.7 (3.9.4) | 141.0 (1.8.7) | 97.8% |
+| RTX 4070 Ti Super (16 GB) | Salad (228 W) | 96ce1219 | 173.5 (v0.7.9) | 176.7 (2.22.5) | 177.2 (3.9.4) | 175.7 (1.8.7) | 98.0% |
+| RX 7900 XTX (24 GB) | Salad | 50120ed8 | 61.1 (v0.7.9) | — | 60.4 (3.9.4) | — | 101.1% |
+| RTX 2070 Super (8 GB) | Salad (255 W) | f7356926 | 61.6 (v0.7.9) | 61.9 (2.22.5) | 63.1 (3.9.4) | 62.8 (1.8.7) | 97.6% |
+| RTX 5070 Ti (16 GB) | Salad (300 W) | f2b7008a | 203.1 (v0.7.9) | 206.1 (2.22.5) | 206.6 (3.9.4) | 205.5 (1.8.7) | 98.3% |
+| RTX 3080 Ti (12 GB) | Salad (281 W) | 0eefcf3c | 120.9 (v0.7.9) | 124.6 (2.22.5) | 124.8 (3.9.4) | 123.8 (1.8.7) | 96.8% |
+| RTX 4070 Ti Super (16 GB) | Salad (256 W) | b85ba56d | 173.6 (v0.7.9) | 176.8 (2.22.5) | 177.0 (3.9.4) | 176.9 (1.8.7) | 98.1% |
+| RTX 3080 (10 GB) | Salad (288 W) | d69375cf | 116.6 (v0.7.9) | 119.6 (2.22.5) | 119.4 (3.9.4) | 119.1 (1.8.7) | 97.5% |
+| RX 7900 XTX (24 GB) | Salad | d693bb9f | 58.4 (v0.7.9) | — | 57.8 (3.9.4) | — | 101.1% |
+| RTX 5070 Ti (16 GB) | Salad (300 W) | 2dcba2a2 | 198.7 (v0.7.9) | 200.2 (2.22.5) | 200.5 (3.9.4) | 198.9 (1.8.7) | 99.1% |
+| RTX 4070 Ti (12 GB) | Salad (285 W) | c6000823 | 160.6 (v0.7.9) | 163.6 (2.22.5) | 163.4 (3.9.4) | 162.3 (1.8.7) | 98.2% |
+| RTX 2070 Super (8 GB) | Salad (215 W) | b44931b9 | 66.5 (v0.7.9) | 67.4 (2.22.5) | 67.8 (3.9.4) | 67.4 (1.8.7) | 98.1% |
+| RTX 3080 (10 GB) | Salad (380 W) | 1dc212e0 | 124.5 (v0.7.9) | 125.8 (2.22.5) | 125.5 (3.9.4) | no rate | 99.0% |
+| RTX 5070 (12 GB) | Salad (212 W) | 9a5a108c | 138.8 (v0.7.9) | 139.2 (2.22.5) | 139.5 (3.9.4) | 132.6 (1.8.7) | 99.5% |
+| RTX 2070 (8 GB) | Salad (185 W) | cacca074 | 57.1 (v0.7.9) | 57.8 (2.22.5) | 57.9 (3.9.4) | 57.8 (1.8.7) | 98.5% |
+| RX 7900 XT (20 GB) | Salad | bb1b51f0 | 45.0 (v0.7.9) | — | 44.6 (3.9.4) | — | 101.0% |
+| RTX 3070 Ti (8 GB) | Salad (290 W) | 40cdd266 | 87.5 (v0.7.9) | 88.5 (2.22.5) | 88.5 (3.9.4) | 86.3 (1.8.7) | 98.8% |
+| RTX 5070 (12 GB) | Salad (250 W) | cf3ac950 | 122.2 (v0.7.9) | 122.0 (2.22.5) | 118.8 (3.9.4) | 121.2 (1.8.7) | 100.1% |
+| RTX 2070 (8 GB) | Salad (175 W) | 1fcdf135 | 52.4 (v0.7.9) | 53.4 (2.22.5) | 53.8 (3.9.4) | 53.4 (1.8.7) | 97.4% |
+| RTX 3070 Ti (8 GB) | Salad (290 W) | f42716f5 | 85.3 (v0.7.9) | 84.8 (2.22.5) | 84.6 (3.9.4) | no rate | 100.6% |
+| RTX 5060 Ti (16 GB) | Salad (198 W) | 5e200381 | 101.5 (v0.7.9) | 102.2 (2.22.5) | 102.2 (3.9.4) | 102.1 (1.8.7) | 99.3% |
+| RX 7900 XT (20 GB) | Salad | 8433b410 | 48.9 (v0.7.9) | — | 48.8 (3.9.4) | — | 100.3% |
+| RTX 2060 (6 GB) | Salad (172 W, 6 GB) | e2c5c0fd | 46.3 (v0.7.9) | 47.2 (2.22.5) | 47.3 (3.9.4) | 46.9 (1.8.7) | 97.9% |
+| RTX 3070 (8 GB) | Salad (270 W) | 4d4a90fa | 75.1 (v0.7.9) | 78.7 (2.22.5) | 78.1 (3.9.4) | 77.9 (1.8.7) | 95.4% |
+| RX 7800 XT (16 GB) | Salad | 92279ddb | 34.6 (v0.7.9) | — | 34.7 (3.9.4) | — | 99.9% |
+| RTX 5060 Ti (16 GB) | Salad (180 W) | 9aea1078 | 99.1 (v0.7.9) | 99.6 (2.22.5) | 99.6 (3.9.4) | 93.2 (1.8.7) | 99.5% |
+| RTX 2060 (6 GB) | Salad (170 W, 6 GB) | b682f0ea | 46.9 (v0.7.9) | 47.8 (2.22.5) | 48.4 (3.9.4) | 48.0 (1.8.7) | 96.9% |
+| RTX 3070 (8 GB) | Salad (220 W) | 231c6ce7 | 82.0 (v0.7.9) | 84.2 (2.22.5) | 85.2 (3.9.4) | 83.4 (1.8.7) | 96.2% |
+| RX 7800 XT (16 GB) | Salad | 83dd9640 | 33.7 (v0.7.9) | — | 33.5 (3.9.4) | — | 100.6% |
+| RTX 3060 Ti (8 GB) | Salad (200 W) | 4a118ffc | 67.9 (v0.7.9) | 69.4 (2.22.5) | 69.7 (3.9.4) | 69.6 (1.8.7) | 97.4% |
+| RTX 4070 Ti (12 GB) | Salad (285 W) | ec296cd4 | 166.3 (v0.7.9) | 169.3 (2.22.5) | 168.8 (3.9.4) | 168.1 (1.8.7) | 98.2% |
+| RTX 3060 Ti (8 GB) | Salad (200 W) | d48462f5 | 69.4 (v0.7.9) | 70.3 (2.22.5) | 70.8 (3.9.4) | 70.6 (1.8.7) | 98.0% |
+| RTX 4070 (12 GB) | Salad (200 W) | 4994486e | 124.6 (v0.7.9) | 126.8 (2.22.5) | 126.7 (3.9.4) | 126.6 (1.8.7) | 98.2% |
+| RTX 5060 (8 GB) | Salad (145 W) | 82ee55bd | 86.1 (v0.7.9) | 87.2 (2.22.5) | 87.5 (3.9.4) | 78.4 (1.8.7) | 98.4% |
+| RTX 3060 (12 GB) | Salad (199 W, 12 GB) | d17a54c5 | 54.8 (v0.7.9) | 55.5 (2.22.5) | 55.4 (3.9.4) | 55.6 (1.8.7) | 98.6% |
+| RTX 4070 (12 GB) | Salad (200 W) | b3ea8a84 | 122.1 (v0.7.9) | 124.4 (2.22.5) | 124.0 (3.9.4) | 123.9 (1.8.7) | 98.1% |
+| RTX 5060 (8 GB) | Salad (145 W) | afafb502 | 81.9 (v0.7.9) | 82.4 (2.22.5) | 82.7 (3.9.4) | 79.4 (1.8.7) | 99.1% |
+| RTX 3060 (12 GB) | Salad (170 W, 12 GB) | e0e7a8ca | 52.3 (v0.7.9) | 53.1 (2.22.5) | 53.6 (3.9.4) | 53.0 (1.8.7) | 97.6% |
+| RTX 4060 Ti (16 GB) | Salad (165 W, 16 GB) | 951671aa | 93.7 (v0.7.9) | 95.4 (2.22.5) | 95.1 (3.9.4) | 94.6 (1.8.7) | 98.2% |
+| RTX 4060 Ti (16 GB) | Salad (165 W, 16 GB) | 198a901b | 93.7 (v0.7.9) | 94.2 (2.22.5) | 94.8 (3.9.4) | 94.2 (1.8.7) | 98.8% |
+| RTX 4060 (8 GB) | Salad (120 W) | c30a4d09 | 67.1 (v0.7.9) | 68.0 (2.22.5) | 67.8 (3.9.4) | 68.0 (1.8.7) | 98.7% |
+| RTX 4060 (8 GB) | Salad (115 W) | f6412fc8 | 66.7 (v0.7.9) | 67.6 (2.22.5) | 67.6 (3.9.4) | 67.5 (1.8.7) | 98.7% |
+| RTX 4080 Super (16 GB) | Salad (256 W) | f069908d | 199.2 (v0.7.9) | 202.6 (2.22.5) | 200.4 (3.9.4) | 188.3 (1.8.7) | 98.3% |
+| RTX 4070 Super (12 GB) | Salad (220 W) | 4ea7633b | 148.2 (v0.7.9) | 150.7 (2.22.5) | 150.8 (3.9.4) | 150.7 (1.8.7) | 98.3% |
+| RTX 4070 Super (12 GB) | Salad (220 W) | 112beef9 | 151.3 (v0.7.9) | 153.9 (2.22.5) | 154.2 (3.9.4) | 153.2 (1.8.7) | 98.2% |
+| RTX 3080 (10 GB) | Salad (320 W) | 476b51ce | 119.1 (v0.7.9) | 121.8 (2.22.5) | 121.7 (3.9.5) | 121.5 (1.8.7) | 97.8% |
+| RTX 3070 Ti (8 GB) | Salad (310 W) | d2a85908 | 88.9 (v0.7.9) | 90.7 (2.22.5) | 90.6 (3.9.5) | 90.0 (1.8.7) | 98.0% |
+| RTX 4080 Super (16 GB) | Salad (250 W) | 09de616c | 207.8 (v0.7.9) | 210.9 (2.22.5) | 212.4 (3.9.5) | 211.5 (1.8.7) | 97.8% |
+| RTX 4080 (16 GB) | Salad (272 W) | 13e2edad | 202.9 (v0.7.9) | 206.1 (2.22.5) | 206.1 (3.9.5) | 205.8 (1.8.7) | 98.4% |
+| RTX 5090 (32 GB) | Salad (575 W) | e9047d89 | 389.4 (v0.7.9) | 396.4 (2.22.5) | 386.8 (3.9.5) | 393.8 (1.8.7) | 98.2% |
+| RX 9070 XT (16 GB) | Salad | 2b7ec2a7 | 139.8 (v0.7.9) | — | 142.9 (3.9.9) | — | 97.8% |
+| RX 7800 XT (16 GB) | Salad | ddec8e3b | 34.6 (v0.7.9) | — | 33.8 (3.9.9) | — | 102.5% |
+| RTX 4080 Super (16 GB) | Salad (320 W) | 4df7b6db | 220.3 (v0.7.9) | 213.8 (2.23.0) | 222.9 (3.9.9) | 221.8 (1.8.7) | 98.8% |
+| RTX 4090 (24 GB) | Salad (480 W) | b0bdd2ac | 350.0 (v0.7.9) | 335.4 (2.23.0) | 357.2 (3.9.9) | 350.5 (1.8.7) | 98.0% |
+| RX 7800 XT (16 GB) | Salad | d418f037 | 35.3 (v0.7.9) | — | 33.0 (3.9.9) | — | 107.0% |
+| RX 9070 XT (16 GB) | Salad | a56a07a3 | 131.9 (v0.7.9) | — | 135.2 (3.9.9) | — | 97.6% |
+| RX 7900 XTX (24 GB) | Salad | 3bc8cd60 | 60.5 (v0.7.9) | — | 59.3 (3.9.9) | — | 102.0% |
+| RTX 4080 (16 GB) | Salad (320 W) | 4cbccf0f | 214.0 (v0.7.9) | 207.6 (2.23.0) | 215.3 (3.9.9) | 202.9 (1.8.7) | 99.4% |
+| RTX 4090 (24 GB) | Salad (528 W) | 48bb3ddb | 338.4 (v0.7.9) | 328.6 (2.23.0) | 341.2 (3.9.9) | 345.4 (1.8.7) | 98.0% |
+| RX 9060 XT (16 GB) | Salad | ee8d9799 | 76.6 (v0.7.9) | — | 77.7 (3.9.9) | — | 98.6% |
+| RTX 4080 Super (16 GB) | Salad (320 W) | 1e9a46bb | 222.1 (v0.7.9) | 217.6 (2.23.0) | 227.0 (3.9.9) | 225.5 (1.8.7) | 97.9% |
+| RTX 4080 (16 GB) | Salad (320 W) | f56e4b0d | 206.4 (v0.7.9) | 199.8 (2.23.0) | 207.9 (3.9.9) | 198.1 (1.8.7) | 99.2% |
+| RTX 4070 Super (12 GB) | Salad (220 W) | 5f5c6351 | 152.5 (v0.7.9) | 151.6 (2.23.0) | 155.6 (3.9.9) | 155.1 (1.8.7) | 98.0% |
+| RTX 4070 Ti (12 GB) | Salad (285 W) | 54865eb5 | 168.4 (v0.7.9) | 164.6 (2.23.0) | 169.8 (3.9.9) | 169.3 (1.8.7) | 99.2% |
+| RTX 4060 (8 GB) | Salad (115 W) | 97f35f8d | 67.0 (v0.7.9) | 67.4 (2.23.0) | 68.0 (3.9.9) | 67.7 (1.8.7) | 98.5% |
+| RTX 4060 (8 GB) | Salad (115 W) | fdb22a08 | 64.4 (v0.7.9) | 64.5 (2.23.0) | 65.4 (3.9.9) | 65.0 (1.8.7) | 98.5% |
+| RTX 4070 (12 GB) | Salad (200 W) | 10e876ce | 121.8 (v0.7.9) | 121.8 (2.23.0) | 124.0 (3.9.9) | 124.2 (1.8.7) | 98.0% |
+| RTX 4070 Ti (12 GB) | Salad (256 W) | 15933301 | 163.1 (v0.7.9) | 161.4 (2.23.0) | 166.3 (3.9.9) | 159.4 (1.8.7) | 98.1% |
+| RTX 4070 Ti Super (16 GB) | Salad (228 W) | 927a24bc | 178.8 (v0.7.9) | 173.8 (2.23.0) | 180.6 (3.9.9) | 180.3 (1.8.7) | 99.0% |
+| RTX 4070 Ti Super (16 GB) | Salad (222 W) | d9a62586 | 171.5 (v0.7.9) | 170.4 (2.23.0) | 175.9 (3.9.9) | 173.8 (1.8.7) | 97.5% |
+| RTX 4060 Ti (16 GB) | Salad (137 W, 16 GB) | 3f33ff35 | 88.4 (v0.7.9) | 88.8 (2.23.0) | 90.0 (3.9.9) | 89.7 (1.8.7) | 98.2% |
+| RTX 4070 Super (12 GB) | Salad (220 W) | a3e0b639 | 148.0 (v0.7.9) | 146.4 (2.23.0) | 150.7 (3.9.9) | 145.8 (1.8.7) | 98.2% |
+| RTX 4070 Super (12 GB) | Salad (220 W) | 28d2309c | 148.6 (v0.7.9) | 147.8 (2.23.0) | 151.9 (3.9.9) | 144.1 (1.8.7) | 97.8% |
+| RX 7900 XT (20 GB) | Salad | b72b3c24 | 49.3 (v0.7.9) | — | 48.9 (3.9.9) | — | 100.9% |
+| RX 9060 XT (16 GB) | Salad | 28ddb67e | 73.2 (v0.7.9) | — | 74.1 (3.9.9) | — | 98.8% |
+| RTX 4060 Ti (16 GB) | Salad (165 W, 16 GB) | 19f456b0 | 92.3 (v0.7.9) | 91.5 (2.23.0) | 93.3 (3.9.9) | 93.2 (1.8.7) | 98.9% |
+| RTX 4070 (12 GB) | Salad (200 W) | 703590ed | 122.1 (v0.7.9) | 120.9 (2.23.0) | 124.1 (3.9.9) | 124.0 (1.8.7) | 98.4% |
+| RX 7900 XT (20 GB) | Salad | c4bd3864 | 52.0 (v0.7.9) | — | 51.3 (3.9.9) | — | 101.4% |
+| RX 7900 XTX (24 GB) | Salad | de6b6d38 | 60.8 (v0.7.9) | — | 59.8 (3.9.9) | — | 101.6% |
+| RTX 2070 (8 GB) | Salad (175 W) | 5f80a0ba | 52.2 (v0.7.9) | 53.8 (2.23.0) | 53.4 (3.9.9) | 53.1 (1.8.7) | 97.0% |
+| RTX 2080 (8 GB) | Salad (215 W) | 2e2b6266 | 67.5 (v0.7.9) | 69.2 (2.23.0) | 69.3 (3.9.9) | 68.5 (1.8.7) | 97.3% |
+| RTX 2080 Ti (11 GB) | Salad (250 W) | aa4183c0 | 90.3 (v0.7.9) | 92.2 (2.23.0) | 93.6 (3.9.9) | 91.7 (1.8.7) | 96.5% |
+| RTX 3070 (8 GB) | Salad (270 W) | 0809863a | 86.9 (v0.7.9) | 87.2 (2.23.0) | 88.4 (3.9.9) | 87.8 (1.8.7) | 98.4% |
+| RTX 3080 (10 GB) | Salad (320 W) | dab8bca6 | 118.4 (v0.7.9) | 117.7 (2.23.0) | 121.3 (3.9.9) | 120.4 (1.8.7) | 97.6% |
+| RTX 3080 Ti (12 GB) | Salad (400 W) | faacb1d3 | 137.7 (v0.7.9) | 133.8 (2.23.0) | 139.7 (3.9.9) | 139.8 (1.8.7) | 98.5% |
+| RTX 3090 (24 GB) | Salad (420 W) | 5a4972e1 | 146.5 (v0.7.9) | 145.0 (2.23.0) | 149.9 (3.9.9) | 148.1 (1.8.7) | 97.7% |
+| RTX 3090 (24 GB) | Salad (284 W) | f426bd73 | 128.8 (v0.7.9) | 128.6 (2.23.0) | 133.3 (3.9.9) | 132.3 (1.8.7) | 96.6% |
+| RTX 3090 Ti (24 GB) | Salad (480 W) | 2762aed2 | 168.8 (v0.7.9) | 166.6 (2.23.0) | 171.4 (3.9.9) | 171.0 (1.8.7) | 98.5% |
+| RTX 2080 Ti (11 GB) | Salad (260 W) | 131cf457 | 106.3 (v0.7.9) | 107.1 (2.23.0) | 108.3 (3.9.9) | 107.6 (1.8.7) | 98.2% |
+| RTX 3060 Ti (8 GB) | Salad (200 W) | 844d32ff | 68.5 (v0.7.9) | 67.3 (2.23.0) | 69.3 (3.9.9) | 71.3 (1.8.7) | 96.1% |
+| RTX 3060 Ti (8 GB) | Salad (200 W) | 57e7fbe2 | 60.0 (v0.7.9) | 60.9 (2.23.0) | 61.7 (3.9.9) | 61.3 (1.8.7) | 97.2% |
+| RTX 3080 (10 GB) | Salad (370 W) | 211b8ee0 | 127.3 (v0.7.9) | 124.6 (2.23.0) | 129.8 (3.9.9) | 129.5 (1.8.7) | 98.1% |
+| RTX 3090 Ti (24 GB) | Salad (480 W) | 7f29b442 | 164.9 (v0.7.9) | 161.4 (2.23.0) | 167.2 (3.9.9) | 166.2 (1.8.7) | 98.6% |
+| RTX 2070 (8 GB) | Salad (175 W) | 70ce62f9 | 54.1 (v0.7.9) | 56.4 (2.23.0) | 56.2 (3.9.9) | 55.5 (1.8.7) | 95.9% |
+| RTX 2070 Super (8 GB) | Salad (215 W) | a351e9f0 | 65.7 (v0.7.9) | 67.3 (2.23.0) | 67.6 (3.9.9) | 63.4 (1.8.7) | 97.2% |
+| RTX 3060 (12 GB) | Salad (170 W, 12 GB) | 6f2c070f | 47.3 (v0.7.9) | 48.8 (2.23.0) | 50.0 (3.9.9) | 48.5 (1.8.7) | 94.7% |
+| RTX 3070 (8 GB) | Salad (220 W) | 14e04570 | 86.2 (v0.7.9) | 86.9 (2.23.0) | 88.4 (3.9.9) | 87.4 (1.8.7) | 97.5% |
+| RTX 5080 (16 GB) | Salad (360 W) | ff9c7bde | 239.5 (v0.7.9) | 226.5 (2.23.0) | 240.7 (3.9.9) | 239.0 (1.8.7) | 99.5% |
+| RTX 2060 (6 GB) | Salad (160 W) | c7391e1d | 45.9 (v0.7.9) | 47.5 (2.23.0) | 46.3 (3.9.9) | 45.2 (1.8.7) | 96.6% |
+| RTX 2070 Super (8 GB) | Salad (215 W) | 22b920ea | 64.5 (v0.7.9) | 67.1 (2.23.0) | 66.7 (3.9.9) | 63.2 (1.8.7) | 96.1% |
+| RTX 3060 (12 GB) | Salad (170 W, 12 GB) | f607966b | 48.9 (v0.7.9) | 49.9 (2.23.0) | 49.7 (3.9.9) | 47.4 (1.8.7) | 98.0% |
+| RTX 3080 Ti (12 GB) | Salad (370 W) | e8beb811 | 135.2 (v0.7.9) | 134.4 (2.23.0) | 139.7 (3.9.9) | 129.4 (1.8.7) | 96.8% |
+| RTX 5060 (8 GB) | Salad (145 W) | 5233d4a2 | 85.2 (v0.7.9) | 85.5 (2.23.0) | 87.0 (3.9.9) | 86.0 (1.8.7) | 97.9% |
+| RTX 5060 Ti (16 GB) | Salad (180 W) | 002c3622 | 93.5 (v0.7.9) | 92.3 (2.23.0) | 93.9 (3.9.9) | 93.2 (1.8.7) | 99.6% |
+| RTX 5070 (12 GB) | Salad (250 W) | f6edd7d9 | 134.8 (v0.7.9) | 132.0 (2.23.0) | 136.0 (3.9.9) | 136.0 (1.8.7) | 99.1% |
+| RTX 5070 (12 GB) | Salad (250 W) | 64a08be5 | 133.3 (v0.7.9) | 132.2 (2.23.0) | 136.1 (3.9.9) | 135.0 (1.8.7) | 98.0% |
+| RTX 5070 Ti (16 GB) | Salad (300 W) | b55bee5b | 199.0 (v0.7.9) | 191.4 (2.23.0) | 199.7 (3.9.9) | 198.8 (1.8.7) | 99.6% |
+| RTX 5090 (32 GB) | Salad (575 W) | 65608928 | 445.1 (v0.7.9) | 429.0 (2.23.0) | 460.6 (3.9.9) | 451.9 (1.8.7) | 96.6% |
+| RTX 5090 (32 GB) | Salad (575 W) | 25183b6f | 432.5 (v0.7.9) | 424.8 (2.23.0) | 451.0 (3.9.9) | 443.0 (1.8.7) | 95.9% |
+| RTX 2080 (8 GB) | Salad (215 W) | 27517746 | 69.3 (v0.7.9) | 71.5 (2.23.0) | 71.2 (3.9.9) | 70.1 (1.8.7) | 96.8% |
+| RTX 5060 Ti (16 GB) | Salad (150 W) | 81cce3b7 | 94.6 (v0.7.9) | 93.5 (2.23.0) | 95.5 (3.9.9) | 91.6 (1.8.7) | 99.1% |
+| RTX 5060 (8 GB) | Salad (149 W) | c22bf005 | 84.0 (v0.7.9) | 82.5 (2.23.0) | 84.4 (3.9.9) | 80.0 (1.8.7) | 99.4% |
+| RTX 5080 (16 GB) | Salad (400 W) | 47446a7f | 243.5 (v0.7.9) | 231.5 (2.23.0) | 244.7 (3.9.9) | 236.5 (1.8.7) | 99.5% |
+| RTX 3070 Ti (8 GB) | Salad (310 W) | 28c5e83f | 89.3 (v0.7.9) | 90.7 (2.23.0) | 89.3 (3.9.9) | 89.6 (1.8.7) | 98.5% |
+| RTX 5070 Ti (16 GB) | Salad (300 W) | acf41f4f | 194.9 (v0.7.9) | 189.0 (2.23.0) | 196.3 (3.9.9) | 194.7 (1.8.7) | 99.3% |
+| RTX 3070 Ti (8 GB) | Salad (290 W) | fc884459 | 84.8 (v0.7.9) | 84.2 (2.23.0) | 86.6 (3.9.9) | 86.0 (1.8.7) | 98.0% |
+| RTX 2060 (6 GB) | Salad (154 W) | 4e3fb584 | 43.2 (v0.7.9) | 45.2 (2.23.0) | 45.0 (3.9.9) | 44.9 (1.8.7) | 95.6% |
+
+**The v0.7.9 release against PeakMiner 2.23.0, SRBMiner 3.9.9 and OneZeroMiner 1.8.7, RTX 20, 30 and 50, 22 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.23.0, SRBMiner 3.9.9 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at a2921951. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t<slot>-r*, every PC at the same time. bench.py in release mode (BENCH_VPOOL=208): every miner on the stand-in pool, and the release's cores each pass a 120 s hit check first. 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
+
+- RTX 2060 `c7391e1d` (160.00 W, driver 621.47): ours 45.9, PeakMiner 47.5, SRBMiner 46.3, OneZeroMiner 45.2: 96.6% of PeakMiner (96.9% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2060 `4e3fb584` (153.52 W, driver 580.97): ours 43.2, PeakMiner 45.2, SRBMiner 45.0, OneZeroMiner 44.9: 95.6% of PeakMiner (95.7% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2070 `5f80a0ba` (175.00 W, driver 621.47): ours 52.2, PeakMiner 53.8, SRBMiner 53.4, OneZeroMiner 53.1: 97.0% of PeakMiner (97.1% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2070 `70ce62f9` (175.00 W, driver 621.47): ours 54.1, PeakMiner 56.4, SRBMiner 56.2, OneZeroMiner 55.5: 95.9% of PeakMiner (96.0% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2070 Super `22b920ea` (215.00 W, driver 621.47): ours 64.5, PeakMiner 67.1, SRBMiner 66.7, OneZeroMiner 63.2: 96.1% of PeakMiner (96.2% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2070 Super `a351e9f0` (215.00 W, driver 621.24): ours 65.7, PeakMiner 67.3, SRBMiner 67.6, OneZeroMiner 63.4: 97.2% of SRBMiner (97.1% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2080 `27517746` (215.00 W, driver 621.47): ours 69.3, PeakMiner 71.5, SRBMiner 71.2, OneZeroMiner 70.1: 96.8% of PeakMiner (96.7% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2080 `2e2b6266` (215.00 W, driver 610.62): ours 67.5, PeakMiner 69.2, SRBMiner 69.3, OneZeroMiner 68.5: 97.3% of SRBMiner (97.7% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2080 Ti `131cf457` (260.00 W, driver 621.14): ours 106.3, PeakMiner 107.1, SRBMiner 108.3, OneZeroMiner 107.6: 98.2% of SRBMiner (98.2% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2080 Ti `aa4183c0` (250.00 W, driver 621.24): ours 90.3, PeakMiner 92.2, SRBMiner 93.6, OneZeroMiner 91.7: 96.5% of SRBMiner (96.7% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 3060 `f607966b` (170.00 W, driver 621.01): ours 48.9, PeakMiner 49.9, SRBMiner 49.7, OneZeroMiner 47.4: 98.0% of PeakMiner (98.0% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3060 `6f2c070f` (170.00 W, driver 621.47): ours 47.3, PeakMiner 48.8, SRBMiner 50.0, OneZeroMiner 48.5: 94.7% of SRBMiner (94.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3060 Ti `844d32ff` (200.00 W, driver 621.40): ours 68.5, PeakMiner 67.3, SRBMiner 69.3, OneZeroMiner 71.3: 96.1% of OneZeroMiner (95.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3060 Ti `57e7fbe2` (200.00 W, driver 621.47): ours 60.0, PeakMiner 60.9, SRBMiner 61.7, OneZeroMiner 61.3: 97.2% of SRBMiner (97.7% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3070 `0809863a` (270.00 W, driver 610.88): ours 86.9, PeakMiner 87.2, SRBMiner 88.4, OneZeroMiner 87.8: 98.4% of SRBMiner (98.4% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3070 `14e04570` (220.00 W, driver 621.01): ours 86.2, PeakMiner 86.9, SRBMiner 88.4, OneZeroMiner 87.4: 97.5% of SRBMiner (97.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3070 Ti `28c5e83f` (310.00 W, driver 621.40): ours 89.3, PeakMiner 90.7, SRBMiner 89.3, OneZeroMiner 89.6: 98.5% of PeakMiner (98.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3070 Ti `fc884459` (290.00 W, driver 621.47): ours 84.8, PeakMiner 84.2, SRBMiner 86.6, OneZeroMiner 86.0: 98.0% of SRBMiner (98.1% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3080 `211b8ee0` (370.00 W, driver 621.47): ours 127.3, PeakMiner 124.6, SRBMiner 129.8, OneZeroMiner 129.5: 98.1% of SRBMiner (98.2% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3080 `dab8bca6` (320.00 W, driver 610.88): ours 118.4, PeakMiner 117.7, SRBMiner 121.3, OneZeroMiner 120.4: 97.6% of SRBMiner (97.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3080 Ti `faacb1d3` (400.00 W, driver 621.47): ours 137.7, PeakMiner 133.8, SRBMiner 139.7, OneZeroMiner 139.8: 98.5% of OneZeroMiner (98.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3080 Ti `e8beb811` (370.00 W, driver 610.88): ours 135.2, PeakMiner 134.4, SRBMiner 139.7, OneZeroMiner 129.4: 96.8% of SRBMiner (96.7% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3090 `5a4972e1` (420.00 W, driver 621.47): ours 146.5, PeakMiner 145.0, SRBMiner 149.9, OneZeroMiner 148.1: 97.7% of SRBMiner (97.8% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3090 `f426bd73` (283.50 W, driver 621.47): ours 128.8, PeakMiner 128.6, SRBMiner 133.3, OneZeroMiner 132.3: 96.6% of SRBMiner (96.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3090 Ti `2762aed2` (480.00 W, driver 621.01): ours 168.8, PeakMiner 166.6, SRBMiner 171.4, OneZeroMiner 171.0: 98.5% of SRBMiner (98.5% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3090 Ti `7f29b442` (480.00 W, driver 621.01): ours 164.9, PeakMiner 161.4, SRBMiner 167.2, OneZeroMiner 166.2: 98.6% of SRBMiner (98.7% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 5060 `5233d4a2` (145.00 W, driver 616.92): ours 85.2, PeakMiner 85.5, SRBMiner 87.0, OneZeroMiner 86.0: 97.9% of SRBMiner (98.0% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5060 `c22bf005` (149.35 W, driver 617.42): ours 84.0, PeakMiner 82.5, SRBMiner 84.4, OneZeroMiner 80.0: 99.4% of SRBMiner (99.5% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5060 Ti `002c3622` (180.00 W, driver 610.88): ours 93.5, PeakMiner 92.3, SRBMiner 93.9, OneZeroMiner 93.2: 99.6% of SRBMiner (99.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5060 Ti `81cce3b7` (150.00 W, driver 621.14): ours 94.6, PeakMiner 93.5, SRBMiner 95.5, OneZeroMiner 91.6: 99.1% of SRBMiner (99.1% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5070 `f6edd7d9` (250.00 W, driver 621.47): ours 134.8, PeakMiner 132.0, SRBMiner 136.0, OneZeroMiner 136.0: 99.1% of SRBMiner (99.2% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5070 `64a08be5` (250.00 W, driver 621.47): ours 133.3, PeakMiner 132.2, SRBMiner 136.1, OneZeroMiner 135.0: 98.0% of SRBMiner (98.0% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5070 Ti `b55bee5b` (300.00 W, driver 621.14): ours 199.0, PeakMiner 191.4, SRBMiner 199.7, OneZeroMiner 198.8: 99.6% of SRBMiner (99.6% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5070 Ti `acf41f4f` (300.00 W, driver 621.47): ours 194.9, PeakMiner 189.0, SRBMiner 196.3, OneZeroMiner 194.7: 99.3% of SRBMiner (99.3% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5080 `47446a7f` (400.00 W, driver 610.88): ours 243.5, PeakMiner 231.5, SRBMiner 244.7, OneZeroMiner 236.5: 99.5% of SRBMiner (99.5% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5080 `ff9c7bde` (360.00 W, driver 621.47): ours 239.5, PeakMiner 226.5, SRBMiner 240.7, OneZeroMiner 239.0: 99.5% of SRBMiner (99.5% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5090 `65608928` (575.00 W, driver 617.42): ours 445.1, PeakMiner 429.0, SRBMiner 460.6, OneZeroMiner 451.9: 96.6% of SRBMiner (96.7% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5090 `25183b6f` (575.00 W, driver 595.79): ours 432.5, PeakMiner 424.8, SRBMiner 451.0, OneZeroMiner 443.0: 95.9% of SRBMiner (96.0% after the first minute). Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- **Left out:** RTX 2060 `22cf3b6c`, held to 80 W, as on 10 December: ours 36.3, PeakMiner 39.7, SRBMiner 39.6, OneZeroMiner 37.2 (91.4% of PeakMiner). A card held to 80 W is not a typical RTX 2060. RTX 2060 `cbc89161` and RTX 3070 Ti `8a2998ff`, which each have two cards: every miner mined both, so 100.4 and 129.1 TH/s are not one card's speed. Other PCs took their places.
+
+**The run ended at 00:08Z on 23 December: 38 races on 19 cards, every card on two different PCs.** RTX 20: 95.6 to 98.2% of the best competitor (lowest RTX 2060, highest RTX 2080 Ti). RTX 30: 94.7 to 98.6% of the best competitor (lowest RTX 3060, highest RTX 3090 Ti). RTX 50: 95.9 to 99.6% of the best competitor (lowest RTX 5090, highest RTX 5060 Ti). None is above 100%. SRBMiner was the fastest competitor in 28 races, PeakMiner in 8 and OneZeroMiner in 2. The boxes cost about $3.40, from each box's price and hours.
+
+**The v0.7.9 release against PeakMiner 2.23.0, SRBMiner 3.9.9 and OneZeroMiner 1.8.7, Radeon and RTX 40, 22 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.23.0, SRBMiner 3.9.9 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 68ad87d1. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t<slot>-r*, five boxes at once until 18:20Z and then every remaining PC at the same time. NVIDIA: bench.py in release mode (BENCH_VPOOL=208), every miner on the stand-in pool and the release's cores each pass a 120 s hit check first. AMD: the release's own HIP core (BENCH_AMD_REL=1). 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
+
+**The run ended at 20:00Z on 22 December: 29 races on 14 cards, every card on at least two different PCs.** RTX 40: 97.5 to 99.4% of the best competitor. Radeon: RX 7800 XT 102.5 and 107.0%, RX 7900 XTX 101.6 and 102.0%, RX 7900 XT 100.9 and 101.4%, RX 9060 XT 98.6 and 98.8%, RX 9070 XT 97.6 and 97.8%.
+
+These are whole-run means, so they include each miner's first minute. From 60 s on, ours against SRBMiner reads: RX 9070 XT 96.9 and 96.4%, RX 9060 XT 98.0 and 97.4%, RX 7900 XTX 101.5 and 101.5%, RX 7900 XT 101.4 and 100.9%, RX 7800 XT 102.5 and 106.4%.
+
+**Five rows scored again, 22 December.** Until then a missing reading in a miner's first minute counted as 0. SRBMiner's first one was missing on five of these PCs, which took 5% off its mean: RTX 4080 `4cbccf0f` 103.1 to 99.4%, RX 9070 XT `56664781` 102.2 to 97.1%, RX 9060 XT `b6acff47` 103.0 to 97.9%, RTX 2070 `1fcdf135` 98.1 to 97.4%, RTX 5060 `82ee55bd` 98.7 to 98.4%. The rows here and their notes hold the new figures. Rows from before 10 December weren't checked. The rule is in `salad/README.md`, "How bench.py scores a miner".
+
+- RX 9070 XT `2b7ec2a7` (no power limit read, driver ?): ours 139.8, PeakMiner not run, SRBMiner 142.9, OneZeroMiner not run: 97.8% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 9070 XT `a56a07a3` (no power limit read, driver ?): ours 131.9, PeakMiner not run, SRBMiner 135.2, OneZeroMiner not run: 97.6% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 9060 XT `ee8d9799` (no power limit read, driver ?): ours 76.6, PeakMiner not run, SRBMiner 77.7, OneZeroMiner not run: 98.6% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 9060 XT `28ddb67e` (no power limit read, driver ?): ours 73.2, PeakMiner not run, SRBMiner 74.1, OneZeroMiner not run: 98.8% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7900 XTX `3bc8cd60` (no power limit read, driver ?): ours 60.5, PeakMiner not run, SRBMiner 59.3, OneZeroMiner not run: 102.0% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed); the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7900 XTX `de6b6d38` (no power limit read, driver ?): ours 60.8, PeakMiner not run, SRBMiner 59.8, OneZeroMiner not run: 101.6% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7900 XT `c4bd3864` (no power limit read, driver ?): ours 52.0, PeakMiner not run, SRBMiner 51.3, OneZeroMiner not run: 101.4% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7900 XT `b72b3c24` (no power limit read, driver ?): ours 49.3, PeakMiner not run, SRBMiner 48.9, OneZeroMiner not run: 100.9% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7800 XT `ddec8e3b` (no power limit read, driver ?): ours 34.6, PeakMiner not run, SRBMiner 33.8, OneZeroMiner not run: 102.5% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7800 XT `d418f037` (no power limit read, driver ?): ours 35.3, PeakMiner not run, SRBMiner 33.0, OneZeroMiner not run: 107.0% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RTX 4060 `97f35f8d` (115.00 W, driver 621.47): ours 67.0, PeakMiner 67.4, SRBMiner 68.0, OneZeroMiner 67.7: 98.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4060 `fdb22a08` (115.00 W, driver 610.88): ours 64.4, PeakMiner 64.5, SRBMiner 65.4, OneZeroMiner 65.0: 98.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4060 Ti `19f456b0` (165 W, driver ?): ours 92.3, PeakMiner 91.5, SRBMiner 93.3, OneZeroMiner 93.2: 98.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4060 Ti `3f33ff35` (136.95 W, driver 610.88): ours 88.4, PeakMiner 88.8, SRBMiner 90.0, OneZeroMiner 89.7: 98.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Super `5f5c6351` (220.00 W, driver 610.88): ours 152.5, PeakMiner 151.6, SRBMiner 155.6, OneZeroMiner 155.1: 98.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 `703590ed` (200.00 W, driver 610.88): ours 122.1, PeakMiner 120.9, SRBMiner 124.1, OneZeroMiner 124.0: 98.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 `10e876ce` (200.00 W, driver 621.47): ours 121.8, PeakMiner 121.8, SRBMiner 124.0, OneZeroMiner 124.2: 98.0% of OneZeroMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Super `a3e0b639` (220.00 W, driver 610.88): ours 148.0, PeakMiner 146.4, SRBMiner 150.7, OneZeroMiner 145.8: 98.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Super `28d2309c` (220.00 W, driver 621.40): ours 148.6, PeakMiner 147.8, SRBMiner 151.9, OneZeroMiner 144.1: 97.8% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4080 Super `1e9a46bb` (320.00 W, driver 610.88): ours 222.1, PeakMiner 217.6, SRBMiner 227.0, OneZeroMiner 225.5: 97.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Ti `15933301` (256.50 W, driver 610.88): ours 163.1, PeakMiner 161.4, SRBMiner 166.3, OneZeroMiner 159.4: 98.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Ti `54865eb5` (285.00 W, driver 621.47): ours 168.4, PeakMiner 164.6, SRBMiner 169.8, OneZeroMiner 169.3: 99.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Ti Super `927a24bc` (228.00 W, driver 610.88): ours 178.8, PeakMiner 173.8, SRBMiner 180.6, OneZeroMiner 180.3: 99.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Ti Super `d9a62586` (222.30 W, driver 621.47): ours 171.5, PeakMiner 170.4, SRBMiner 175.9, OneZeroMiner 173.8: 97.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4090 `b0bdd2ac` (480.00 W, driver 617.42): ours 350.0, PeakMiner 335.4, SRBMiner 357.2, OneZeroMiner 350.5: 98.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4090 `48bb3ddb` (528.00 W, driver 621.47): ours 338.4, PeakMiner 328.6, SRBMiner 341.2, OneZeroMiner 345.4: 98.0% of OneZeroMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4080 Super `4df7b6db` (320.00 W, driver 621.40): ours 220.3, PeakMiner 213.8, SRBMiner 222.9, OneZeroMiner 221.8: 98.8% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4080 `4cbccf0f` (320.00 W, driver 621.01): ours 214.0, PeakMiner 207.6, SRBMiner 215.3, OneZeroMiner 202.9: 99.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4080 `f56e4b0d` (320.00 W, driver 610.88): ours 206.4, PeakMiner 199.8, SRBMiner 207.9, OneZeroMiner 198.1: 99.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+
+**SRBMiner 3.9.5 spot check: the v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.5 and OneZeroMiner 1.8.7, 12 December.** These rows race the published v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.5 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 9e9cbc16. One PC a card, llmjob2 at high priority, groups t7-srb395-. They check SRBMiner 3.9.5 against the 3.9.4 rows above, and rerun the RTX 3080, 3070 Ti and 4080 whose OneZeroMiner leg read 0 H/s on 10 December. bench.py in release mode (BENCH_VPOOL=208): every miner on the stand-in pool, the release's cores each pass a 120 s hit check first, then 5 minutes a miner in turn, each the mean of its displayed 15 s samples. A competitor leg with no rate at all is run once more and the second leg counts.
+
+- RTX 3080 `476b51ce` (320.00 W, driver 621.47): ours 119.1, PeakMiner 121.8, SRBMiner 121.7, OneZeroMiner 121.5: 97.8% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected. On 10 December OneZeroMiner read 0 H/s on this card's second PC (1dc212e0). Its log for that leg shows the GPU at idle clocks (210 MHz core) for all 5 minutes and, at the end, "[pearlhash][Dev] Failed to connect to pool #5" and "#6": it never started hashing while it could not reach its own dev-fee pools. This time it hashed from the start, so no rerun of its leg was needed.
+- RTX 3070 Ti `d2a85908` (310.00 W, driver 617.14): ours 88.9, PeakMiner 90.7, SRBMiner 90.6, OneZeroMiner 90.0: 98.0% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected. On 10 December OneZeroMiner read 0 H/s on this card's second PC (f42716f5). Its log for that leg shows the GPU at idle clocks (210 MHz core) for all 5 minutes and, at the end, "[pearlhash][Dev] Failed to connect to pool #5" and "#6": it never started hashing while it could not reach its own dev-fee pools. This time it hashed from the start, so no rerun of its leg was needed.
+- RTX 4080 Super `09de616c` (249.60 W, driver 610.88): ours 207.8, PeakMiner 210.9, SRBMiner 212.4, OneZeroMiner 211.5: 97.8% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed). The RTX 4080 class handed out a 4080 Super first; it was raced and is recorded under its own row.
+- RTX 4080 `13e2edad` (272.00 W, driver 621.40): ours 202.9, PeakMiner 206.1, SRBMiner 206.1, OneZeroMiner 205.8: 98.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed). On 10 December OneZeroMiner read 0 H/s on this card's second PC (9b7dde47). Its log for that leg shows the GPU at idle clocks (210 MHz core) for all 5 minutes and, at the end, "[pearlhash][Dev] Failed to connect to pool #5" and "#6": it never started hashing while it could not reach its own dev-fee pools. This time it hashed from the start, so no rerun of its leg was needed.
+- RTX 5090 `e9047d89` (575.00 W, driver 621.47): ours 389.4, PeakMiner 396.4, SRBMiner 386.8, OneZeroMiner 393.8: 98.2% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+
+**The v0.7.9 release against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, 10 December.** The rows above marked (v0.7.9) from this run race the published v0.7.9 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.9) against PeakMiner 2.22.5, SRBMiner 3.9.4 and OneZeroMiner 1.8.7, as pinned in `salad/bench.sh` at 1cf76683. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t5- to t9-r*. NVIDIA: bench.py in release mode (BENCH_VPOOL=208), every miner on the stand-in pool and the release's cores each pass a 120 s hit check first. AMD: the release's own HIP core (BENCH_AMD_REL=1). 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
+
+- RX 9070 XT `56664781` (no power limit read, driver ?): ours 137.5, PeakMiner not run, SRBMiner 141.6, OneZeroMiner not run: 97.1% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 9070 XT `ba718ae7` (no power limit read, driver ?): ours 141.3, PeakMiner not run, SRBMiner 146.8, OneZeroMiner not run: 96.2% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 9060 XT `33e44c5e` (no power limit read, driver ?): ours 38.4, PeakMiner not run, SRBMiner 38.1, OneZeroMiner not run: 100.7% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 9060 XT `b6acff47` (no power limit read, driver ?): ours 78.6, PeakMiner not run, SRBMiner 80.4, OneZeroMiner not run: 97.9% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7900 XTX `50120ed8` (no power limit read, driver ?): ours 61.1, PeakMiner not run, SRBMiner 60.4, OneZeroMiner not run: 101.1% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7900 XTX `d693bb9f` (no power limit read, driver ?): ours 58.4, PeakMiner not run, SRBMiner 57.8, OneZeroMiner not run: 101.1% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7900 XT `bb1b51f0` (no power limit read, driver ?): ours 45.0, PeakMiner not run, SRBMiner 44.6, OneZeroMiner not run: 101.0% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7900 XT `8433b410` (no power limit read, driver ?): ours 48.9, PeakMiner not run, SRBMiner 48.8, OneZeroMiner not run: 100.3% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7800 XT `92279ddb` (no power limit read, driver ?): ours 34.6, PeakMiner not run, SRBMiner 34.7, OneZeroMiner not run: 99.9% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RX 7800 XT `83dd9640` (no power limit read, driver ?): ours 33.7, PeakMiner not run, SRBMiner 33.5, OneZeroMiner not run: 100.6% of SRBMiner. Hit check: the release's AMD core passed (400 hits verified, 0 failed).
+- RTX 2080 Ti `f3e04e16` (200.00 W, driver 621.47): ours 85.1, PeakMiner 83.9, SRBMiner 87.7, OneZeroMiner 86.6: 97.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2080 Ti `183b3f22` (221.00 W, driver 621.47): ours 87.0, PeakMiner 86.3, SRBMiner 91.0, OneZeroMiner 91.3: 95.3% of OneZeroMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2080 `7dde7a7e` (225.00 W, driver 621.14): ours 68.3, PeakMiner 68.0, SRBMiner 64.3, OneZeroMiner 64.4: 100.4% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2080 `a454f11c` (176.30 W, driver 621.24): ours 61.8, PeakMiner 62.3, SRBMiner 63.5, OneZeroMiner 61.7: 97.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2070 Super `f7356926` (255.00 W, driver 580.88): ours 61.6, PeakMiner 61.9, SRBMiner 63.1, OneZeroMiner 62.8: 97.6% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2070 Super `b44931b9` (215.00 W, driver 610.88): ours 66.5, PeakMiner 67.4, SRBMiner 67.8, OneZeroMiner 67.4: 98.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2070 `cacca074` (185.00 W, driver 621.24): ours 57.1, PeakMiner 57.8, SRBMiner 57.9, OneZeroMiner 57.8: 98.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2070 `1fcdf135` (175.00 W, driver 621.47): ours 52.4, PeakMiner 53.4, SRBMiner 53.8, OneZeroMiner 53.4: 97.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2060 `e2c5c0fd` (172.50 W, driver 610.88): ours 46.3, PeakMiner 47.2, SRBMiner 47.3, OneZeroMiner 46.9: 97.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 2060 `b682f0ea` (170.00 W, driver 610.62): ours 46.9, PeakMiner 47.8, SRBMiner 48.4, OneZeroMiner 48.0: 96.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 3090 Ti `b4ac529f` (450.00 W, driver 621.40): ours 145.6, PeakMiner 151.6, SRBMiner 151.6, OneZeroMiner 151.1: 96.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3090 Ti `4a50b288` (450.00 W, driver 621.47): ours 158.3, PeakMiner 160.6, SRBMiner 160.4, OneZeroMiner 160.2: 98.6% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3090 `3d1d1c1b` (350.00 W, driver 610.88): ours 140.4, PeakMiner 144.1, SRBMiner 145.3, OneZeroMiner 144.7: 96.7% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3090 `7c6d9c8e` (420.00 W, driver 621.01): ours 145.5, PeakMiner 148.5, SRBMiner 148.6, OneZeroMiner 147.3: 97.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3080 Ti `b243c651` (340.00 W, driver 621.14): ours 138.7, PeakMiner 141.9, SRBMiner 141.7, OneZeroMiner 141.0: 97.8% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3080 Ti `0eefcf3c` (281.20 W, driver 610.88): ours 120.9, PeakMiner 124.6, SRBMiner 124.8, OneZeroMiner 123.8: 96.8% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3080 `d69375cf` (288.00 W, driver 621.24): ours 116.6, PeakMiner 119.6, SRBMiner 119.4, OneZeroMiner 119.1: 97.5% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3080 `1dc212e0` (380.00 W, driver 621.47): ours 124.5, PeakMiner 125.8, SRBMiner 125.5, OneZeroMiner no rate: 99.0% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3070 Ti `40cdd266` (290.00 W, driver 610.88): ours 87.5, PeakMiner 88.5, SRBMiner 88.5, OneZeroMiner 86.3: 98.8% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3070 Ti `f42716f5` (290.00 W, driver 621.47): ours 85.3, PeakMiner 84.8, SRBMiner 84.6, OneZeroMiner no rate: 100.6% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3070 `4d4a90fa` (270.00 W, driver 621.47): ours 75.1, PeakMiner 78.7, SRBMiner 78.1, OneZeroMiner 77.9: 95.4% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3070 `231c6ce7` (220.00 W, driver 621.40): ours 82.0, PeakMiner 84.2, SRBMiner 85.2, OneZeroMiner 83.4: 96.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3060 Ti `4a118ffc` (200.00 W, driver 621.14): ours 67.9, PeakMiner 69.4, SRBMiner 69.7, OneZeroMiner 69.6: 97.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3060 Ti `d48462f5` (200.00 W, driver 621.40): ours 69.4, PeakMiner 70.3, SRBMiner 70.8, OneZeroMiner 70.6: 98.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3060 `d17a54c5` (198.90 W, driver 621.47): ours 54.8, PeakMiner 55.5, SRBMiner 55.4, OneZeroMiner 55.6: 98.6% of OneZeroMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 3060 `e0e7a8ca` (170.00 W, driver 610.88): ours 52.3, PeakMiner 53.1, SRBMiner 53.6, OneZeroMiner 53.0: 97.6% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 13 core has no code for this card and loads nothing, as expected.
+- RTX 4090 `7976f6cf` (480.00 W, driver 621.40): ours 352.1, PeakMiner 353.3, SRBMiner 353.3, OneZeroMiner 352.1: 99.6% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4090 `0ebe05be` (480.00 W, driver 610.88): ours 353.7, PeakMiner 359.1, SRBMiner 359.7, OneZeroMiner 358.5: 98.3% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4080 `36b67564` (320.00 W, driver 621.01): ours 210.3, PeakMiner 212.9, SRBMiner 211.3, OneZeroMiner 212.6: 98.7% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4080 `9b7dde47` (320.00 W, driver 621.40): ours 208.4, PeakMiner 210.0, SRBMiner 208.1, OneZeroMiner no rate: 99.2% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Ti Super `96ce1219` (228.00 W, driver 621.47): ours 173.5, PeakMiner 176.7, SRBMiner 177.2, OneZeroMiner 175.7: 98.0% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Ti Super `b85ba56d` (256.50 W, driver 621.47): ours 173.6, PeakMiner 176.8, SRBMiner 177.0, OneZeroMiner 176.9: 98.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Ti `c6000823` (285.00 W, driver 610.88): ours 160.6, PeakMiner 163.6, SRBMiner 163.4, OneZeroMiner 162.3: 98.2% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Ti `ec296cd4` (285.00 W, driver 621.47): ours 166.3, PeakMiner 169.3, SRBMiner 168.8, OneZeroMiner 168.1: 98.2% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 `4994486e` (200.00 W, driver 610.88): ours 124.6, PeakMiner 126.8, SRBMiner 126.7, OneZeroMiner 126.6: 98.2% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 `b3ea8a84` (200.00 W, driver 610.88): ours 122.1, PeakMiner 124.4, SRBMiner 124.0, OneZeroMiner 123.9: 98.1% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4060 Ti `951671aa` (165.00 W, driver 617.14): ours 93.7, PeakMiner 95.4, SRBMiner 95.1, OneZeroMiner 94.6: 98.2% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4060 Ti `198a901b` (165.00 W, driver 595.71): ours 93.7, PeakMiner 94.2, SRBMiner 94.8, OneZeroMiner 94.2: 98.8% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4060 `c30a4d09` (120.00 W, driver 621.47): ours 67.1, PeakMiner 68.0, SRBMiner 67.8, OneZeroMiner 68.0: 98.7% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4060 `f6412fc8` (115.00 W, driver 617.42): ours 66.7, PeakMiner 67.6, SRBMiner 67.6, OneZeroMiner 67.5: 98.7% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4080 Super `f069908d` (256.00 W, driver 621.47): ours 199.2, PeakMiner 202.6, SRBMiner 200.4, OneZeroMiner 188.3: 98.3% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Super `4ea7633b` (220.00 W, driver 610.88): ours 148.2, PeakMiner 150.7, SRBMiner 150.8, OneZeroMiner 150.7: 98.3% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 4070 Super `112beef9` (220.00 W, driver 621.40): ours 151.3, PeakMiner 153.9, SRBMiner 154.2, OneZeroMiner 153.2: 98.2% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5090 `da137a40` (600.00 W, driver 610.88): ours 449.4, PeakMiner 466.9, SRBMiner 467.8, OneZeroMiner 465.2: 96.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5090 `f8163c17` (575.00 W, driver 616.64): ours 442.8, PeakMiner 458.5, SRBMiner 459.3, OneZeroMiner 454.4: 96.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5080 `2ce13af6` (288.00 W, driver 621.47): ours 225.4, PeakMiner 231.0, SRBMiner 232.5, OneZeroMiner 228.8: 96.9% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5080 `5b033fd2` (360.00 W, driver 617.42): ours 195.8, PeakMiner 196.5, SRBMiner 191.0, OneZeroMiner 194.3: 99.7% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5070 Ti `f2b7008a` (300.00 W, driver 616.56): ours 203.1, PeakMiner 206.1, SRBMiner 206.6, OneZeroMiner 205.5: 98.3% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5070 Ti `2dcba2a2` (300.00 W, driver 621.47): ours 198.7, PeakMiner 200.2, SRBMiner 200.5, OneZeroMiner 198.9: 99.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5070 `9a5a108c` (212.50 W, driver 621.47): ours 138.8, PeakMiner 139.2, SRBMiner 139.5, OneZeroMiner 132.6: 99.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5070 `cf3ac950` (250.00 W, driver 621.47): ours 122.2, PeakMiner 122.0, SRBMiner 118.8, OneZeroMiner 121.2: 100.1% of PeakMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5060 Ti `5e200381` (198.00 W, driver 621.24): ours 101.5, PeakMiner 102.2, SRBMiner 102.2, OneZeroMiner 102.1: 99.3% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5060 Ti `9aea1078` (180.00 W, driver 621.47): ours 99.1, PeakMiner 99.6, SRBMiner 99.6, OneZeroMiner 93.2: 99.5% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5060 `82ee55bd` (145.00 W, driver 621.40): ours 86.1, PeakMiner 87.2, SRBMiner 87.5, OneZeroMiner 78.4: 98.4% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
+- RTX 5060 `afafb502` (145.00 W, driver 621.40): ours 81.9, PeakMiner 82.4, SRBMiner 82.7, OneZeroMiner 79.4: 99.1% of SRBMiner. Hit check: the CUDA 12.8 core passed (400 hits verified, 0 failed); the CUDA 12.8 core passed (400 hits verified, 0 failed).
 
 **The v0.7.8 release against PeakMiner 2.21.0 and SRBMiner 3.9.0, 24 November** (agent c-cnv2030). The rows above marked (v0.7.8) from this run race the published v0.7.8 release (its own CLI and cores, downloaded by `bench.sh`, VER=v0.7.8) against the new PeakMiner 2.21.0 and SRBMiner 3.9.0, with OneZeroMiner 1.8.6, as pinned in `salad/bench.sh` at ce316840. Each competitor cell names the version it raced. Two PCs a card, llmjob2 at high priority, groups t7-cnv2030-*. bench.py in release mode (BENCH_VPOOL=208): every miner mines on the stand-in pool (target 2^208), and the release's cores each pass a 120 s hit check first. 5 minutes a miner in turn, each the whole-run mean of its displayed 15 s samples; the first PC of a card runs ours first, the second SRBMiner first.
 
@@ -994,6 +1289,22 @@ round; ab2 and ab3 in the tools folder). Against the ship legs either side (323.
 - The readout is already at its floor (goal-nv-k29): 96 XOR3 for 191 inputs, one a gap behind the IMMA, every sum
   read once. The chain register changes every step, so the reuse latch cannot hold it. SRBMiner pays the same
   readout, so its 18 W lower draw is more likely in its gathers and regroup.
+
+##### rig01, 22 December: the RTX 4090 still does November's work a clock
+
+Mid-November runs on this PC read 98.5% of Ada's 131.07 TH/s a GHz, after 99.1% on 12 November. Checked with mining
+stopped: `hashrate.js`, 60 s after 10 s of warm-up, rotation fold, 449 W, 76 to 78 °C, the release's own Windows cores.
+
+| Core | TH/s | MHz | Share of the ceiling |
+|---|---|---|---|
+| v0.7.9 | 338.47, 338.75, 338.07 | 2605, 2606, 2604 | 99.13, 99.17, 99.05% |
+| v0.7.1 (14 November) | 337.56, 337.83 | 2600, 2604 | 99.05, 98.98% |
+| v0.7.9, a new job every 30 s | 338.30 | 2607 | 99.01% |
+| v0.7.9, all 12 CPU threads busy | 338.55 | 2605 | 99.15% |
+
+- The low mid-November figure did not come back; its cause wasn't found.
+- Today's 338.4 against 12 November's 340.4 TH/s is clock: 2605 against 2621 MHz at the same watts.
+- Legs of one build differ by up to 0.2% here, so smaller gains need more rounds.
 
 ##### rig01, 19 November: why goal-nvk24's exchange trims faulted beside an LLM, and the fix (branch `goal/rtx40`)
 
@@ -2944,7 +3255,7 @@ Ours used transparent huge pages and SRBMiner got none, which likely explains mu
 
 ### Salad, 20 November: instruction fetch on Turing, and a hand-written loop with a 96 x 64 warp tile, timing only (branch goal/f-tu-asm)
 
-**Is the fold fetch-bound? No.** The Quantus work (PR #317) found a 53 KB kernel fetch-bound on Turing. The t75 fold kernel
+**Is the fold fetch-bound? No.** The Quantus work found a 53 KB kernel fetch-bound on Turing. The t75 fold kernel
 (CUDA 12.8, sm_75, level 8) is 2,688 instructions, 42 KB: its chunk loop 639 (10.2 KB), a tile's last chunk with the
 next tile's first two k-steps 687 (11 KB), the hash 820 (13 KB). New `price75` kernels `fk`: `ceil`'s pure-IMMA work
 with the loop body written out as N KB of straight-line code. RTX 2060 SUPER, 175 W, 34 SMs:
@@ -8976,6 +9287,127 @@ map), so both wave64 builds have `-DPEARL_AMD_FUSE=0`, and so does a control. Fo
 W64GB's fold took 29.50 ms a batch at 2602 MHz against base's 29.40 at 2631: about 0.8% more work a clock, but 1.1%
 less clock. The same as on the 9070 XT: wave64 saves cycles and spends more energy, and the card is power-held.
 verify-hits of W64GB 400 of 400 (675 hits, 79 salts). Nothing ships.
+
+### rig01 and Salad, 22 December: an RTX 40 card times both fold loops and keeps the faster
+
+Ships on #339. No single setting suits every RTX 40 card near its power limit (the next section), so the core now times both
+loops on the card while it mines: turns of 10 s after 3 s to settle, 4 to 9 rounds, from 45 s in, done 2.5 to 5 minutes in.
+It takes the RTX 30 loop only when the middle round is over +0.05% and it led in two thirds of the rounds. `Legs` are separate
+120 s runs with the loop pinned (50 s on rig01), with v0.7.9's fold files; `Trial` is what the core measured and chose.
+
+| PC | Limit | Legs: RTX 30 loop | Trial | Mines with |
+|---|---|---|---|---|
+| RTX 4070 Ti `dec5c9e8`, 97% of its limit | 285 W | **+0.30%** (171.28 against 170.77 TH/s) | +0.25%, +0.29%, +0.25%, +0.32% | the RTX 30 loop |
+| RTX 4070 Ti Super `d0982414`, 98% | 285 W | **-0.20%** (180.96 against 181.32) | -0.14%, -0.16%, -0.20%, -0.21% | the RTX 40 loop |
+| RTX 4090, rig01, on its cap | 450 W | -0.04% (338.41 against 338.54) | -0.03%, -0.05%, -0.11% | the RTX 40 loop |
+| RTX 4080 Super `c79c60f5`, on its cap | 320 W | not readable: legs of the same loop 3% apart | -4.6%, -0.26% | the RTX 40 loop |
+
+- **Correct:** `verify-hits.js` with the trial running: 400 of 400 on rig01 (native Windows, CI's core), 139 of 139 on
+  `dec5c9e8`, which switched during the run, and 145 of 145 on `d0982414`.
+- **Reopened core:** on rig01, `d0982414` and `dec5c9e8` a core opened again in the same process, as after an LLM prompt, went
+  straight to its answer (the RTX 30 loop on `dec5c9e8`).
+- **Cost while it times:** half of 2 to 4 minutes in the slower loop, about 0.1% of those minutes on a card that loses 0.2%.
+- **Not tested on a card:** the restart after a core clock offset change, an RTX 4060, and a card held by heat.
+- **Jobs every 10 s:** turns only pause for a job, but there were 14 in 300 s, so the answer comes later (rig01).
+
+### Salad, 22 December: RTX 40, the RTX 30 loop on cards near their limit, and CUDA's memory clock switch
+
+Neither ships as a setting for every card. Published v0.7.9, one setting changed between legs of the same box, the stand-in
+pool with a new job every 30 s. 120 s legs, the mean from 45 s on. Each RTX 30 loop leg is compared with the RTX 40 loop legs on either side of it.
+
+| PC | Limit | RTX 40 loop | RTX 30 loop | Change |
+|---|---|---|---|---|
+| RTX 4080 `de7c5546`, at its top clock | 340 W | 210.75 TH/s, 96% of the limit | 211.29, 98% | **+0.25%** (SE 0.03) |
+| RTX 4070 Ti Super `8ffb9a56`, at its top clock | 285 W | 181.99, 99% | 181.58, 99.7% | **-0.22%** (SE 0.02) |
+| RTX 4080 Super `6ffd429c`, capped at 96% | 320 W | 208.27, 96% | 208.50, 97% | +0.14% (SE 0.15), inside the noise |
+| RTX 4070 Ti `73bdba9b`, held by heat | 285 W | 165.56, 97% | 165.47, 96% | -0.05%, level |
+
+- **Not shipped for every card:** the bar was +0.2% on both of the first two PCs, and one lost. The card's own timing, above,
+  ships instead.
+- **What decides it:** on those two PCs the RTX 30 loop did about 0.3% more work a clock for 0.8 to 1.3% more watts. It pays
+  only where those watts fit under the limit.
+- **No reading tells them apart:** `R30_ROOM` at 0.97 instead of 0.95 would not reliably switch `de7c5546`: it named its power
+  cap (0x404) in 63% of its first minute's seconds and 86 to 99% later. The first reading can mislead too: RTX 4080 `8511a3cc`
+  first read 95.4% and settled at 98.9%, on its cap.
+- **`CUDA_DISABLE_PERF_BOOST=1` does nothing on Salad:** memory stayed at 10251 MHz in P2 on an RTX 4070 Super (`3548d8cc`) and
+  an RTX 4070 (`fd0d870b`), driver 610.88. NVIDIA documents it for Linux hosts only, and native Linux wasn't tested.
+
+### Salad, 22 December: RDNA 4, a 128x96 wave tile, and what shared operand lines could save (branch `goal/s4-amd`, local only)
+
+Nothing ships. R2's paper design: a wave64 holds 8 x 6 WMMA tiles instead of 8 x 4, so it loads 22% fewer operand bytes
+per MAC. Timing stubs on v0.7.9's fold: the device work is the real fold's, but B' keeps the 256-column layout and the
+output was never checked, so each figure is an upper bound. `hashrate.js`, 40 s after 15 s of warm-up, 3 rounds in turn,
+percent against the base of the same job. The twins were within 0.06%.
+
+| Build | RX 9070 XT `4005eb49`, 303 W | RX 9070 XT `f3b6c003`, 329 W | RX 9060 XT `6128cfd6`, 169 W |
+|---|---|---|---|
+| today's fold | 144.86 TH/s, 2464 MHz | 144.14, 2441 MHz | 71.86, 2636 MHz |
+| the tile in 6-wave blocks (256x288), as designed | -19.5% | -20.2% | -20.1% |
+| the tile in 4-wave blocks (256x192) | +0.18% | -0.06% | +0.11% |
+| the same, four A' tiles kept and one loaded as each is used | -1.83% | -1.93% | -1.62% |
+| today's fold, every wave of a block loading the same lines (TIMING ONLY) | +2.31% | +2.41% | not run |
+
+- **Why the design lost:** a WGP holds one 6-wave block, not two. Timed wave by wave on `4005eb49`: 1.0 block a WGP and
+  1.5 waves a SIMD, against 2.0 and 4.0 for today's fold and 3.0 and 3.0 for the 4-wave blocks.
+- **The 22% cut in loads bought nothing** once the blocks packed: same clock, watts and work a clock.
+- **Registers** (gfx1200 and gfx1201 alike): 252 VGPRs with 21 spills for A' in groups of 4, 250 in groups of 2, 243 one
+  tile at a time, 192 today.
+- **Shared lines:** the bound is all clock (+2.0 to 2.3% at the same watts). It also skips half of A' and three quarters of
+  B' altogether, so it is generous. A real layout that reaches 32 KB of L0 fills a block-slab, from 48, would get at most
+  about +1.6% (derived).
+- **Wave placement:** a block's waves always go to SIMDs 0, 2, 1, 3 in turn. This first said even waves share one CU and
+  odd waves the other. That was wrong: a CU is SIMDs 0 and 2, or 1 and 3, so waves go to the CUs two at a time (next
+  section). The map raced here, meant to give each CU one A' row, was built on the wrong pairing: 0.4 to 1.1% slower on
+  the RX 9070 XT.
+- Dropped: RX 9060 XT `161df7f1` (145 W), whose twins differed by 4.2%.
+
+### Salad, 22 December: RDNA 4, 512x256 blocks whose waves share their loads (branch `goal/s5-cu`; ships in #339)
+
+The section above put a bound on what shared operand lines could save. This is the real layout. A block is 512x256, 16
+waves64 of 128x64, one block a WGP: a quarter fewer loaded bytes a MAC than today's 256x256. `hashrate.js`, k 8192, 30 s
+after 12 to 15 s of warm-up, forms in turn, percent against the mean of today's build and its twin in the same round. The
+twins were within 0.2% of the base but for the first round on a new PC. TH/s are today's build's.
+
+| Form | RX 9070 XT `e6d78f7b`, 304 W | RX 9070 XT `2b80fc6a`, 304 W | RX 9060 XT `1e4b6d96`, 175 W |
+|---|---|---|---|
+| today's build | 132.5 TH/s, 2246 MHz | 133.3, 2344 MHz | 75.5, 2583 MHz |
+| 512x256, waves mapped to CUs | not run | -0.8% | -0.6% (`48343577`) |
+| + the slab barrier split | +1.0% | +0.2 to +0.3% | +0.2% |
+| **+ a barrier in the middle of the slab** | **+1.9%, 2280 MHz** | **+1.2 to +1.3%, 2382 MHz** | **+1.3%, 2603 MHz** |
+| the same as it ships, with no spills | +1.7%, 2290 MHz | +1.2%, 2385 MHz | +1.6%, 2606 MHz |
+| the same, A' loaded two tiles at a time, not four | -0.2% | +0.4 and +2.1% (two rounds) | -1.2% |
+| the middle barrier after tile 3, not 4 | not run | +1.0% | +0.8% |
+| after tile 5 | not run | +0.4% | +0.2% |
+| after tiles 2 and 6 | not run | not run | +0.3% |
+| after tiles 2, 4 and 6 | not run | not run | +1.2% |
+| after every tile | not run | not run | -0.5% |
+| before the B' loads, with or without tile 4's | -1.7 to -2.2% | not run | not run |
+| the middle barrier with the slab barrier whole (spills in the loop) | not run | -6.5% | not run |
+| today's 256x256 block with both barriers | +0.1% | +0.1% | not run |
+| CU mode, 256x256 | -0.3 to -0.6% | -1.0% | -1.2 to -1.8% |
+| CU mode with both barriers | +1.2% | not run | +1.0% |
+| two groups of waves half a slab apart, CU mode or 512x256 | -4.0 to -4.5% | -4.0 to -4.7% | -4.0 to -4.9% |
+| each B' tile loaded as the last one is used (ORD=4) | -1.6 to -3.2% | -1.4 to -3.4% | -1.2 to -3.9% |
+| a signal one tile before the slab's end | -1.2% | -1.0% | not run |
+| no slab barrier, CU mode | not run | -6.2% | not run |
+| every wave loading the same lines (TIMING ONLY) | +2.4 to +2.7% | not run | +2.5% (`48343577`) |
+
+- **What a CU is.** SIMDs 0 and 2, or 1 and 3, and a block's waves go to SIMDs 0, 2, 1, 3 in turn, so to the CUs two at a
+  time. In plain order a CU's eight waves of the 512x256 block use all four A' rows by two B' columns, 40 KB a slab. The
+  map (`PEARL_AMD_QMAP`) gives them two A' rows by all four B' columns, 32 KB, the size of the L0.
+- **Why the middle barrier pays.** A wave asks for each half of a slab's A' half a slab early: the second half right after
+  the slab barrier, the next slab's first half right after the middle one. The waves that share those lines then ask
+  together, and one load serves them. Every form that let waves drift apart lost, and the more the worse. Most of the
+  gain is clock, +0.9 to 1.6% at the same watts: fewer loads cost less power.
+- **Tile order:** no gain, so `PEARL_AMD_WALK`'s shapes stay. RX 9070 XT `e6d78f7b`, 2 rounds, against +1.9% for the 8 x 8
+  supertile: 8 x 4 +2.0%, 8 x 2 +1.8%, 4 x 8 +1.5%, sub-tiles +1.9%, the plain order +1.9%. RX 9060 XT: 4 x 4 as 4 x 8.
+- **Checks:** the fold test, all 16 words of 16,384 regions and the fused hash, on all three PCs for every form that was
+  raced with correct output. verify-hits on the code as it ships: 400 of 400 on both RX 9070 XTs and 274 of 274 on the
+  RX 9060 XT in its 120 s, none failed.
+- **Registers:** 192 VGPRs, no spills (gfx1200 and gfx1201), as today's build. The raced form spilled two outside the
+  loop; the shipped one works those out again instead. The other 12 targets' code is byte for byte what it was.
+- **Not in the Windows core,** whose RDNA 4 fold is wave32 with 128x256 blocks.
+- Left out on `1e4b6d96`: the first round (sd 1.4 to 2.2 TH/s against 0.3) and one twin leg of 73.7 TH/s.
 
 ### Arc rig, 10 November (PR #290's SYCL core; IAminer 1.0.0, SRBMiner 3.8.6 and 3.8.2, WildRig 0.52.1 and 0.51.9)
 

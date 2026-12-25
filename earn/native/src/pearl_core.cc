@@ -88,7 +88,7 @@
 #ifdef PEARL_NVML_OFFSETS
 // What the driver says holds a card's clock right now, and how near its power limit it runs: NVML's mask of clock
 // event reasons (0x4 a power cap, 0x8 and 0x80 the hardware's slowdown and power brake, 0x20 and 0x40 heat; 0, or
-// 0x400 on driver 621, when only the clock's own limit holds it), the card's draw and its enforced limit, in
+// 0x400 from driver 615 on, when only the clock's own limit holds it), the card's draw and its enforced limit, in
 // milliwatts. The search asks once a second for the RTX 40 loop rule (SearchLoop). NVML is opened at run time by
 // name, as for the clock offsets further down. With none, or on any failure, the answer is false: nothing is known
 // and nothing is changed. The card is taken by its index, as the clock offsets take it.
@@ -99,6 +99,7 @@ struct Api {
   int (*reasons)(void *, unsigned long long *) = nullptr;
   int (*usage)(void *, unsigned int *) = nullptr;
   int (*limit)(void *, unsigned int *) = nullptr;
+  int (*clock)(void *, int, unsigned int *) = nullptr;
   bool ok = false;
 };
 inline const Api &Get() {
@@ -122,6 +123,7 @@ inline const Api &Get() {
           find("nvmlDeviceGetCurrentClocksEventReasons"));
     a.usage = reinterpret_cast<int (*)(void *, unsigned int *)>(find("nvmlDeviceGetPowerUsage"));
     a.limit = reinterpret_cast<int (*)(void *, unsigned int *)>(find("nvmlDeviceGetEnforcedPowerLimit"));
+    a.clock = reinterpret_cast<int (*)(void *, int, unsigned int *)>(find("nvmlDeviceGetClockInfo"));
     // One init for the life of the process: NVML counts them, and this session is never ended.
     a.ok = a.init && a.handleByIndex && a.reasons && a.usage && a.limit && a.init() == 0;
     return a;
@@ -134,6 +136,20 @@ inline bool Read(int card, unsigned long long *mask, unsigned int *mw, unsigned 
   return a.ok && card >= 0 && a.handleByIndex((unsigned int)card, &dev) == 0 && a.reasons(dev, mask) == 0
          && a.usage(dev, mw) == 0 && a.limit(dev, limit_mw) == 0 && *limit_mw > 0;
 }
+// The card's memory clock (NVML's clock type 2) in MHz, 0 when it can't be read.
+inline unsigned int MemClock(int card) {
+  const Api &a = Get();
+  void *dev = nullptr;
+  unsigned int mhz = 0;
+  const bool read = a.ok && a.clock && card >= 0 && a.handleByIndex((unsigned int)card, &dev) == 0
+                    && a.clock(dev, 2, &mhz) == 0;
+  return read ? mhz : 0;
+}
+// What the RTX 40 loop trial (SearchLoop) knows of each card for the life of the process. The core is opened again
+// after every LLM prompt, and a new one would otherwise time a card that has its answer.
+const int CARDS = 64;
+static std::atomic<int> loopKept[CARDS];         // the loop its trial kept, plus 1: 1 the RTX 40 one, 2 the RTX 30 one
+static std::atomic<unsigned> offsetSets[CARDS];  // how often setClockOffset below changed its core clock offset
 }  // namespace clockreasons
 #endif
 
@@ -262,8 +278,8 @@ const char *pearl_host_fold_name(void *ctx);
 int pearl_host_shape_count(void *ctx);
 void pearl_host_shape_name(void *ctx, int i, char *buf, size_t len);
 bool pearl_host_set_shape(void *ctx, int i);
-// RTX 40's two rotation-fold loops (pearl_host.cu): 2 when the search's rule may pick between them with
-// pearl_host_set_shape (0 the RTX 40 loop, 1 the RTX 30 file's), else 0. The other hosts answer 0.
+// RTX 40's two rotation-fold loops (pearl_host.cu): 2 when the search may pick between them, by its rule or by
+// timing both, with pearl_host_set_shape (0 the RTX 40 loop, 1 the RTX 30 file's), else 0. The other hosts answer 0.
 int pearl_host_rule_forms(void *ctx);
 }
 
@@ -726,8 +742,9 @@ void PearlCore::SearchLoop() {
   // brake or heat is named and the card draws no more than R30_ROOM of its power limit. A reading that fails is
   // not clear: nothing is known, so nothing is changed. The first reading that is not clear ends it at once. The
   // switch is made with nothing queued, about 13 s into the search, so a 5-minute run spends over 95% of its time
-  // in the loop chosen. This is a rule on the driver's readings, not a trial: no loop is timed, and the choice is
-  // never revisited. PEARL_ROT_R30=0 or 1 pins the loop (the host then reports no forms).
+  // in the loop chosen. This is a rule on the driver's readings: no loop is timed, and it decides once. A card it
+  // leaves in the RTX 40 loop goes on to the loop trial below. PEARL_ROT_R30=0 or 1 pins the loop (the host then
+  // reports no forms, so neither runs).
 #ifdef PEARL_NVML_OFFSETS
   const double R30_AFTER = 5.0;
   const int R30_READS = 8;
@@ -741,6 +758,43 @@ void PearlCore::SearchLoop() {
   int r30Clear = 0;
   std::chrono::steady_clock::time_point r30Next = searchStart + std::chrono::duration_cast<
       std::chrono::steady_clock::duration>(std::chrono::duration<double>(R30_AFTER));
+
+  // A card that rule leaves in the RTX 40 loop near its power limit can still be faster in the other one: an RTX
+  // 4080 at 96% of its limit gained 0.25% in the RTX 30 loop, an RTX 4070 Ti Super at 99% lost 0.22% (22 December).
+  // No reading told the two apart for sure, so the search times both loops on the card, while it mines, and keeps
+  // the faster: from LOOP_AFTER seconds in, turns of LOOP_LEG counted seconds after LOOP_WARM to settle, in the
+  // order 40 30, 30 40, ..., two turns a round.
+  // - The launch shapes' trial above can't do it: it asks for 0.3%, and its turns are whole salts that start again
+  //   at every job, which an RTX 4060 (35 s a salt) never finishes. Both loops mine the same tile, so a turn here may
+  //   end anywhere in a salt, and a new job only pauses it.
+  // - Heat ends it, in the RTX 40 loop: the RTX 30 loop's extra watts take minutes to heat a card and cost it clock,
+  //   and a turn is 13 s, so on a card heat holds the turns would name the wrong loop.
+  // - The middle round is taken, not the mean: another program can take 3% off a single turn.
+  // The answer holds for the life of the process, so a core opened again after an LLM prompt goes straight to it;
+  // nothing is saved to disk. PEARL_SHAPE_TRIAL=0 turns the trial off.
+  const double LOOP_AFTER = 45.0;
+  const double LOOP_WARM = 3.0;
+  const double LOOP_LEG = 10.0;
+  // With both of the app's clock trials on, which restart this one, it finished as late as 1,022 s in simulation.
+  const double LOOP_GIVE_UP = 1200.0;
+  const int LOOP_EARLY = 4;
+  const int LOOP_ROUNDS = 9;
+  const int LOOP_HOT = 3;
+  const double LOOP_MIN_GAIN = 0.0005;
+  const unsigned long long LOOP_HEAT = 0x8ull | 0x20ull | 0x40ull | 0x80ull;
+  bool loopTrial = shape_trial_secs_ > 0 && r30Ask;
+  int loopTurn = -1;  // -1 while the card warms up
+  int loopHot = 0;
+  auto loopOf = [](int t) { return (t + 1) / 2 % 2; };  // 0 1, 1 0, 0 1, ...: 1 is the RTX 30 loop
+  std::chrono::steady_clock::time_point loopFrom = searchStart;
+  double loopWork = 0.0, loopSecs = 0.0;  // what this turn had counted before its last new job
+  double loopRate[2] = {0.0, 0.0};
+  std::vector<double> loopGains;
+  unsigned int loopMem = 0, loopOffsets = 0;
+  const bool loopKeep = device_index_ >= 0 && device_index_ < clockreasons::CARDS;
+  auto secsSince = [](std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+  };
 #endif
 
   // Read the oldest queued batch: count its work toward the hashrate and report a hit.
@@ -812,6 +866,13 @@ void PearlCore::SearchLoop() {
     if (fresh) {
       while (!queued.empty())
         if (!collect(true)) return;
+#ifdef PEARL_NVML_OFFSETS
+      // The loop trial's turn keeps what it has counted; the draw and a new warm-up are left out.
+      if (loopTrial && loopTurn >= 0 && !legWarm) {
+        loopWork += legWork;
+        loopSecs += secsSince(legStart);
+      }
+#endif
       // Every job after the first is drawn at the next salt this core owns, not
       // back at salt_base_. A pool re-sends the job it is on after a reconnect,
       // and the dev fee's login switch can hand over the same header, so going
@@ -859,8 +920,9 @@ void PearlCore::SearchLoop() {
                           "the RTX 40 loop%c",
                   device_index_, mask, read ? "" : ", not read", mw / 1000.0, limitMw / 1000.0, 10);
       } else if (++r30Clear >= R30_READS) {
-        // Decided: the RTX 30 loop, from here on.
+        // Decided: the RTX 30 loop, from here on. There is nothing left to time.
         r30Ask = false;
+        loopTrial = false;
         while (!queued.empty())
           if (!collect(true)) return;
         if (pearl_host_set_shape(ctx_, 1))
@@ -873,6 +935,97 @@ void PearlCore::SearchLoop() {
     // Advance by what the batch covers. (A hit no longer ends a batch early: the
     // fold searches the whole batch and lists its hits.)
     nonce += regions;
+#ifdef PEARL_NVML_OFFSETS
+    if (loopTrial) {
+      int next = -1;  // the loop to go on in, set when a turn or the trial ends
+      if (secsSince(searchStart) >= LOOP_GIVE_UP) {
+        loopTrial = false;
+        next = 0;
+        fprintf(stderr, "[pearl] GPU %d: the rotation fold loop trial did not finish in %.0f s. Mining with the RTX 40 "
+                        "loop\n", device_index_, LOOP_GIVE_UP);
+      } else if (loopTurn < 0) {
+        const int kept = loopKeep ? clockreasons::loopKept[device_index_].load() : 0;
+        if (!r30Ask && kept) {
+          loopTrial = false;
+          next = kept - 1;
+          if (getenv("PEARL_ROT_LOG"))
+            fprintf(stderr, "[pearl] GPU %d: mining with the RTX %d loop, the faster one when both were timed\n",
+                    device_index_, next == 1 ? 30 : 40);
+        } else if (!r30Ask && secsSince(loopFrom) >= LOOP_AFTER) {
+          // The first turn is in the loop that is running, the RTX 40 one.
+          loopTurn = 0;
+          loopHot = 0;
+          loopGains.clear();
+          loopWork = loopSecs = 0.0;
+          loopMem = clockreasons::MemClock(device_index_);
+          loopOffsets = loopKeep ? clockreasons::offsetSets[device_index_].load() : 0;
+          legStart = std::chrono::steady_clock::now();
+          legWork = 0.0;
+          legWarm = true;
+        }
+      } else if (legWarm) {
+        if (secsSince(legStart) >= LOOP_WARM) {
+          while (!queued.empty())
+            if (!collect(true)) return;
+          legStart = std::chrono::steady_clock::now();
+          legWork = 0.0;
+          legWarm = false;
+        }
+      } else if (loopSecs + secsSince(legStart) >= LOOP_LEG) {
+        // Asked while the queued batches run, so the card doesn't wait for the driver.
+        unsigned long long mask = 0;
+        unsigned int mw = 0, limitMw = 0;
+        const bool read = clockreasons::Read(device_index_, &mask, &mw, &limitMw);
+        const unsigned int mem = clockreasons::MemClock(device_index_);
+        while (!queued.empty())
+          if (!collect(true)) return;
+        const int ran = loopOf(loopTurn);
+        loopRate[ran] = (loopWork + legWork) / (loopSecs + secsSince(legStart));
+        loopWork = loopSecs = 0.0;
+        if (getenv("PEARL_ROT_LOG"))
+          fprintf(stderr, "[pearl] GPU %d: loop trial turn %d: RTX %d loop %.3f TH/s, 0x%llx%s, %.1f W of %.1f\n",
+                  device_index_, loopTurn, ran == 1 ? 30 : 40, loopRate[ran] / 1e12, mask, read ? "" : " (not read)",
+                  mw / 1000.0, limitMw / 1000.0);
+        if (read && (mask & LOOP_HEAT) != 0) loopHot++;
+        loopTurn++;
+        if (loopTurn % 2 == 0) loopGains.push_back(loopRate[0] > 0.0 ? loopRate[1] / loopRate[0] - 1.0 : 0.0);
+        const int n = (int)loopGains.size();
+        const int ahead = (int)std::count_if(loopGains.begin(), loopGains.end(), [](double g) { return g > 0.0; });
+        next = loopOf(loopTurn);
+        if (loopMem == 0) loopMem = mem;
+        if ((mem != 0 && mem != loopMem)
+            || (loopKeep && clockreasons::offsetSets[device_index_].load() != loopOffsets)) {
+          // The app's memory clock trial (shared/memClockTrial) does this every 75 s of a card's first 5 minutes, and
+          // its core clock offset trial (shared/coreOffsetTrial, off by default) about as often.
+          loopTurn = -1;
+          loopFrom = std::chrono::steady_clock::now();
+          next = 0;
+        } else if (loopHot >= LOOP_HOT) {
+          loopTrial = false;
+          next = 0;
+          fprintf(stderr, "[pearl] GPU %d: heat or a power brake holds its clock (0x%llx): the rotation fold stays on "
+                          "the RTX 40 loop\n", device_index_, mask);
+        } else if (loopTurn % 2 == 0 && (n >= LOOP_ROUNDS || (n >= LOOP_EARLY && (ahead == 0 || ahead == n)))) {
+          std::sort(loopGains.begin(), loopGains.end());
+          const double mid = (loopGains[(n - 1) / 2] + loopGains[n / 2]) / 2.0;
+          next = mid > LOOP_MIN_GAIN && ahead * 3 >= n * 2 ? 1 : 0;
+          loopTrial = false;
+          if (loopKeep) clockreasons::loopKept[device_index_] = next + 1;
+          fprintf(stderr, "[pearl] GPU %d: timed both rotation fold loops: the RTX 30 loop %+.2f%% against the RTX 40 "
+                          "loop, ahead in %d of %d rounds. Mining with the RTX %d loop\n",
+                  device_index_, mid * 100.0, ahead, n, next == 1 ? 30 : 40);
+        }
+      }
+      if (next >= 0) {
+        while (!queued.empty())
+          if (!collect(true)) return;
+        pearl_host_set_shape(ctx_, next);
+        legStart = std::chrono::steady_clock::now();
+        legWork = 0.0;
+        legWarm = true;
+      }
+    }
+#endif
     const double legSecs =
         trial ? std::chrono::duration<double>(std::chrono::steady_clock::now() - legStart).count()
               : 0.0;
@@ -1374,6 +1527,7 @@ Napi::Value SetClockOffset(const Napi::CallbackInfo &info) {
   want.clockOffsetMHz = (int)mhz;
   const Failure f = WithDevice((unsigned int)index, "setting the clock offset",
                                [&](const Api &api, Device dev) { return api.setOffsets(dev, &want); });
+  if (f.error.empty() && index < clockreasons::CARDS) clockreasons::offsetSets[index]++;
   return Answer(env, f);
 }
 

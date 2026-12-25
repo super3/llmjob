@@ -9,8 +9,8 @@ Before 20 November this file held the first analysis of the CUDA kernel (8 Octob
 [821ddb4d](https://github.com/super3/llmjob/blob/821ddb4d9d611a390c41172b508469509d6e2e35/earn/native/OPTIMIZATION.md).
 
 Pearl's FP8 fork (PIP-3) will change the mining math. After it, only RTX 50 and data-center cards keep mining
-Pearl, unless an older card can reproduce Blackwell's FP8 arithmetic bit for bit. That work is
-in [PR #317](https://github.com/super3/llmjob/pull/317). Everything below is about today's int8 math, but the measuring
+Pearl, unless an older card can reproduce Blackwell's FP8 arithmetic bit for bit. See
+[`earn/tuning/pip3-fp8.md`](../tuning/pip3-fp8.md). Everything below is about today's int8 math, but the measuring
 rules apply to any kernel.
 
 ## How a win is proven and measured
@@ -63,12 +63,13 @@ Running agents:
 ## What shipped
 
 The gains came in small steps. RDNA 4 took about ten separate wins of 0.2 to 1.9% each. RTX 20, 30 and 40 got no
-kernel win in this round. Every change below passed the four gates.
+kernel win in this round, but RTX 40 later got a choice between two loops. Every change below passed the four gates.
 
 | Series | Change | Gain | Commit |
 |---|---|---|---|
 | RDNA 2 | DOT4_ADDR + DOT4_SWZ (dot4 fold, A' words by DPP) | +2.0%, reaching 120% of SRBMiner | d5702de8 |
 | RDNA 3 | FUSE on gfx1100/1101, FOLDQ2 on gfx1101 | about +0.4% (7900 XT 95.5 to 96.2%) | e8527660 |
+| RDNA 4 | 512x256 wave64 blocks: a wave map for the CUs, a split slab barrier and one in mid-slab (22 December) | +1.2 to 1.9% (9070 XT), +1.3% (9060 XT) | #339 |
 | RDNA 4 | 256x256 blocks at 8 waves | +1.2 to 1.9% | goal/rdna4a |
 | RDNA 4 | C4=2 + RFRAME + QLDS, then QLDS=2 with 5 readout chains | +0.7 to 1.2%, then +1.9% (9070 XT), +1.2 to 1.6% (9060 XT) | d2c8e93a, 00b15d75 |
 | RDNA 4 | REG2, a cheaper readout | +0.2 to 1.0% | on main |
@@ -80,6 +81,7 @@ kernel win in this round. Every change below passed the four gates.
 | RDNA 4 | Per-PC k trial at mining start | picks the faster size per PC | e896f813 |
 | RTX 50 | 5090 fold file (96x512 block, w8g=4), then trl=1 cq=0 | +1.5%, then +1.4 to 1.6%; 5090 at 100.1 to 100.4% | cd35909e, c580e560 |
 | RTX 50 | Both fold files timed at start-up (600 s trial) | the best file per card | 881bbfb4, ef136b4a |
+| RTX 40 | Both fold loops timed on the card, the faster kept (22 December) | +0.3% on a 4070 Ti, no loss where it doesn't pay | #339 |
 | RTX 50 | k-order refine for power-capped cards | +0.1 to 0.2% | v0.7.5 |
 | RTX 30/40/50 | Rotation fold on by default | +2.7 to 9.8% per PC (5070 Ti +5.5%) | v0.6.16 |
 | Arc B50 | xmx16f fold, then 2D loads and a pipelined k-step | 11.55 to 46.5 TH/s (4x) | b755ac1e, e447abad |
@@ -97,8 +99,16 @@ These came out slower, level or broken. Don't retry them without a new reason.
 
 RDNA 4 (RX 9070 XT, 9060 XT):
 
-- Block shape: 512x256 -4.8%; 256x256 at 4 waves a SIMD -7.8%; W96 tile -5 to -5.8%; tile walks -0.1 to -0.25%;
-  batch 512 -0.3%.
+- Block shape: 512x256 in wave32 -4.8% (the wave64 one ships, above); 256x256 at 4 waves a SIMD -7.8%; W96 tile -5 to
+  -5.8%; tile walks -0.1 to -0.25%; batch 512 -0.3%.
+- A 128x96 wave tile (22 December, timing stubs): -20% in 6-wave blocks, because a WGP holds only one; level (-0.06 to
+  +0.18%) in 4-wave blocks, although it loads 22% fewer bytes.
+- Around the 512x256 wave64 block (22 December): without the mid-slab barrier only +0.2 to 1.0%, and without the split
+  one either -0.6 to -0.8%. The barrier after tile 3 or 5 instead of 4 +0.8 to 1.0% and +0.2 to 0.4%, after tiles 2 and 6
+  +0.3%, 2, 4 and 6 +1.2%, every tile -0.5%; before the B' loads -1.7 to -2.2%; an unsplit slab barrier with it -6.5%
+  (it spills in the loop). Loading A' two tiles at a time -0.2 to -1.2%. Two groups of waves half a slab apart -4 to
+  -5%. Any freer barrier loses more: a signal one tile early -1%, two -3.4%, a barrier every other slab -4%, none at all
+  -6%. Both barriers in the 256x256 block +0.1%.
 - No LDS at all (DIRECT=1/2) -5.7 to -7.9%; A' from memory (ADIR) -2.4%; GB on the 9070 XT -0.3 to -2.2%.
 - Barriers and rings: split barriers -5 to -23%; lagged barrier LAGB=2 -4.5% (LAGB=1 level); RING4 -5.5 to
   -6.1%; RING4=3 spills; LAG -1.0 to -1.3%.
@@ -108,8 +118,9 @@ RDNA 4 (RX 9070 XT, 9060 XT):
   -0.15 to -7.3%; QG -3.3 to -4.3%; QS slot -2.2 to -2.7%; STFR -1.7%; GA -5%; STEARLY spills.
 - Wave64 before W64K: W64=1 -8 to -11%; W64=2 -1.2%; W64 (128x64) -2.1 to -2.8%; W64K=2 -3.3 to -4.2%; W64P
   -3.4 to -7%.
-- Scheduling: CU mode -2.8 to -4.5%; s_setprio -1.2%; expert scheduling mode -0.3 to -0.5%. Setting SCHED_MODE
-  by hand hung GPUs.
+- Scheduling: CU mode -2.8 to -4.5% (on the wave64 fold -0.3 to -1.8%, and +1.0 to 1.2% with the split and mid-slab
+  barriers, less than the 512x256 block in WGP mode); s_setprio -1.2%; expert scheduling mode -0.3 to -0.5%. Setting
+  SCHED_MODE by hand hung GPUs.
 - Memory hints: non-temporal loads -21%; LDAUXA hints level to -30%; SOFF -0.8 to -1.0%.
 - Other: KORD/KORDP -2.7 to -8% per clock; run-time FOLDQ2 -1.7%; HASHQ -0.8 to -3.5%; k 16384 on the 9060 XT
   -3.5%; FUSE on the 9070 XT level; LDS padding to 48 or 64 KB level.
@@ -166,6 +177,9 @@ RTX 40 (Ada):
 - trl=2 fails one tile in six (a race). brr gives wrong results.
 - No cheaper correct form of the readout, the PRMT or the transcript word exists (worked out on paper).
 - ptxas -O1 -6.5%; -O2 builds byte-identical to the shipped -O3. TMA staging -0.24%.
+- The RTX 30 loop on every card at 95 to 99% of its power limit (22 December): +0.25% on one RTX 4080, -0.22% on an RTX 4070
+  Ti Super, level on two more. It draws 0.8 to 1.3% more watts, so it pays only where they fit. Each card now times it.
+- `CUDA_DISABLE_PERF_BOOST=1` under WSL (22 December): memory stays at 10251 MHz.
 
 RTX 50 (Blackwell):
 
@@ -243,7 +257,32 @@ first.
    default on goal/f-amdasm2 (0ac5bf6f; `PEARL_AMD_M=131072` turns it off). Still to do on 20 Nov: the SRBMiner race,
    a second PC, the 7900 XT and 7800 XT, and the Windows core. Worth trying on RDNA 4's cache too.
 
+7. RX 9070 XT, waves sharing operand lines: done on 22 December. The 512x256 block in the table above has 32 KB of L0
+   fills a CU and slab and got +1.2 to 1.9%. Every wave of a block loading the same lines, a bound no correct layout
+   reaches, is +2.3 to 2.7%.
+
 ## Quantus
 
-The Quantus (QPoW) cores and their notes are on PR #317. They are not in this release: our miner
-reaches about 70% of SRBMiner on NVIDIA.
+Every Quantus core passes all five verify-core checks, but none reaches SRBMiner 3.8.6.
+
+| Platform | Card | Ours | Share of SRBMiner |
+|---|---|---|---|
+| SYCL | Arc A750 | 106.7 MH/s | 92% |
+| AMD | RX 6800 | 112.8 MH/s | 73% |
+| AMD | RX 6600 | 52.0 MH/s | 73% |
+| CUDA | RTX 3080 | about 383 MH/s | about 71% |
+| CUDA | RTX 4090 | 982 to 988 MH/s | about 69% |
+| AMD | RX 9070 XT | 208.7 MH/s | 69% |
+| AMD | RX 7900 XTX | 287 MH/s | 68% |
+| CUDA | RTX 5080 | about 646 MH/s | 61% |
+
+The table above is from before phase 3; earn/tuning/quantus-benchmark.md has the current figures (70 to 86% of
+SRBMiner 3.8.9 on #313's build).
+
+- 20 Nov, nonce layout v2 (core API 2): +2.7% on an RTX 4070 Ti (76.1% of SRBMiner 3.8.9), +2.8% on an RTX 3070
+  (75.4%), +3.6% on an RTX 2060 (73.2%, one pair of legs), live on the pool with verify-core passing. Not yet run on
+  RTX 50, RDNA 2/3/4 or Arc. Branch goal/q-nonce2 (79aa4f8c); held off the release until those are checked.
+- On CUDA the gap is the total work per nonce, not how it is split between pipes. Rewriting that split made us
+  6 to 8% slower. The official quantus-miner kernel is 3% faster than ours on the 5080.
+- On Arc, a 3.5x smaller kernel gave +1.4 to 1.6% at the same instruction count. IGC treats 32-bit inline-asm
+  operands as signed, which verify-core likely wouldn't catch.
