@@ -28,7 +28,7 @@
 # about 400 characters. Nothing here prints environment variables.
 #
 # Environment: BASE_SHA (required), WALLET (required), WORKER (default qrace), POOL (us.quantus.herominers.com:1155),
-# POOL2 (qtc-us.kryptex.network:7049), LEGS, WARM (30), SECS (90), STAGES (default "verify race"), SRB_VER (3.9.5),
+# POOL2 (qtc-us.kryptex.network:7049), LEGS, WARM (30), SECS (90), STAGES (default "verify race"), SRB_VER (4.0.0),
 # SRB_MD5 (that release's own .tar.md5), DEFS (extra nvcc -D flags), QH_CFLAGS (extra AMD flags), SM86, SM89 and
 # CUBIN_TRY (step 3). MOCK=<difficulty>: each leg mines to a local tools/mockpool.js at that share difficulty instead
 # of POOL, and ends with "leg NAME mock valid=.. all=.. in ..s: <MH/s> from shares", the rate the shares prove.
@@ -70,11 +70,11 @@ cuda_cccl/linux-x86_64/cuda_cccl-linux-x86_64-12.8.90-archive.tar.xz|0740e9e01e4
 cuda_nvdisasm/linux-x86_64/cuda_nvdisasm-linux-x86_64-12.8.90-archive.tar.xz|8ac63f4079c47707ec958af3a97ceeb18194e16827a2766058f5872f6c3412ae"
 NODE_TGZ=node-v22.23.2-linux-x64.tar.xz
 NODE_SHA=d60acfe00a2932254bb0ad20e01b0d74397a0875595de719654b214f4b03f307
-# SRBMiner by its release's own .tar.md5. Until 11 Dec: 3.8.9, ced48cbc4ff4a70b7da78835f9aaf0ae.
-SRB_VER=${SRB_VER:-3.9.5}; SRB_MD5=${SRB_MD5:-7ba8e96d371eb6a741fd039b34f68b50}
+# SRBMiner by its release's own .tar.md5. The 11 Dec race: 3.9.5, 7ba8e96d371eb6a741fd039b34f68b50.
+SRB_VER=${SRB_VER:-4.0.0}; SRB_MD5=${SRB_MD5:-c6ea4c9135314159501d870cd6cffecf}
 # PeakMiner's linux-x86_64 binary by the SHA-256 in its release notes; OneZeroMiner publishes none, so GitHub's asset
-# digest. The same pins as earn/tuning/salad/bench.sh's Pearl races.
-PEAK_VER=2.22.5; PEAK_SHA256=f9595e35e54106e715eabf6a34883980b6235193959df89e4cf5fd4c8aaa0951
+# digest. The 11 Dec race: PeakMiner 2.22.5.
+PEAK_VER=2.23.1; PEAK_SHA256=857e6d1fca81d9a416d5bfdbae71f156de4d3f6ef91889b49e1fbee9a555f3c7
 OZM_VER=1.8.7; OZM_SHA256=01b5ebfcba19dbc5ae449af917831accaec8b2de7e26c813ae720fa108585a00
 PEAKD=/opt/peak
 OZMD=/opt/ozm
