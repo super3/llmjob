@@ -81,6 +81,94 @@ card (vectors, exact range, top of range, overflow, and a timed 2^30-nonce run w
 Chedr's cards run with their core capped at 1,400 MHz by their owner, so compare them by "% of
 SRBMiner", not by MH/s.
 
+## Races against PeakMiner 2.23.1 and SRBMiner 4.0.0, 25 Dec
+
+Every RTX 40, RTX 50 and Radeon card Salad has a class for, two PCs a card. Ours is the dev build on #339
+(claude/pip3-fork at f4ed0895), not a release. OneZeroMiner is still 1.8.7.
+
+Ours is behind the best competitor on every PC. The gap is wider than on 11 Dec because the others got faster:
+PeakMiner 2.22.7 and SRBMiner 3.9.6 and 4.0.0 each list Quantus gains in their release notes.
+
+| Series | PCs | % of best | Median | Median on 11 Dec |
+|---|---|---|---|---|
+| RTX 40 | 14 | 89.6% to 91.6% | 90.7% | 92.1% |
+| RTX 50 | 12 | 88.9% to 90.6% | 89.6% | 91.0% |
+| Radeon | 10 | 92.5% to 99.1% | 94.5% | 98.1% |
+
+The RTX 40 median of 11 Dec includes the 4070 Super and 4080 Super, which Salad has no class for, and some Vast PCs.
+
+Two Radeon PCs were in both rounds, so they compare the versions on the same card:
+
+| PC | Ours, 11 Dec | Ours, 25 Dec | SRBMiner 3.9.5, 11 Dec | SRBMiner 4.0.0, 25 Dec |
+|---|---|---|---|---|
+| RX 7900 XTX 91701547 | 417.1 | 423.6 (+1.6%) | 430.0 | 450.3 (+4.7%) |
+| RX 7800 XT 362bd356 | 246.5 | 248.7 (+0.9%) | 251.1 | 268.9 (+7.1%) |
+
+### The 12 Dec RTX 40 kernel on Salad
+
+The reuse pass of 12 Dec measured +4.7% displayed on rig01's 4090 (Windows, 450 W, qcdrv). To see it while mining, two
+Salad PCs raced the build from before it (b269659a, kernel e84ef079) beside today's (kernel 02bae7eb), in the same turns.
+MH/s, both legs:
+
+| PC | Before | Today | Difference | Clock, before and today |
+|---|---|---|---|---|
+| RTX 4090 29dfe67e (360 W) | 1,234, 1,236 | 1,243, 1,240 | +0.5% | 2,350, 2,357 and 2,350, 2,347 MHz |
+| RTX 4070 Ti Super 3edbca59 | 523.1, 504.4 | 517.0, 515.4 | +0.5%, not a result | 2,022, 1,899 and 1,951, 1,937 MHz |
+
+The 4070 Ti Super's own legs differ by 3.7%, so it can't show a gain this small. The 4090's are steady, and it gained
+0.5%, not 4.7%. So these races don't support the estimate that RTX 40 would reach about 96.4% of SRBMiner 3.9.5. We
+don't know why rig01 and Salad differ. This is one 4090, at a lower power limit than rig01's.
+
+How each card was run: as on 11 Dec (see the next section), with `earn/native/quantus/qrace.sh` at f4ed0895, all on
+Salad in org llmjob2. `verify-core.js` passed on every PC in the table. A race is left out if any miner's two legs
+differ by more than 4%. PeakMiner and OneZeroMiner don't mine Quantus on these Radeon cards, so they are 0.0 there.
+
+PCs left out of the table, and why:
+
+- RX 7900 XT 3435e128: SRBMiner read 292 and 369 MH/s in its two legs and fell to 0 in the middle of one, and neither
+  miner got a share accepted.
+- RTX 5060 ea3321a9: `verify-core.js` crashed (exit code 139), so ours was not raced. Python also crashed on this PC
+  while building the kernel, so the PC is the likely cause.
+
+| Card | Host | Machine | Ours #339 (MH/s) | Peak 2.23.1 | SRB 4.0.0 | OneZero 1.8.7 | % of best |
+|---|---|---|---|---|---|---|---|
+| RTX 4090 | Salad (450 W) | eb21f052 | 1,327.2 | 1,461.4 | 1,459.0 | 1,381.9 | 90.8% |
+| RTX 4090 | Salad (360 W) | 29dfe67e | 1,241.5 | 1,365.6 | 1,365.3 | 1,291.6 | 90.9% |
+| RTX 4080 | Salad (320 W) | dff81ba8 | 848.9 | 937.4 | 932.8 | 882.3 | 90.6% |
+| RTX 4080 | Salad (320 W) | bfafe76e | 855.3 | 949.5 | 944.9 | 885.3 | 90.1% |
+| RTX 4070 Ti Super | Salad (285 W) | 73fd5119 | 718.3 | 791.3 | 773.4 | 746.7 | 90.8% |
+| RTX 4070 Ti Super | Salad (285 W) | 3edbca59 | 516.2 | 563.5 | 561.2 | 531.9 | 91.6% |
+| RTX 4070 Ti | Salad (285 W) | 34111262 | 658.2 | 726.0 | 727.1 | 687.9 | 90.5% |
+| RTX 4070 Ti | Salad (285 W) | a8bd5551 | 699.5 | 774.8 | 772.3 | 726.1 | 90.3% |
+| RTX 4070 | Salad (200 W) | 34c31979 | 494.4 | 539.9 | 542.4 | 519.5 | 91.2% |
+| RTX 4070 | Salad (200 W) | aeefbaa8 | 478.7 | 531.1 | 527.2 | 505.3 | 90.1% |
+| RTX 4060 Ti · 16 GB | Salad (165 W) | 16b8ca34 | 388.4 | 426.0 | 425.1 | 402.1 | 91.2% |
+| RTX 4060 Ti · 16 GB | Salad (165 W) | f928e7f7 | 380.6 | 421.6 | 418.1 | 394.5 | 90.3% |
+| RTX 4060 | Salad (115 W) | 2669eaa1 | 267.7 | 289.0 | 293.0 | 268.9 | 91.3% |
+| RTX 4060 | Salad (130 W) | 8213a8dd | 279.4 | 311.9 | 311.3 | 294.4 | 89.6% |
+| RTX 5090 | Salad (518 W) | 5efcc7a9 | 1,661.0 | 1,816.2 | 1,833.7 | 1,711.2 | 90.6% |
+| RTX 5090 | Salad (575 W) | b40e9b8a | 1,813.5 | 1,998.4 | 2,021.7 | 1,885.0 | 89.7% |
+| RTX 5080 | Salad (360 W) | a9b3b5b7 | 963.6 | 1,068.4 | 1,074.5 | 1,007.0 | 89.7% |
+| RTX 5080 | Salad (400 W) | 621fa557 | 989.4 | 1,102.2 | 1,107.0 | 1,031.1 | 89.4% |
+| RTX 5070 Ti | Salad (300 W) | a929641b | 808.5 | 895.8 | 906.7 | 848.3 | 89.2% |
+| RTX 5070 Ti | Salad (330 W) | 48345494 | 809.2 | 904.0 | 910.2 | 853.7 | 88.9% |
+| RTX 5070 | Salad (250 W) | e790ad09 | 544.6 | 602.4 | 608.3 | 569.9 | 89.5% |
+| RTX 5070 | Salad (250 W) | 3146a4b8 | 554.5 | 621.0 | 620.2 | 582.5 | 89.3% |
+| RTX 5060 Ti · 16 GB | Salad (180 W) | 31ce2d77 | 412.3 | 458.7 | 462.8 | 433.8 | 89.1% |
+| RTX 5060 Ti · 16 GB | Salad (180 W) | db0b45c4 | 369.1 | 408.9 | 401.4 | 384.2 | 90.3% |
+| RTX 5060 | Salad (145 W) | 57aba7b9 | 336.4 | 371.3 | 367.4 | 347.8 | 90.6% |
+| RTX 5060 | Salad (145 W) | aa7de460 | 315.3 | 346.6 | 349.1 | 325.5 | 90.3% |
+| RX 9070 XT · 16 GB | Salad | 8dd7fdc8 | 321.8 | 0.0 | 335.9 | 0.0 | 95.8% |
+| RX 9070 XT · 16 GB | Salad | aca847d3 | 311.8 | 0.0 | 330.9 | 0.0 | 94.2% |
+| RX 9060 XT · 16 GB | Salad | 4f033b3b | 179.8 | 0.0 | 190.2 | 0.0 | 94.5% |
+| RX 9060 XT · 16 GB | Salad | 2e94a7b6 | 173.6 | 0.0 | 175.2 | 0.0 | 99.1% |
+| RX 7900 XTX · 24 GB | Salad | c94e8cc4 | 366.3 | 0.0 | 375.9 | 0.0 | 97.4% |
+| RX 7900 XTX · 24 GB | Salad | 91701547 | 423.6 | 0.0 | 450.3 | 0.0 | 94.1% |
+| RX 7900 XT · 20 GB | Salad | b72b3c24 | 362.1 | 0.0 | 374.2 | 0.0 | 96.8% |
+| RX 7900 XT · 20 GB | Salad | 110b4672 | 387.7 | 0.0 | 410.4 | 0.0 | 94.5% |
+| RX 7800 XT · 16 GB | Salad | 362bd356 | 248.7 | 0.0 | 268.9 | 0.0 | 92.5% |
+| RX 7800 XT · 16 GB | Salad | 32880ae3 | 262.1 | 0.0 | 278.9 | 0.0 | 94.0% |
+
 ## Full race on #339, 11 Dec
 
 Every card in the dashboard's Quantus table that we could reach, two PCs a card: ours against PeakMiner 2.22.5,
@@ -796,7 +884,8 @@ twin on the same run.
 | RTX 5060 Ti | 90.6% | 91.9% | +1.53% (+1.38% displayed) / not checked | 0.08% |
 
 If the gains hold across each family, the 11 Dec medians move to about: RTX 20 92.6% (from 91.8%), RTX 30 90.7%
-(89.9%), RTX 40 96.4% (92.1%), RTX 50 92.5% (91.1%). Those are estimates, not a rerun of the table. AMD and Arc
+(89.9%), RTX 40 96.4% (92.1%), RTX 50 92.5% (91.1%). Those are estimates, not a rerun of the table; the 25 Dec races
+on Salad don't bear out the RTX 40 one (see that section). AMD and Arc
 are not touched: RX 7900 XTX 97.4%, RX 9070 XT 98.7%, RX 6600/6800 about 73%.
 
 ## Ceilings: how much room each card has
