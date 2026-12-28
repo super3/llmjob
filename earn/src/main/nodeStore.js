@@ -59,4 +59,4 @@ function getOrCreateNode() {
   return node;
 }
 
-module.exports = { nodePath, loadNode, saveNode, migrateFrom, getOrCreateNode };
+module.exports = { storeDir, nodePath, loadNode, saveNode, migrateFrom, getOrCreateNode };

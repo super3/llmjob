@@ -479,3 +479,63 @@ describe('the rotation fold on RTX 40', () => {
     });
   });
 });
+
+// AMD cards, through the amdgpu driver (main/amdClocks): Linux only.
+describe('planAmdMemClocks', () => {
+  const { planAmdMemClocks, AMD_MINE_MEM_CLOCK_MHZ } = require('../src/shared/memClock');
+  const R9700 = (index) => ({ index, name: 'AMD Radeon AI PRO R9700' });
+  const XT = (index) => ({ index, name: 'AMD Radeon RX 9070 XT' });
+  const plan = (over) => planAmdMemClocks({ cards: [R9700(0)], mining: null, platform: 'linux', env: {}, ...over });
+  const NONE = { byIndex: {}, isDefault: false, dropped: false, reason: null };
+
+  test('an R9700 tries 456 MHz by default, on every card that mines', () => {
+    expect(AMD_MINE_MEM_CLOCK_MHZ).toBe(456);
+    expect(plan()).toEqual({
+      byIndex: { 0: 456 }, trial: [0], isDefault: true, dropped: false, vendor: 'amd',
+      reason: 'trying a memory clock lock of 456 MHz on GPU 0 by default (Radeon AI PRO R9700), kept only if the card mines '
+        + 'faster; --mine-mem-clock 456 locks without a trial, --mine-mem-clock 0 leaves the driver\'s clock',
+    });
+    expect(plan({ cards: [R9700(0), R9700(1)], mining: [1] }).byIndex).toEqual({ 1: 456 });
+  });
+
+  test('no other card is tried by default; auto tries an RX 9070 too', () => {
+    expect(plan({ cards: [XT(0)] })).toEqual(NONE);
+    expect(plan({ cards: [{ index: 0 }] })).toEqual(NONE);
+    expect(plan({ cards: [XT(0)], requestedMhz: 'auto' })).toEqual({
+      byIndex: { 0: 456 }, trial: [0], isDefault: false, dropped: false, vendor: 'amd',
+      reason: '--mine-mem-clock auto: trying a memory clock lock on GPU 0, kept only if the card mines faster',
+    });
+    expect(plan({ cards: [{ index: 0, name: 'AMD Radeon RX 6800' }], requestedMhz: 'auto' })).toEqual({
+      byIndex: {}, isDefault: false, dropped: true,
+      reason: '--mine-mem-clock auto ignored: only a Radeon AI PRO R9700 or RX 9070 has a memory clock lock to try',
+    });
+  });
+
+  test('a number locks any card with no trial, and 0 leaves the driver\'s clock', () => {
+    expect(plan({ cards: [XT(0)], requestedMhz: 772 })).toEqual({
+      byIndex: { 0: 772 }, isDefault: false, dropped: false, vendor: 'amd', reason: '--mine-mem-clock 772 MHz on GPU 0' });
+    expect(plan({ requestedMhz: 772, mining: [4] }).reason).toBe('--mine-mem-clock 772 ignored: no such card mines');
+    expect(plan({ requestedMhz: 0 })).toEqual({ ...NONE, reason: '--mine-mem-clock 0: memory clocks left to the driver' });
+  });
+
+  // An index has to name the same card to HIP and to the driver's files.
+  test('plans nothing where an index could name another card', () => {
+    expect(plan({ cards: [R9700(0), XT(1)] })).toEqual(NONE);
+    expect(plan({ env: { HIP_VISIBLE_DEVICES: '1' } })).toEqual(NONE);
+    expect(plan({ env: { ROCR_VISIBLE_DEVICES: '1' }, requestedMhz: 456 }).reason)
+      .toBe('--mine-mem-clock 456 ignored: HIP_VISIBLE_DEVICES, ROCR_VISIBLE_DEVICES or GPU_DEVICE_ORDINAL renumbers the cards');
+  });
+
+  test('plans nothing off Linux or with no AMD card listed', () => {
+    expect(planAmdMemClocks()).toEqual(NONE);
+    expect(plan({ platform: 'win32', requestedMhz: 456 }).reason)
+      .toBe('--mine-mem-clock 456 ignored: an AMD card\'s memory clock can only be set on Linux');
+    expect(plan({ cards: null, requestedMhz: 'auto' }).reason).toBe('--mine-mem-clock auto ignored: the system lists no AMD card');
+  });
+
+  test('gives way to a co-running LLM', () => {
+    expect(plan({ llmCoRuns: true })).toEqual({
+      ...NONE, reason: 'memory clock left to the driver on GPU 0: the LLM co-runs with the miner and needs full memory bandwidth' });
+    expect(plan({ llmCoRuns: true, requestedMhz: 456 })).toMatchObject({ byIndex: {}, dropped: true });
+  });
+});

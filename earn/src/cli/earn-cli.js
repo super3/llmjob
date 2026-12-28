@@ -70,7 +70,7 @@ const {
   describeSkippedGpus, planMinerGpus, describeAmdPlan,
   describeIntelPlan, intelCount, planMiningCards, llmCards, pickGpu,
 } = require('../shared/gpu');
-const { planClocks, noClocks } = require('../shared/clockPlan');
+const { planClocks, planAmdClocks, noClocks } = require('../shared/clockPlan');
 const { CORE_ROTATION_FOLD_ENV, resolveRotationFold } = require('../shared/rotationFold');
 const { describeAmdDrivers } = require('../shared/amdDriver');
 const format = require('../shared/format');
@@ -1389,8 +1389,9 @@ async function planLlmRun(r, settings, plan, rig, cudaCards) {
   // of the fold -- so a model served from a locked card slows down with the
   // memory clock. A co-running LLM shares the card for the whole run, so that
   // drops the plan, and the miner never has to ask which mode it is in.
-  // Not on an AMD core: the plan is nvidia-smi's, and on a rig with an NVIDIA
-  // card beside the AMD ones it would lock that idle card's memory clock.
+  // An AMD core has a plan of its own (planAmdClocks): this one is nvidia-smi's,
+  // and on a rig with an NVIDIA card beside the AMD ones it would lock that idle
+  // card's memory clock.
   // An AMD core the CLI picked itself (HiveOS passes no --core) mines the AMD
   // plan, which is no NVIDIA card: an empty list says "NVIDIA-only".
   //
@@ -1398,8 +1399,16 @@ async function planLlmRun(r, settings, plan, rig, cudaCards) {
   // planned beside it and by the same rules: NVIDIA cards only, so never on an
   // AMD core, and never while an LLM co-runs.
   // An Intel core is the same on both counts: none of its cards is nvidia-smi's.
-  if (r.miner && (wantsAmdCore() || wantsIntelCore())) {
+  if (r.miner && wantsIntelCore()) {
     Object.assign(settings, noClocks());
+  } else if (r.miner && (wantsAmdCore() || amdGpus.length || (rig.amdListed && rig.amdListed.length && !cudaCards.length))) {
+    const chosen = (amdGpus.length ? amdGpus : settings.gpus).map((g) => g.index);
+    const clocks = planAmdClocks({
+      memMhz: settings.mineMemClockMhz, offset: settings.mineCoreOffset, cards: probe.detectAmdGpus(),
+      mining: chosen.length ? chosen : null, llmCoRuns: !!plan.llm, platform: process.platform, env: process.env,
+    });
+    Object.assign(settings, clocks.start);
+    for (const l of clocks.lines) logAt(l.level, l.line);
   } else if (r.miner) {
     // On the rotation fold an RTX 40 card also tries a memory clock lock by
     // default (shared/memClock). The cards that have to earn their lock: each
