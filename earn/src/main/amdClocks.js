@@ -71,7 +71,7 @@ function createAmdClocks({
   };
   // The note of a lock: { mhz, pid, start, boot }. A process id is used again
   // after a while, so its start time goes with it.
-  const noteOf = (index) => path.join(dir(), 'amd-clock-' + busIds()[index].replace(/[:.]/g, '-') + '.json');
+  const noteOf = (index) => path.posix.join(dir(), 'amd-clock-' + busIds()[index].replace(/[:.]/g, '-') + '.json');
   const startOf = (id) => {
     try {
       return String(fsx.readFileSync('/proc/' + id + '/stat', 'utf8')).split(') ').pop().split(' ')[19];
