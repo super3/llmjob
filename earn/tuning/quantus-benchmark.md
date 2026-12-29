@@ -169,6 +169,22 @@ PCs left out of the table, and why:
 | RX 7800 XT · 16 GB | Salad | 362bd356 | 248.7 | 0.0 | 268.9 | 0.0 | 92.5% |
 | RX 7800 XT · 16 GB | Salad | 32880ae3 | 262.1 | 0.0 | 278.9 | 0.0 | 94.0% |
 
+### Radeon AI PRO R9700, 28 Dec
+
+The first Quantus figures for this card. It is the owner's own machine (gfx1201, 300 W limit, native Linux), not a Salad
+PC, so it is not in the table above. One card.
+
+| Miner | Leg 1 (MH/s) | Leg 2 | Mean | % of best | Clock | Shares, accepted/rejected |
+|---|---|---|---|---|---|---|
+| SRBMiner 4.0.0 | 345.30 | 345.32 | 345.31 | 100.0% | 2970 MHz | 8/0 |
+| **Ours #339** | 325.63 | 326.01 | **325.82** | **94.4%** | 3009-3013 MHz | 8/0 |
+| WildRig 1.0.16 | 320.92 | 320.65 | 320.78 | 92.9% | 2906 MHz | 7/0 |
+| KRig 1.8.2 | 312.34 | 312.16 | 312.25 | 90.4% | 3030 MHz | 7/0 |
+
+`qrace.sh`'s timing (30 s unmeasured, then 90 s of the displayed rate every 10 s), in the order ours, SRBMiner, WildRig,
+KRig, then back again, all on HeroMiners at 299 to 300 W. Ours is CI's core from 6a05eb60 with default settings, and
+`verify-core.js` passed first. The driver chose the memory clock for every miner: 96 to 136 MHz on Quantus.
+
 ## Full race on #339, 11 Dec
 
 Every card in the dashboard's Quantus table that we could reach, two PCs a card: ours against PeakMiner 2.22.5,
