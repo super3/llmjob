@@ -26,6 +26,7 @@ const { downloadModelFile } = require('./modelDownload');
 const { modelDirs, ownModelDir } = require('./modelDirs');
 const { findFreePort } = require('./probe');
 const { resetMemoryClock } = require('./gpuClocks');
+const { createAmdClocks } = require('./amdClocks');
 
 // What fetches llama-server, the model and its projector into `dir`, each only
 // when it is missing. ensureServer also puts the execute bit back on a cached
@@ -68,7 +69,12 @@ function makeLlmFleet(opts) {
     basePort: LLM.port,
     makeManager: () => new LlmManager({ spawn, startAttempts: LLM.startAttempts, retryDelayMs: LLM.startRetryMs, findFreePort }),
     findFreePort,
-    releaseMemClock: (index) => resetMemoryClock(index),
+    // The index is nvidia-smi's. On an AMD rig that call fails, and every lock a
+    // killed miner left on an AMD card comes off instead, whatever its index.
+    releaseMemClock: (index) => {
+      createAmdClocks().releaseLeftLocks();
+      return resetMemoryClock(index);
+    },
   }, opts));
 }
 

@@ -37,7 +37,7 @@ module.exports = {
     // The memory clock lock (the Blackwell default, or --mine-mem-clock).
     // Releasing the lock is what keeps a served LLM off a card with its memory
     // clock cut, so it is held to the gate like the miner is.
-    'src/main/gpuClocks.js',
+    'src/main/gpuClocks.js', 'src/main/amdClocks.js',
     // The core clock offset calls (--mine-core-offset auto). They run a card
     // above the clock its maker set, so what they answer when the addon has no
     // such calls, refuses or throws is held to the gate too.

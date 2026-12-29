@@ -21,7 +21,7 @@
 // A request refused because the LLM co-runs is a warning; any other plan line
 // is info.
 
-const { planMemClocks } = require('./memClock');
+const { planMemClocks, planAmdMemClocks } = require('./memClock');
 const { planCoreOffsets } = require('./coreOffset');
 
 function planClocks({
@@ -53,4 +53,24 @@ function noClocks() {
   return { mineMemClockByIndex: {}, mineMemClockDefault: false, mineMemClockTrial: [], mineCoreOffsetTrial: [] };
 }
 
-module.exports = { planClocks, noClocks };
+// planClocks for an AMD rig: a memory clock plan (shared/memClock
+// planAmdMemClocks takes the same fields), and no core clock offset, which the
+// AMD core has no call for: one asked for is answered as on any rig with no
+// NVIDIA card. A plan with cards also carries mineMemClockVendor,
+// which tells PearlMiner whose clocks they are.
+function planAmdClocks({ memMhz, offset, cards, mining, llmCoRuns, platform, env }) {
+  const plan = planAmdMemClocks({ requestedMhz: memMhz, cards, mining, llmCoRuns, platform, env });
+  const lines = plan.reason ? [{ level: plan.dropped ? 'warn' : 'info', line: plan.reason }] : [];
+  const offsets = planCoreOffsets({ requested: offset, cards: [], gpus: [], llmCoRuns });
+  if (offsets.reason) lines.push({ level: 'info', line: offsets.reason });
+  return {
+    start: Object.assign(noClocks(), {
+      mineMemClockByIndex: plan.byIndex,
+      mineMemClockDefault: plan.isDefault,
+      mineMemClockTrial: plan.trial || [],
+    }, plan.vendor ? { mineMemClockVendor: plan.vendor } : {}),
+    lines,
+  };
+}
+
+module.exports = { planClocks, planAmdClocks, noClocks };

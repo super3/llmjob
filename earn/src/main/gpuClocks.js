@@ -80,4 +80,9 @@ function resetMemoryClock(index, deps) {
   return nvidiaSmi(['-i', String(index), '-rmc'], deps);
 }
 
-module.exports = { lockMemoryClock, resetMemoryClock, TIMEOUT_MS };
+// What a failed call's log line says it needs, and how to release by hand
+// (main/amdClocks has its own).
+const rights = 'root or administrator rights for nvidia-smi';
+const resetByHand = (index) => 'sudo nvidia-smi -i ' + index + ' -rmc';
+
+module.exports = { lockMemoryClock, resetMemoryClock, rights, resetByHand, TIMEOUT_MS, currentUid, reason };

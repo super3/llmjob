@@ -44,6 +44,7 @@
 #                   build a tuning variant (pearl_amd_fold.h lists the knobs). Refused with
 #                   PEARL_AMD_READOUT_DROP, PEARL_AMD_ABLATE or PEARL_AMD_STAMP in winlib, and in
 #                   gpu under CI: they are timing-only.
+#   PEARL_AMD_REGBANK  0 leaves the RDNA 4 fold's registers as the compiler numbered them (regbank.js). gpu.
 #
 # The portable kernels are pearl_kernel.cu's own: this script copies that file up to the
 # start of the CUDA folds into build/gen/pearl_kernel_portable.cu, and stops if the line it
@@ -218,6 +219,10 @@ hipc() {
   for a in $archs; do
     $cc -x hip --offload-arch="$a" --rocm-path="$rocm" "$@" $(arch_flags "$a") --cuda-device-only --no-gpu-bundle-output \
       -c "$src" -o "$d/$a.co"
+    # The wave64 fold's registers, renumbered so its operands come from different banks (regbank.js says why).
+    if [ -n "$(arch_flags "$a")" ] && [ "${PEARL_AMD_REGBANK:-1}" != 0 ]; then
+      node "$HERE/regbank.js" "$d/$a.co" "$a" "$(dirname "$cc")"
+    fi
     tg="$tg,hipv4-amdgcn-amd-amdhsa--$a"; ins="$ins -input=$d/$a.co"
   done
   "$(dirname "$cc")/clang-offload-bundler" -type=o -bundle-align=4096 -targets="$tg" $ins -output="$d/fat.hipfb"

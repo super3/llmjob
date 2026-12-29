@@ -18,7 +18,7 @@ best" between them, not TH/s. The old file with every run's notes:
 | RTX 40-series | 98.1–99.5%, median 98.6%, 0 of 9 above 100% (21 Nov, published v0.7.8; PeakMiner 2.20.9, SRBMiner 3.8.9, OneZeroMiner 1.8.6; whole-run means, one PC a card) | 9 rows new, one per card, each in place of an older row; lowest RTX 4060 Ti at 98.1% |
 | RTX 50-series | 98.5–99.8%, median 99.3%, 0 of 12 above 100% (15 Nov, next/after-v0.7.2 at 1975683d; PeakMiner 2.20.9, SRBMiner 3.8.8, OneZeroMiner 1.8.6; whole-run means) | 12 of 12 rows new; lowest RTX 5090 at 98.5% |
 | GTX 16-series | 96–104% (17 Oct, v0.6.0) | 0.7–1.3 TH/s; not worth mining |
-| AMD Radeon | 94.0–120.7%, median 95.9% (15 Nov: Salad rows at 1975683d against SRBMiner 3.8.8, whole-run means; RDNA 2 on Chedr's lent HiveOS rig, rerun 26 Nov with published v0.7.8 against SRBMiner 3.9.0, 1400 MHz cap) | Salad RDNA 3 and 4 rows RX 9070 XT 95.5%, RX 9070 XT 94.0%, RX 9060 XT 94.2%, RX 9060 XT 96.3%, RX 7900 XTX 95.2%, RX 7900 XTX 94.9%, RX 7900 XT 95.9%, RX 7900 XT 94.3%, RX 7800 XT 108.0%, RX 7800 XT 98.6%; RX 6800 120.7% and two RX 6600s 120.6% and 120.5% against 3.9.0 |
+| AMD Radeon | 94.0–120.7%, median 95.9% (15 Nov: Salad rows at 1975683d against SRBMiner 3.8.8, whole-run means; RDNA 2 on Chedr's lent HiveOS rig, rerun 26 Nov with published v0.7.8 against SRBMiner 3.9.0, 1400 MHz cap) | Salad RDNA 3 and 4 rows RX 9070 XT 95.5%, RX 9070 XT 94.0%, RX 9060 XT 94.2%, RX 9060 XT 96.3%, RX 7900 XTX 95.2%, RX 7900 XTX 94.9%, RX 7900 XT 95.9%, RX 7900 XT 94.3%, RX 7800 XT 108.0%, RX 7800 XT 98.6%; RX 6800 120.7% and two RX 6600s 120.6% and 120.5% against 3.9.0. Not Salad: Radeon AI PRO R9700 100.1% of SRBMiner 4.0.0's best run (28 Dec, unreleased branch) |
 | Intel Arc | Not Salad: one rented rig of six Arc A750s. 124% against IAminer 1.0.0 on one card, 128% on six (10 Nov, PR #290's SYCL core, in no release). With the fragment fold of 11 Nov (branch `goal/arc-kernel`, not on the PR): 470% of IAminer's 10 Nov figure on a cool card, 423 to 449% on six | 16.9 TH/s a card on the PR; 64 on a cool card with the fragment fold and 55 to 58 a card with six running hot, at the card's 190 W limit; the matrix engines alone do 113 T-MAC/s; 10.2 on HiveOS's own 2024 driver (first fold). SRBMiner and WildRig mine nothing on Arc; the pool rejected both shares IAminer found |
 
 ## The official table, 15 November (next/after-v0.7.2 at 1975683d; PeakMiner 2.20.9, SRBMiner 3.8.8, OneZeroMiner 1.8.6)
@@ -1334,6 +1334,73 @@ never run in the miner.
 | RTX 5060 Ti | Salad (180 W, 16 GB) | 81cce3b7 | 100.6 | 100.5 | 100.3 | 99.2 | 100.1% | new |
 | RTX 5060 | Salad (145 W) | e4f17758 | 83.6 | 83.5 | 83.6 | 82.5 | 100.0% | new |
 | RTX 5060 | Salad (145 W) | 6f073405 | 80.4 | 81.8 | 81.2 | 83.0 | 96.9% | new |
+
+## Radeon AI PRO R9700: register banks and a memory clock lock (28 December, branch perf/r9700-pearl)
+
+The first figures here for this card: gfx1201 as in the RX 9070 XT, 32 GB, 300 W limit, native Linux, ROCm 7.2.4. It
+is the owner's own machine, so its clocks and hardware counters can be read and set. The aim was SRBMiner 4.0.0's rate.
+
+**The 5-minute benchmark** (the table's method: 300 s a turn, a sample every 15 s, the mean of the displayed rate from
+the start, before fees; in this order, on Kryptex, through the app's CLI with its default settings):
+
+| Turn | Whole run | From 60 s on |
+|---|---|---|
+| SRBMiner 4.0.0 | 141.55 | 143.31 |
+| **Ours, this branch** | **142.83** | 142.78 |
+| **Ours, this branch** | **142.87** | 142.82 |
+| SRBMiner 4.0.0 | 140.68 | 143.40 |
+
+- On 26 December the same method read SRBMiner 142.74 and v0.7.9 138.27. So this branch is **100.1% of SRBMiner's
+  best run**, from 96.9%, and 101.2% of its two runs beside it.
+- **Once both are up to speed SRBMiner still leads by 0.4%.** Its first two samples are low (105-118, then 127-133)
+  while it starts; ours are not.
+- Shares: ours 14 accepted, none rejected, over the trial and both turns.
+
+**What shipped,** `hashrate.js`, 14 s after 6 s, 3 rounds in alternating order:
+
+| Build | TH/s | Against main | Clock | TH/s a GHz |
+|---|---|---|---|---|
+| main (0ea33a16) | 138.26 | | 2349 MHz | 58.85 |
+| its twin | 138.15 | -0.08% | 2348 MHz | 58.85 |
+| registers renumbered | 140.22 | **+1.42%** | 2338 MHz | 59.96 |
+| main, memory at 456 MHz | 140.47 | +1.60% | 2391 MHz | 58.7 |
+| **both** | 142.62 | **+3.16%** | 2382 MHz | 59.8 |
+
+Ahead in every round. Fold check PASS, verify-hits 400 of 400. The app's own trial, with the new registers, read 142.8
+locked against 140.5 (+1.7%) and kept the lock.
+
+**Register banks.** One WMMA timed alone (wave64, 8 waves a WGP, `SHADER_CYCLES`): 12.26 clocks when A' and B' are in
+different pairs of VGPR banks (number mod 4: 0-1 and 2-3), 12.32 to 12.45 in the same pair. The sum's bank matters only
+in the second case. One wave alone reads 8.07 whatever the banks. The compiler had put 832 of the fold's 1024 WMMAs in
+one bank and 96 more in one pair. Renumbering the registers of the built kernel, with nothing else changed:
+
+| Numbering | Same-pair WMMAs | Other same-bank sources | Against main |
+|---|---|---|---|
+| the compiler's | 928 | 427 | |
+| A' and B' moved apart, all else in its bank | 96 | 427 | +0.49% |
+| A' and B' apart, the rest shuffled blindly | 96 | more XOR3 conflicts (200 of 248, from 124) | -0.13% |
+| both counts searched down (`native/amd/regbank.js`) | 96 | 208-212 | +1.24 to +1.45% (5 seeds and weights) |
+
+RDNA 4's other chip (gfx1200) gets the same pass and the same counts, but no card of it has run it.
+
+**The memory clock** (`pp_dpm_mclk`; the driver runs 1124-1258 MHz under the miner), one round each against the
+driver's clock: 875 MHz +1.1%, 456 MHz +1.7%, 96 MHz about -13%. 772 MHz read 1.2% below 456. With 456, also holding
+the fabric or SoC clock lost 0.7% at the middle step and 1.4% at the lowest. **SRBMiner gains from the same lock,**
+which it doesn't set itself: its API read 143.5-144.5 TH/s at the driver's clock and 144.4-145.1 at 456 MHz, in 30 s
+turns. With both miners locked it is about 1 to 2% ahead of us.
+
+**What didn't help** (mostly single rounds of 12-15 s, so within about 0.3%):
+
+| Tried | Result |
+|---|---|
+| Small matrix in strips, as on RDNA 3: m 16,384 / 8192 / 4096 | -0.5% / -0.8% / level; +0.2% at m 4096 with the lock (2 rounds) |
+| CU mode (`-mcumode`), W64K fold | 2% more clock, 2.9% less work a clock: -0.9%; level with banks renumbered |
+| CU mode, 128x256 blocks | level; with banks renumbered the same +1.35% as the default block |
+| A slab barrier split in two, or B' refilled tile by tile (CU mode) | -2.2 to -14% |
+| Each sum's four k-steps in a row (`ORD=2`), banks renumbered | -0.2% with C4=1, though WMMAs alone gain 1.3% at 300 W; spills with C4=2 |
+| Walk supertiles 16x8, 8x16, 4x16, 16x4 | -0.1 to -0.3% |
+| WMMA operands as unsigned | -0.15% |
+| `COMPUTE` power profile | -0.3% |
 
 ## RTX 20-series
 
