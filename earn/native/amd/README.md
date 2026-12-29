@@ -284,8 +284,8 @@ order and size. It first checks that the disassembly assembles back to the origi
 build. Radeon AI PRO R9700, `hashrate.js`, 3 rounds: +1.42%, the twin -0.07%, verify-hits 400 of 400.
 `PEARL_AMD_REGBANK=0` in the environment of the build leaves the compiler's numbers. The gfx1200 code gets the same
 pass but has not been timed. The Windows core and the other targets don't have it.
-These counts and timings are from the 256x256 block. The 512x256 block above gets the same pass, but the two have not
-been timed together.
+These counts and timings are from the 256x256 block. The 512x256 block above gets the same pass. With both, the R9700 is
+0.6 to 0.8% faster than v0.7.10, which has only the renumbering (28 December, verify-hits 400 of 400).
 
 **On gfx1101, the two pipeline slots fold on two queues** (`PEARL_AMD_FOLDQ2`, host, 15 November). A fold launch
 ends with a tail of partly used CUs and a gap before the next launch, 2.3-2.8% of a launch on an RX 7900 XTX from

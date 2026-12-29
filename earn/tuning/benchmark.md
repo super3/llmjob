@@ -1713,6 +1713,18 @@ turns. With both miners locked it is about 1 to 2% ahead of us.
 | WMMA operands as unsigned | -0.15% |
 | `COMPUTE` power profile | -0.3% |
 
+**With #339's 512x256 block** (28 December, #339's CI core from 6a05eb60 against the released v0.7.10 core, both with
+the registers renumbered). `hashrate.js`, 14 s after 6 s, 3 rounds in alternating order, 299 to 300 W:
+
+| Memory clock | v0.7.10 | #339 | Change |
+|---|---|---|---|
+| 456 MHz | 142.60 TH/s, 2382 MHz | 143.50 TH/s, 2418 MHz | **+0.63%** |
+| the driver's | 140.20 TH/s, 2337 MHz | 141.26 TH/s, 2376 MHz | **+0.76%** |
+
+Ahead in every round, verify-hits 400 of 400. All of it is clock: about 1.6% more MHz for 0.9% less work a clock. On
+this block the renumbering takes the same-pair WMMAs from 704 to 64 and the other same-bank sources from 426 to 230;
+what it adds there was not timed on its own. Pool shares and the 5-minute benchmark have not been run with this core.
+
 ## RTX 20-series
 
 Vast, 10–11 October.
