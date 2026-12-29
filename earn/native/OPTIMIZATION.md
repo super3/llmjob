@@ -79,6 +79,8 @@ kernel win in this round, but RTX 40 later got a choice between two loops. Every
 | RDNA 4 | DirectToVgprB on gfx1200 | +0.4 to 0.5% | 6a6089f6 |
 | RDNA 4 | Serpentine order, fill 63, batch 128 on gfx1200 | +0.1 to 0.55% each | 6ccb0440, e3b1501e, 7c283621 |
 | RDNA 4 | Per-PC k trial at mining start | picks the faster size per PC | e896f813 |
+| RDNA 4 | Registers renumbered so a WMMA's A' and B' are in different bank pairs (`regbank.js`) | +1.4% (R9700) | perf/r9700-pearl |
+| RDNA 4 | Memory held at 456 MHz while mining, kept if a trial says it's faster | +1.6% (R9700, Linux) | perf/r9700-pearl |
 | RTX 50 | 5090 fold file (96x512 block, w8g=4), then trl=1 cq=0 | +1.5%, then +1.4 to 1.6%; 5090 at 100.1 to 100.4% | cd35909e, c580e560 |
 | RTX 50 | Both fold files timed at start-up (600 s trial) | the best file per card | 881bbfb4, ef136b4a |
 | RTX 40 | Both fold loops timed on the card, the faster kept (22 December) | +0.3% on a 4070 Ti, no loss where it doesn't pay | #339 |
@@ -118,9 +120,9 @@ RDNA 4 (RX 9070 XT, 9060 XT):
   -0.15 to -7.3%; QG -3.3 to -4.3%; QS slot -2.2 to -2.7%; STFR -1.7%; GA -5%; STEARLY spills.
 - Wave64 before W64K: W64=1 -8 to -11%; W64=2 -1.2%; W64 (128x64) -2.1 to -2.8%; W64K=2 -3.3 to -4.2%; W64P
   -3.4 to -7%.
-- Scheduling: CU mode -2.8 to -4.5% (on the wave64 fold -0.3 to -1.8%, and +1.0 to 1.2% with the split and mid-slab
-  barriers, less than the 512x256 block in WGP mode); s_setprio -1.2%; expert scheduling mode -0.3 to -0.5%. Setting
-  SCHED_MODE by hand hung GPUs.
+- Scheduling: CU mode -2.8 to -4.5% (on the wave64 fold -0.3 to -1.8%: on an R9700, 2% more clock for 2.9% less work a
+  clock; and +1.0 to 1.2% with the split and mid-slab barriers, less than the 512x256 block in WGP mode); s_setprio
+  -1.2%; expert scheduling mode -0.3 to -0.5%. Setting SCHED_MODE by hand hung GPUs.
 - Memory hints: non-temporal loads -21%; LDAUXA hints level to -30%; SOFF -0.8 to -1.0%.
 - Other: KORD/KORDP -2.7 to -8% per clock; run-time FOLDQ2 -1.7%; HASHQ -0.8 to -3.5%; k 16384 on the 9060 XT
   -3.5%; FUSE on the 9070 XT level; LDS padding to 48 or 64 KB level.
@@ -255,9 +257,12 @@ first.
 6. RDNA 3, a small matrix kept in the Infinity Cache (m 16,384 in 8 strips): +3.0 to +3.6% on the RX 7900 XTX
    (table PC 5ae23c47), all of it clock (2,810 against 2,698 MHz), verify-hits 400/400. Built as the gfx1100/gfx1101
    default on goal/f-amdasm2 (0ac5bf6f; `PEARL_AMD_M=131072` turns it off). Still to do on 20 Nov: the SRBMiner race,
-   a second PC, the 7900 XT and 7800 XT, and the Windows core. Worth trying on RDNA 4's cache too.
+   a second PC, the 7900 XT and 7800 XT, and the Windows core. On RDNA 4 it is level (R9700, 28 Dec: m 4096 to
+   16,384, -0.8 to +0.1%; +0.2% with the memory clock locked).
+7. Register banks on the other cards. `regbank.js` runs only on RDNA 4's wave64 fold. RDNA 3's WMMA fold and RDNA 2's
+   dot4 fold have never been counted for bank conflicts.
 
-7. RX 9070 XT, waves sharing operand lines: done on 22 December. The 512x256 block in the table above has 32 KB of L0
+8. RX 9070 XT, waves sharing operand lines: done on 22 December. The 512x256 block in the table above has 32 KB of L0
    fills a CU and slab and got +1.2 to 1.9%. Every wave of a block loading the same lines, a bound no correct layout
    reaches, is +2.3 to 2.7%.
 

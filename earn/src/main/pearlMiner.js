@@ -14,6 +14,7 @@ const { checkHit } = require('../shared/miner/checkHit');
 const { gzipSizes } = require('../shared/miner/plainProof');
 const { combinePayoutAddress, isValidMdlAddress, normalizeAddress } = require('../shared/address');
 const gpuClocks = require('./gpuClocks');
+const { createAmdClocks } = require('./amdClocks');
 const gpuClockOffset = require('./gpuClockOffset');
 const memClockTrial = require('../shared/memClockTrial');
 const coreOffsetTrial = require('../shared/coreOffsetTrial');
@@ -292,7 +293,7 @@ function reportTo(arch) {
 
 class PearlMiner extends EventEmitter {
   constructor({
-    connect, createCore, reconnectMs, restartMs, clocks, offsets, agent, now, memClockStore, kStore, env, relaunch,
+    connect, createCore, reconnectMs, restartMs, clocks, amdClocks, offsets, agent, now, memClockStore, kStore, env, relaunch,
     platform,
   } = {}) {
     super();
@@ -306,6 +307,7 @@ class PearlMiner extends EventEmitter {
     this.reconnectMs = reconnectMs == null ? RECONNECT_MS : reconnectMs;
     this.restartMs = restartMs == null ? RESTART_MS : restartMs;
     this.clocks = clocks || gpuClocks;      // { lockMemoryClock, resetMemoryClock }
+    this.amdClocks = amdClocks || createAmdClocks();   // the same for an AMD rig, and { rights, resetByHand }
     // { readCoreOffset, setCoreOffset }: the core clock offset calls of the addon
     // the cores come from, which main/pearlCore hangs on the createCore it
     // returns. A createCore without them is one whose core has no such calls.
@@ -1083,6 +1085,21 @@ class PearlMiner extends EventEmitter {
     this._giveJob(entry);
   }
 
+  // Whose clocks this run's plan sets: nvidia-smi's, or the amdgpu driver's when
+  // the shell planned for an AMD rig (shared/clockPlan planAmdClocks).
+  _amdClocksOn() {
+    return !!this.settings && this.settings.mineMemClockVendor === 'amd';
+  }
+
+  _clocks() {
+    return this._amdClocksOn() ? this.amdClocks : this.clocks;
+  }
+
+  // What their failures say: { rights, resetByHand }.
+  _clockText() {
+    return this._amdClocksOn() ? this.amdClocks : gpuClocks;
+  }
+
   // Start one card's memory clock trial (shared/memClockTrial has the method
   // and the reasons). The card mines throughout; only its memory clock changes.
   //
@@ -1103,13 +1120,13 @@ class PearlMiner extends EventEmitter {
   // nobody asked for (see _lockMemClock). The lines themselves are the same:
   // the shell's plan line has already said the trial is the default's.
   _startMemClockTrial(index, mhz, byDefault) {
-    const reset = this.clocks.resetMemoryClock(index);
+    const reset = this._clocks().resetMemoryClock(index);
     if (!reset.ok) {
       this._endMemClockTrial(index);
       this.emit('log', {
         level: byDefault ? 'info' : 'warn',
         line: 'memory clock trial not run on GPU ' + index + ' (' + reset.error + '): setting the memory clock '
-          + 'needs root or administrator rights for nvidia-smi. Mining continues at the default memory clock.',
+          + 'needs ' + this._clockText().rights + '. Mining continues at the default memory clock.',
       });
       return;
     }
@@ -1168,7 +1185,7 @@ class PearlMiner extends EventEmitter {
       if (!this._resetMemClock(index, true)) this._endMemClockTrial(index);
       return;
     }
-    const r = this.clocks.lockMemoryClock(index, t.mhz);
+    const r = this._clocks().lockMemoryClock(index, t.mhz);
     if (r.ok) {
       this.memClockLocked.add(index);
       return;
@@ -1182,7 +1199,7 @@ class PearlMiner extends EventEmitter {
     this.emit('log', {
       level: t.byDefault ? 'info' : 'warn',
       line: 'memory clock trial ended on GPU ' + index + ' (' + r.error + '): setting the memory clock needs '
-        + 'root or administrator rights for nvidia-smi. Mining continues at the default memory clock.',
+        + this._clockText().rights + '. Mining continues at the default memory clock.',
     });
   }
 
@@ -1243,13 +1260,13 @@ class PearlMiner extends EventEmitter {
       this._lockMemClock(index, mhz, byDefault);
       return true;
     }
-    const reset = this.clocks.resetMemoryClock(index);
+    const reset = this._clocks().resetMemoryClock(index);
     if (!reset.ok) {
       this.emit('log', {
         level: byDefault ? 'info' : 'warn',
         line: 'could not hand the memory clock on GPU ' + index + ' back to the driver (' + reset.error + '): if an '
-          + 'earlier run left it locked, it still is. Setting the memory clock needs root or administrator rights '
-          + 'for nvidia-smi.',
+          + 'earlier run left it locked, it still is. Setting the memory clock needs ' + this._clockText().rights
+          + '.',
       });
     }
     return true;
@@ -1281,7 +1298,7 @@ class PearlMiner extends EventEmitter {
       });
       return;
     }
-    const r = this.clocks.lockMemoryClock(index, mhz);
+    const r = this._clocks().lockMemoryClock(index, mhz);
     if (r.ok) {
       this.memClockLocked.add(index);
       this.emit('log', {
@@ -1294,14 +1311,15 @@ class PearlMiner extends EventEmitter {
       this.emit('log', {
         level: 'info',
         line: 'memory clock left at the driver\'s default on GPU ' + index + ' (' + r.error
-          + '): the RTX 5090 lock needs root or administrator rights for nvidia-smi',
+          + '): the ' + (this._amdClocksOn() ? 'memory clock' : 'RTX 5090') + ' lock needs ' + this._clockText().rights,
       });
       return;
     }
     this.emit('log', {
       level: 'warn',
-      line: 'could not lock the memory clock on GPU ' + index + ' (' + r.error + '): it needs root, '
-        + 'or a sudoers NOPASSWD rule for nvidia-smi. Mining continues at the default memory clock.',
+      line: 'could not lock the memory clock on GPU ' + index + ' (' + r.error + '): it needs '
+        + (this._amdClocksOn() ? this._clockText().rights : 'root, or a sudoers NOPASSWD rule for nvidia-smi')
+        + '. Mining continues at the default memory clock.',
     });
   }
 
@@ -1351,7 +1369,7 @@ class PearlMiner extends EventEmitter {
   // it found at the end.
   _resetMemClock(index, quiet) {
     if (!this.memClockLocked.delete(index)) return true;
-    const r = this.clocks.resetMemoryClock(index);
+    const r = this._clocks().resetMemoryClock(index);
     if (r.ok) {
       if (!quiet) this.emit('log', { level: 'info', line: 'memory clock released on GPU ' + index });
       return true;
@@ -1359,7 +1377,7 @@ class PearlMiner extends EventEmitter {
     this.emit('log', {
       level: 'error',
       line: 'could not release the memory clock on GPU ' + index + ' (' + r.error + '). '
-        + 'An LLM on it will decode slowly until you run: sudo nvidia-smi -i ' + index + ' -rmc',
+        + 'An LLM on it will decode slowly until you run: ' + this._clockText().resetByHand(index),
     });
     return false;
   }

@@ -4,6 +4,7 @@
 // falls back to it, so it is mocked for the whole file: a test that forgets to
 // inject a fake must still never change a real card's clocks.
 jest.mock('../src/main/gpuClocks', () => ({
+  ...jest.requireActual('../src/main/gpuClocks'),
   lockMemoryClock: jest.fn(() => ({ ok: true, error: null })),
   resetMemoryClock: jest.fn(() => ({ ok: true, error: null })),
 }));
@@ -3472,7 +3473,7 @@ describe('PearlMiner — the memory clock trial', () => {
       return c;
     });
     const m = new PearlMiner({
-      connect: () => makeSocket(), createCore, reconnectMs: 0, clocks, now: () => t.now,
+      connect: () => makeSocket(), createCore, reconnectMs: 0, clocks, amdClocks: over.amdClocks, now: () => t.now,
       memClockStore: over.store, env: over.env || {},
     });
     const logs = [];
@@ -3495,6 +3496,43 @@ describe('PearlMiner — the memory clock trial', () => {
     core.emit('hashrate', th);
   }
   const trial = (b, core, rates) => rates.forEach((th) => turn(b, core, th));
+
+  // An AMD rig's plan (shared/clockPlan planAmdClocks) names its vendor: the
+  // same trial, through the amdgpu driver, and nothing goes to nvidia-smi.
+  describe('on an AMD rig', () => {
+    const AMD = { ...AUTO, mineMemClockByIndex: { 0: 456 }, mineMemClockDefault: true, mineMemClockVendor: 'amd' };
+    const driver = (over = {}) => ({
+      lockMemoryClock: jest.fn(() => over.lock || { ok: true, error: null }),
+      resetMemoryClock: jest.fn(() => over.reset || { ok: true, error: null }),
+      rights: 'root, or a rule for tee', resetByHand: (i) => 'echo auto > card' + i,
+    });
+
+    test('the trial and the lock it keeps go through amdClocks', () => {
+      const amdClocks = driver();
+      const b = rig({ amdClocks });
+      b.m.start(AMD);
+      trial(b, b.made[0], [140, 142.8, 140, 142.8]);
+      expect(amdClocks.lockMemoryClock).toHaveBeenCalledWith(0, 456);
+      expect(b.clockLines().pop()).toBe('memory clock kept at 456 MHz on GPU 0 while mining: 142.8 TH/s locked against 140.0 (+2.0%)');
+      amdClocks.resetMemoryClock.mockReturnValue({ ok: false, error: 'gone' });
+      b.m.stop();
+      expect(b.clockLines().pop()).toContain('until you run: echo auto > card0');
+      expect(b.calls).toEqual([['stopped']]);
+    });
+
+    test('a failure says what the driver\'s files need', () => {
+      const b = rig({ amdClocks: driver({ reset: NO_RIGHTS }) });
+      b.m.start(AMD);
+      expect(b.clockLines().pop()).toContain('setting the memory clock needs root, or a rule for tee. Mining continues');
+      b.m.stop();
+      for (const [byDefault, line] of [[true, 'the memory clock lock needs root, or a rule for tee'], [false, 'it needs root, or a rule for tee. Mining']]) {
+        const c = rig({ amdClocks: driver({ lock: NO_RIGHTS }) });
+        c.m.start({ ...AMD, mineMemClockTrial: [], mineMemClockDefault: byDefault });
+        expect(c.clockLines().pop()).toContain(line);
+        c.m.stop();
+      }
+    });
+  });
 
   // The reset comes first. A run that was killed leaves its lock on the card,
   // and a trial that began there would time the lock against itself.

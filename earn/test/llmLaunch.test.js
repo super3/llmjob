@@ -8,6 +8,8 @@ jest.mock('../src/main/io', () => ({ downloadFile: jest.fn() }));
 jest.mock('../src/main/probe', () => ({ findFreePort: jest.fn() }));
 jest.mock('child_process', () => ({ spawn: jest.fn() }));
 jest.mock('../src/main/gpuClocks', () => ({ resetMemoryClock: jest.fn(() => ({ ok: true, error: null })) }));
+const mockReleaseLeftLocks = jest.fn();
+jest.mock('../src/main/amdClocks', () => ({ createAmdClocks: () => ({ releaseLeftLocks: mockReleaseLeftLocks }) }));
 
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -110,8 +112,10 @@ describe('makeLlmFleet', () => {
   // that card decodes several times slower. The fleet hands it back first.
   it('hands a card\'s memory clock back to the driver through nvidia-smi', () => {
     const fleet = makeLlmFleet({});
-    fleet.releaseMemClock(1);
+    expect(fleet.releaseMemClock(1)).toEqual({ ok: true, error: null });
     expect(resetMemoryClock).toHaveBeenCalledWith(1);
+    // And a lock a killed miner left on an AMD card.
+    expect(mockReleaseLeftLocks).toHaveBeenCalledTimes(1);
   });
 });
 

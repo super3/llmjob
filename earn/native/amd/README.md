@@ -275,6 +275,18 @@ threads. The wave32 fold, the Windows core, stamp and ablation builds keep their
 `PEARL_AMD_CFLAGS="-mwavefrontsize64 -DPEARL_AMD_WAVE64=1 -DPEARL_AMD_W12_WR=4" ./build-amd.sh gpu gfx1200 gfx1201`
 builds the 256x256 block (name the targets: the flags are for these two).
 
+**That fold's registers are renumbered after the compiler** (`regbank.js`, 28 December). VGPRs sit in four banks,
+register number mod 4, and the compiler ignores that: it gave A' and B' the same bank in 832 of the 1024 WMMAs. A WMMA
+issues up to 1.5% faster with A' and B' in different bank pairs (0-1 and 2-3), and the readout's XORs and adds wait
+when their sources share a bank. For each wave64 target `build-amd.sh` hands the code object to `regbank.js`, which
+finds a one-to-one renumbering with few conflicts and patches it in. The program stays the same: same instructions,
+order and size. It first checks that the disassembly assembles back to the original bytes, and any surprise stops the
+build. Radeon AI PRO R9700, `hashrate.js`, 3 rounds: +1.42%, the twin -0.07%, verify-hits 400 of 400.
+`PEARL_AMD_REGBANK=0` in the environment of the build leaves the compiler's numbers. The gfx1200 code gets the same
+pass but has not been timed. The Windows core and the other targets don't have it.
+These counts and timings are from the 256x256 block. The 512x256 block above gets the same pass, but the two have not
+been timed together.
+
 **On gfx1101, the two pipeline slots fold on two queues** (`PEARL_AMD_FOLDQ2`, host, 15 November). A fold launch
 ends with a tail of partly used CUs and a gap before the next launch, 2.3-2.8% of a launch on an RX 7900 XTX from
 the fold test's stamps. With slot 1's batches on a second queue, one fold starts while the other's last blocks run.

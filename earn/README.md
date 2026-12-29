@@ -52,7 +52,8 @@ Paste a payout address, hit **Start**, and earn — no command line. Built with 
   - `pearlCore.js` — loads `pearl_core.node` (built from [`native/`](native)), picking the CUDA 12.8 or CUDA 13 build, or the AMD or Intel core on a rig of those cards.
   - `xmrEngine.js` — the Monero CPU miner: the pool connection and the RandomX worker process (built from [`xmr-worker/`](xmr-worker)); `xmrWorker.js` finds the worker, `cpuFacts.js` reads the CPUs, cgroup limit, memory and L3 the thread plan needs.
   - `probe.js` — asks `nvidia-smi` about the cards (names, VRAM, temperatures, PCI bus ids), finds AMD and Intel Arc cards from the system's own list, pings the pool regions, and posts the board report.
-  - `gpuClocks.js` — locks and releases a card's memory clock while it mines.
+  - `gpuClocks.js` — locks and releases an NVIDIA card's memory clock while it mines.
+  - `amdClocks.js` — the same for an AMD card on Linux, through the amdgpu driver's files.
   - `gpuClockOffset.js` — reads and sets a card's core clock offset, through the mining core.
   - `llmManager.js` / `llmEngineManager.js` — spawn/supervise the local `llama-server` and download its binary + GGUF model on demand (injected IO, unit-tested).
   - `lanShare.js` — shares the local LLM on the network when Settings asks (see [below](#sharing-the-local-llm-on-your-network)).
@@ -854,8 +855,8 @@ defaults. The ones that make sense on a rig:
   nearest of these, and the miner log says which (`region eu1 is now de`).
 - `--no-update` keeps the rig on the version it has.
 - `--mine-mem-clock <MHz>` locks the memory clock while mining; `0` turns off
-  the RTX 5090's default, which tries a lock and keeps it only if the card
-  mines faster (see below).
+  the default, which on an RTX 5090 or a Radeon AI PRO R9700 tries a lock and
+  keeps it only if the card mines faster (see below).
 - `--mine-core-offset auto` tries a core clock offset on each RTX card and
   keeps it only if the card still computes right and mines faster. Off unless
   you ask; read [what it risks](#try-a-core-clock-offset-while-mining---mine-core-offset-auto) first.
@@ -1211,8 +1212,9 @@ Usage: llmjob-earn-cli --address <prl1p…> [options]
                            card; see above). --rotation-fold turns it on
       --mine-mem-clock <MHz>  Lock each mining GPU's memory clock while it mines
                            (default: an RTX 5090 tries 7001 and keeps it only
-                           if faster; 0 turns that off; auto tries a lock on
-                           RTX 40 and other RTX 50 cards too; see below)
+                           if faster, and a Radeon AI PRO R9700 on Linux 456;
+                           0 turns that off; auto tries a lock on RTX 40, other
+                           RTX 50 and RX 9070 cards too; see below)
       --mine-core-offset <auto|0>  auto tries a core clock offset on each RTX
                            card, up to +150 MHz, and keeps the fastest step that
                            computes right (default: 0, off; it
@@ -1406,6 +1408,40 @@ llmjob-earn-cli --address prl1p… --mode mining --mine-mem-clock auto  # other 
   card's next trial, or a remembered "no lock". Before another program uses the
   card, run `sudo nvidia-smi -i <index> -rmc` (on Windows
   `nvidia-smi -i <index> -rmc` as administrator; a reboot clears it too).
+
+#### On a Radeon AI PRO R9700 (Linux)
+
+The same trial, at 456 MHz, and by default. At the card's 300 W limit the
+driver runs its memory at 1124 to 1258 MHz, and the fold hardly uses it. Held
+at 456 the cores get the watts: 142.6 TH/s against 140.2 (+1.7%) on the one
+card measured (`tuning/benchmark.md`, 28 December). An RX 9070 or 9070 XT has
+the same chip but has not been measured, so it tries the lock only with
+`--mine-mem-clock auto`. A number locks any AMD card at one of the clocks its
+`pp_dpm_mclk` file lists.
+
+- Everything above holds here too: the week an answer is remembered, no lock
+  while an LLM co-runs, and the release when mining stops.
+- **It needs root,** since the clocks are two files of the amdgpu driver. The
+  CLI writes them through `sudo -n tee`. Give its user a rule for those two
+  files only; a rule for `tee` alone would let it write any file on the
+  machine. With your card's address from `lspci -D`:
+
+  ```
+  # visudo -f /etc/sudoers.d/llmjob-earn-amd
+  miner ALL=(root) NOPASSWD: /usr/bin/tee /sys/bus/pci/devices/0000\:01\:00.0/power_dpm_force_performance_level, /usr/bin/tee /sys/bus/pci/devices/0000\:01\:00.0/pp_dpm_mclk
+  ```
+- **A card you set by hand is left alone.** If `power_dpm_force_performance_level`
+  is anything but `auto`, as an overclock leaves it, there is no lock and no
+  trial, because releasing one would undo your settings. The CLI knows its own
+  lock by a note it keeps in `~/.local/share/llmjob-earn/` (`amd-clock-*.json`).
+- A rig that mixes AMD card models, or that sets `HIP_VISIBLE_DEVICES`,
+  `ROCR_VISIBLE_DEVICES` or `GPU_DEVICE_ORDINAL`, gets no default: a card's number could then mean
+  another card to the driver.
+- After a hard kill, `echo auto | sudo tee
+  /sys/bus/pci/devices/<address>/power_dpm_force_performance_level` releases it.
+  The next trial does it too, and so does the next model that loads.
+- The desktop app doesn't lock AMD clocks. It does take off a lock a killed CLI
+  left, before it loads a model.
 
 ### Try a core clock offset while mining (`--mine-core-offset auto`)
 

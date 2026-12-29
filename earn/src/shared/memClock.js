@@ -72,6 +72,14 @@ const ADA_TRIAL_MEM_CLOCK_MHZ = 5001;
 // slower for any other reason, keeps the driver's clock.
 const ROTATION_ADA_MEM_CLOCK_MHZ = 810;
 
+// AMD, on Linux only (main/amdClocks). The memory state a Radeon AI PRO R9700
+// tries by default: +1.6 to +1.7% on the one measured, at its 300 W limit
+// (tuning/benchmark.md, 28 December). `auto` tries it on the other cards with
+// that chip too, which have not been measured.
+const AMD_MINE_MEM_CLOCK_MHZ = 456;
+const AMD_DEFAULT_LOCK_NAME = /\bR9700\b/i;
+const AMD_AUTO_LOCK_NAME = /\bR9700\b|\bRX 9070\b/i;
+
 // The two switches, by the name each shell's log lines call them.
 const CLI_MEM_CLOCK_FLAG = '--mine-mem-clock';
 const GUI_MEM_CLOCK_ENV = 'LLMJOB_MINE_MEM_CLOCK';
@@ -250,6 +258,53 @@ function planMemClocks({
   };
 }
 
+// planMemClocks for an AMD rig, in its shape, plus `vendor: 'amd'` on a plan
+// that has cards: PearlMiner then sets them through main/amdClocks.
+//   cards     the AMD cards the OS lists (probe.detectAmdGpus), [{ index, name }]
+//   mining    the indices that mine, or null for every card
+//   platform  only 'linux' has the driver's files
+//   env       HIP_VISIBLE_DEVICES, ROCR_VISIBLE_DEVICES or GPU_DEVICE_ORDINAL in it
+//             renumbers the cards, so an index would name the wrong one: nothing is planned
+// The same holds for a rig of mixed AMD cards, where HIP's order need not be the
+// OS's: the default and `auto` plan nothing unless every card has the lock to
+// try. The rule on a co-running LLM is planMemClocks'.
+function planAmdMemClocks({ requestedMhz, cards, mining, llmCoRuns, platform, env, requestName = CLI_MEM_CLOCK_FLAG } = {}) {
+  const none = (reason, dropped) => ({ byIndex: {}, isDefault: false, dropped: !!dropped, reason });
+  const named = (value) => switchName(requestName, value);
+  if (requestedMhz === 0) return none(named(0) + ': memory clocks left to the driver');
+  const auto = requestedMhz === MEM_CLOCK_AUTO;
+  const asked = auto || (Number.isInteger(requestedMhz) && requestedMhz > 0);
+  const refuse = (why) => none(asked ? named(requestedMhz) + ' ignored: ' + why : null, asked);
+  if (platform !== 'linux') return refuse('an AMD card\'s memory clock can only be set on Linux');
+  const listed = Array.isArray(cards) ? cards : [];
+  if (!listed.length) return refuse('the system lists no AMD card');
+  if (['HIP_VISIBLE_DEVICES', 'ROCR_VISIBLE_DEVICES', 'GPU_DEVICE_ORDINAL'].some((name) => readEnvSwitch(env, name))) {
+    return refuse('HIP_VISIBLE_DEVICES, ROCR_VISIBLE_DEVICES or GPU_DEVICE_ORDINAL renumbers the cards');
+  }
+  const indices = listed.map((c) => c.index).filter((i) => !Array.isArray(mining) || mining.includes(i));
+  const all = (re) => indices.length > 0 && listed.every((c) => re.test(c.name || ''));
+  const fits = asked && !auto ? indices.length > 0 : all(auto ? AMD_AUTO_LOCK_NAME : AMD_DEFAULT_LOCK_NAME);
+  if (!fits) return refuse(auto ? 'only a Radeon AI PRO R9700 or RX 9070 has a memory clock lock to try' : 'no such card mines');
+  if (llmCoRuns) {
+    if (asked) return none(requestName + CORUN_IGNORED_TAIL, true);
+    return none('memory clock left to the driver on ' + listGpus(indices)
+      + ': the LLM co-runs with the miner and needs full memory bandwidth');
+  }
+  const mhz = asked && !auto ? requestedMhz : AMD_MINE_MEM_CLOCK_MHZ;
+  const byIndex = {};
+  for (const index of indices) byIndex[index] = mhz;
+  if (asked && !auto) {
+    return { byIndex, isDefault: false, dropped: false, vendor: 'amd', reason: named(mhz) + ' MHz on ' + listGpus(indices) };
+  }
+  return {
+    byIndex, trial: indices, isDefault: !auto, dropped: false, vendor: 'amd',
+    reason: auto
+      ? named(MEM_CLOCK_AUTO) + ': trying a memory clock lock on ' + listGpus(indices) + ', kept only if the card mines faster'
+      : 'trying a memory clock lock of ' + mhz + ' MHz on ' + listGpus(indices) + ' by default (Radeon AI PRO R9700), kept '
+        + 'only if the card mines faster; ' + named(mhz) + ' locks without a trial, ' + named(0) + ' leaves the driver\'s clock',
+  };
+}
+
 // The lock a card has to try, in MHz, by its compute capability (`card` is
 // parseCudaCards' entry), or null: no lock has been measured in its family, or
 // nvidia-smi did not say what the card is.
@@ -263,5 +318,5 @@ function trialMhz(card, rotationFold) {
 module.exports = {
   BLACKWELL_MINE_MEM_CLOCK_MHZ, BLACKWELL_COMPUTE_MAJOR, CLI_MEM_CLOCK_FLAG, GUI_MEM_CLOCK_ENV,
   MEM_CLOCK_MIN_MHZ, MEM_CLOCK_MAX_MHZ, MEM_CLOCK_AUTO, ADA_TRIAL_MEM_CLOCK_MHZ, ROTATION_ADA_MEM_CLOCK_MHZ,
-  parseMemClockMhz, readMemClockEnv, planMemClocks,
+  AMD_MINE_MEM_CLOCK_MHZ, parseMemClockMhz, readMemClockEnv, planMemClocks, planAmdMemClocks,
 };

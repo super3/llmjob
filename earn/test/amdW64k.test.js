@@ -99,7 +99,7 @@ describe('build-amd.sh arch_flags', () => {
     // The check's one use is behind `windows ||`, so on Windows the target gets no flag of its own.
     expect(check.match(/arch_flags/g)).toHaveLength(1);
     expect(check).toContain('${PEARL_AMD_CFLAGS:-} $(windows || arch_flags "$a") $inc --cuda-device-only');
-    expect(BUILD.match(/arch_flags "\$a"/g)).toHaveLength(3);   // hipc's two and the check's
+    expect(BUILD.match(/arch_flags "\$a"/g)).toHaveLength(4);   // hipc's three (one asks whether to run regbank.js) and the check's
   });
 });
 
@@ -108,15 +108,16 @@ describe('build-amd.sh hipc', () => {
   beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'amd-hipc-')); });
   afterEach(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
-  // Runs hipc from a folder with stand-ins for clang++ and clang-offload-bundler, which log their arguments.
-  function run(archs, flags) {
+  // Runs hipc from a folder with stand-ins for clang++, clang-offload-bundler and node, which log their arguments.
+  function run(archs, flags, more = {}) {
     fs.mkdirSync(path.join(tmp, 'bin'), { recursive: true });
-    for (const tool of ['clang++', 'clang-offload-bundler']) {
+    for (const tool of ['clang++', 'clang-offload-bundler', 'node']) {
       fs.writeFileSync(path.join(tmp, 'bin', tool), '#!/bin/bash\necho "' + tool + ' $*" >> calls.txt\n', { mode: 0o755 });
     }
     fs.rmSync(path.join(tmp, 'calls.txt'), { force: true });
-    const env = { PATH: process.env.PATH };
+    const env = { PATH: path.join(tmp, 'bin') + path.delimiter + process.env.PATH, HERE: 'here' };
     if (flags !== null) env.PEARL_AMD_CFLAGS = flags;
+    Object.assign(env, more);
     const r = spawnSync('bash', ['-c', 'set -euo pipefail\narchs="' + archs + '"\ncc=bin/clang++\nrocm=/opt/rocm\n'
       + shFn('offload_flags') + shFn('arch_flags') + shFn('hipc')
       + 'hipc src/a.cpp out/a.o -O3 ${PEARL_AMD_CFLAGS:-} -Iinc\necho done\n'], { cwd: tmp, env, encoding: 'utf8' });
@@ -146,11 +147,17 @@ describe('build-amd.sh hipc', () => {
   bashIt('builds each target\'s code object alone when one has flags, bundles them, and gives the host pass the pack', () => {
     const dev = (a, own) => 'clang++ -x hip --offload-arch=' + a + ' --rocm-path=/opt/rocm -O3 -Iinc ' + own
       + '--cuda-device-only --no-gpu-bundle-output -c src/a.cpp -o out/a.o.targets/' + a + '.co';
-    expect(run('gfx1100 gfx1201 gfx1200', null)).toEqual([
+    // And only theirs go through regbank.js, before the pack.
+    const bank = (a) => 'node here/regbank.js out/a.o.targets/' + a + '.co ' + a + ' bin';
+    const calls = run('gfx1100 gfx1201 gfx1200', null);
+    expect(run('gfx1100 gfx1201 gfx1200', null, { PEARL_AMD_REGBANK: '0' })).toEqual(calls.filter((c) => !c.startsWith('node ')));
+    expect(calls).toEqual([
       // Only gfx1200's and gfx1201's passes are wave64; the others get the flags the one call gave them.
       dev('gfx1100', ''),
       dev('gfx1201', '-mwavefrontsize64 -DPEARL_AMD_WAVE64=1 '),
+      bank('gfx1201'),
       dev('gfx1200', '-mwavefrontsize64 -DPEARL_AMD_WAVE64=1 '),
+      bank('gfx1200'),
       'clang-offload-bundler -type=o -bundle-align=4096 -targets=host-x86_64-unknown-linux-gnu,'
       + 'hipv4-amdgcn-amd-amdhsa--gfx1100,hipv4-amdgcn-amd-amdhsa--gfx1201,hipv4-amdgcn-amd-amdhsa--gfx1200 '
       + '-input=/dev/null -input=out/a.o.targets/gfx1100.co -input=out/a.o.targets/gfx1201.co '

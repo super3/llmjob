@@ -41,6 +41,7 @@ jest.mock('../src/main/probe', () => ({
   findFreePort: jest.fn(),
   // Shared with the GUI now — one detection path for both shells.
   detectGpuInfo: jest.fn(),
+  detectAmdGpus: jest.fn(() => []),
   detectGpuTemps: jest.fn(),
 }));
 jest.mock('../src/main/io', () => ({
@@ -3972,10 +3973,33 @@ describe('--mine-mem-clock', () => {
     });
   });
 
-  // HiveOS passes no --core, so the CLI picks the AMD core itself and mines the
-  // AMD plan. That plan is no NVIDIA card: the lock is NVIDIA-only, as on a
-  // one-card AMD rig, and no AMD card is sent to nvidia-smi.
-  test('an AMD rig of two cards locks no clock, and says the lock is NVIDIA-only', async () => {
+  // HiveOS passes no --core, so the CLI picks the AMD core itself. The lock is
+  // the AMD plan's then, with --core amd or without, on one card or two: no AMD
+  // card is sent to nvidia-smi.
+  test.each([
+    ['two cards', 2, [], { 0: 456, 1: 456 }],
+    ['one card', 1, [], { 0: 456 }],
+    ['--core amd and a chosen card', 2, ['--core', 'amd', '--gpu-index', '1'], { 1: 456 }],
+  ])('an AMD rig, %s, puts its R9700s on trial through the amdgpu driver', async (_name, count, args, byIndex) => {
+    await withEnv({ PEARL_GPU_INDEX: undefined, PEARL_CORE_VARIANT: undefined }, async () => {
+      const m = load();
+      const name = 'AMD Radeon AI PRO R9700';
+      const cards = Array.from({ length: count }, (_, index) => ({ index, name }));
+      m.probe.detectGpuInfo.mockResolvedValue({ name, count, amd: cards });
+      m.probe.detectAmdGpus.mockReturnValue(cards);
+      const p = m.run(['-a', ADDR, '--mode', 'mining', '--no-update', '--no-report', ...args]);
+      await settle();
+      const miner = m.PearlEngine.instances[0];
+      expect(miner.settings).toMatchObject({
+        mineMemClockByIndex: byIndex, mineMemClockDefault: true, mineMemClockVendor: 'amd', mineCoreOffsetTrial: [],
+      });
+      expect(allOut()).toContain('trying a memory clock lock of 456 MHz on GPU');
+      miner.emit('stopped', 0);
+      await expect(p).resolves.toBe(0);
+    });
+  });
+
+  test('an AMD rig the system lists no card for locks no clock, and says why', async () => {
     await withEnv({ PEARL_GPU_INDEX: undefined, PEARL_CORE_VARIANT: undefined }, async () => {
       const m = load();
       const R9700 = { name: 'AMD Radeon AI PRO R9700' };
@@ -3985,7 +4009,7 @@ describe('--mine-mem-clock', () => {
       const miner = m.PearlEngine.instances[0];
       expect(miner.settings.gpus).toEqual([{ index: 0, name: null }, { index: 1, name: null }]);
       expect(miner.settings.mineMemClockByIndex).toEqual({});
-      expect(allOut()).toContain('--mine-mem-clock 7001: nvidia-smi lists no NVIDIA card, and the lock is NVIDIA-only');
+      expect(allOut() + allErr()).toContain('--mine-mem-clock 7001 ignored: the system lists no AMD card');
       expect(allOut()).not.toContain('MHz on GPU');
       miner.emit('stopped', 0);
       await expect(p).resolves.toBe(0);
