@@ -1,4 +1,4 @@
-// node verify-hits-profile.js <core.node> [seconds=40] [targetBits=252] [m=256] [n=512] [fill=1]
+// node verify-hits-profile.js <core.node> [seconds=40] [targetBits=252] [m=512] [n=512] [fill=1]
 //
 // probes/verify-hits.js at a profile of your choosing. That script is fixed to the mainnet
 // profile, which is right on a GPU and far too big for the HIP-CPU core, where the kernels
@@ -10,8 +10,8 @@
 // run crosses restamps. The recompute is shared/miner/checkHit.js, as in verify-hits.js, and
 // the core is opened with checkHits for the same reason.
 //
-// m must be a power of two and a multiple of 128 (the AMD matrix folds' tile), n a power
-// of two and a multiple of 256. PEARL_AMD_FOLD picks the fold, as it does in the app.
+// m must be a power of two and a multiple of the fold's tile: 128 rows, 256 for RDNA 4's
+// wave32 fold and 512 for its wave64 one. n is a power of two and a multiple of 256. PEARL_AMD_FOLD picks the fold, as it does in the app.
 //
 // PEARL_CARD_K=1 opens the core as the app does (cardK): the core may pick a larger k for the
 // card (k 4096 where its code object has the wrap readout), and everything here then uses the k
@@ -35,7 +35,7 @@ const bits = BigInt(process.argv[4] || 252);
 const fill = Number(process.argv[7] === undefined ? 1 : process.argv[7]);
 const asked = {
   ...PROFILE,
-  m: Number(process.argv[5] || 256),
+  m: Number(process.argv[5] || 512),
   n: Number(process.argv[6] || 512),
   operandFill: fill ? 'constant' : 'hashed',
   operandFillCode: fill ? 1 : 0,
@@ -45,7 +45,9 @@ const dumpTo = process.env.PEARL_SHARE_DUMP || '';
 const addon = require(file);
 const core = addon.createCore(asked, cardK ? { cardK: true, checkHits: true } : { checkHits: true });
 // The k the core mines: the one asked, unless cardK let it pick another.
-const profile = cardK && core.k !== undefined ? profileForK(asked, core.k) : asked;
+let profile = cardK && core.k !== undefined ? profileForK(asked, core.k) : asked;
+// A core with a tile of its own (core.tile, as on RDNA 4) mines that.
+if (profile && core.tile) profile = { ...profile, rows: core.tile.rows, cols: core.tile.cols };
 if (!profile) {
   core.stop();
   console.log(JSON.stringify({ error: 'the core chose k ' + core.k + ', which a share can\'t carry' }));

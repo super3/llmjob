@@ -557,9 +557,12 @@ after agents stopped.
 
 - **Test boxes live in llmjob2 only** (`SALAD_ORG=llmjob2`). Never touch `llmjob`, the live fleet.
 - **Take a lock first:** `python testlease.py take --agent <you>` (lowercase letters and digits, e.g. `q4nv30`).
+  On the coordinator's PC it refuses while the dashboard's race watch isn't running, so no race goes unshown.
   It makes `locks/salad-<slot>` with mkdir and writes `lease.json` (`agent`, `slot`, `groups`,
   `heartbeat_utc`). Hold one lock at most. A lock that exists is never yours to take, even if it looks stale:
-  only the reaper frees one.
+  only the reaper frees one. Slots are 5 to 44: llmjob2 runs 50 groups at once and the watcher's share is 10.
+- **To rerun many cards fast, give each PC its own `bench.py`**, with a lock, a `BENCH_PART` and `BENCH_HOSTS=1`,
+  and `BENCH_SECOND=1` on a card's second PC so the two still swap which miner goes first.
 - **Name groups `t<slot>-<agent>-<card>-<n>`**, card being amdtest.py's short class name:
   `t5-q4nv30-3090-1`, `t7-q4amd-9070xt-2`. `amdtest.py create` refuses any other name, and any name whose slot's
   lease isn't that agent's. The class can be left out; it comes from the card. Old names (`amdtest-rdna4-2`,
@@ -701,14 +704,19 @@ Every miner, ours and each competitor, gets one figure: the mean of the hashrate
 measured run, startup included (the founder's rule, 15 November). `bench.sh` samples each miner every 15 s from
 the start of its run (t=15 to t=300 in a 5-minute run), from its API or, for ours, the CLI's latest rate line.
 `bench.py` averages all of those samples. Nothing is cut for warm-up, no single reading is used, and credited
-shares don't count. A sample with no reading before the miner's first one counts as 0 (it was starting); one after
-that is a failed read and is left out. A miner that showed a rate in fewer than half of its samples reads "no
-rate", as before. "% of best" is ours against the best competitor's figure.
+shares don't count. A sample with no reading is left out, except that a miner still without its first reading after
+a minute gets 0 for each one until it has it. A displayed 0 always counts. A miner that showed a rate in fewer than
+half of its samples reads "no rate", as before. "% of best" is ours against the best competitor's figure.
+
+Until 22 December a missing reading in the first minute counted as 0 too. SRBMiner's first one is sometimes missing,
+which took 5% off its 5-minute mean and put three of our rows above 100%.
+
+Under the table, a line for each PC gives every miner's mean after the first minute and ours against the best of
+them. SRBMiner takes up to about 45 s to reach its full rate, so ours usually reads lower there than in the table.
 
 Until 15 November ours was its mean after the first minute and each competitor its last reading after the first
 minute, so the two were taken differently: on an RTX 5060, OneZeroMiner's last sample was 83.0 TH/s against a mean
-of 80.6. Each result still keeps every sample and, under `means`, every miner's mean after the first minute, so a
-row can be scored again.
+of 80.6. Each result still keeps every sample, so a row can be scored again.
 
 ## AMD benchmark (bench.py)
 

@@ -2,6 +2,7 @@
 # the patch it sends, with no Salad calls. Also checks amdtest.sh's syntax and the task line parsing.
 # Run: python3 -m unittest discover -s earn/tuning/salad
 import base64, contextlib, gzip, importlib.util, io, os, shutil, subprocess, sys, tempfile, time, unittest
+from unittest import mock
 
 os.environ["SALAD_MINE_DIR"] = tempfile.mkdtemp()     # never an exported folder, where live files may be
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,6 +22,9 @@ def read(path):
 
 def item(t, text, mach="m1234567-aaaa"):
     return {"time": t, "text_log": text, "resource": {"labels": {"machine_id": mach}}}
+
+
+a.lease.RACEWATCH_DIR = os.path.join(tempfile.gettempdir(), "no-race-watch-here")   # not this PC's own watch
 
 
 class TestAmdtest(unittest.TestCase):
@@ -316,6 +320,23 @@ class TestAmdtest(unittest.TestCase):
         self.assertEqual(c["environment_variables"], {"VARIANTS_SPEC": "base|;x|-DX", "WORKER": "t6-q4nv30-3090-1",
                                                       "BASE_SHA": "f" * 40, "BOX_MAX_SECS": "10800"})
         self.assertEqual(groups, [{"name": "t6-q4nv30-3090-1", "state": "live"}])
+
+    def test_no_box_while_the_race_watch_is_off(self):
+        posts = []
+
+        def http(method, url, body=None, **k):
+            if url.endswith("/gpu-classes"):
+                return 200, {"items": [{"name": "RTX 3090 (24 GB)", "id": "c3090"}]}
+            posts.append(url) if method == "POST" else None
+            return (201, {}) if method == "POST" else (200, {"current_state": {"status": "running"}})
+        locks, watch = tempfile.mkdtemp(), tempfile.mkdtemp()       # a watch folder with no beat.json: never ran
+        with mock.patch.object(a.w, "http", http), mock.patch.object(a.w, "ORG", "llmjob2"), \
+                mock.patch.object(a.lease, "RACEWATCH_DIR", watch), mock.patch.dict(os.environ, SALAD_LOCKS_DIR=locks):
+            a.lease.take("q4nv30", 6)                               # held since before the watch stopped
+            with self.assertRaisesRegex(SystemExit, "race watch isn't running"):
+                a.main(["create", "t6-q4nv30-3090-1", "--sha", "f" * 40])
+            self.assertEqual(a.lease.read_lease(6)["groups"], [])
+        self.assertEqual(posts, [])
 
     def test_a_lane_name_is_a_leased_name_and_can_be_created(self):
         for good in ("t6-q4nv30-20-3090-1", "t6-q4nv30-x-2080ti-2r1"):

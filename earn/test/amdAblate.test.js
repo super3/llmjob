@@ -85,11 +85,13 @@ describe('the ablation knob (PEARL_AMD_ABLATE)', () => {
   it('leaves a release build as it was: at 0 every block it guards is out', () => {
     const rel = ablated(FOLD, 0);
     const code = rel.split('\n').filter((l) => !/^\s*\/\//.test(l));
-    // Only the knob's default and the cap's name are left, and the last line of PEARL_AMD_W64K's default, which reads
-    // the knob to stay off in an ablation build (amdW64k.test.js): it guards no code of the knob's.
+    // Only the knob's default and the cap's name are left, and the lines of PEARL_AMD_W12_WR's and PEARL_AMD_W64K's
+    // defaults that read the knob to stay off in an ablation build (amdW64k.test.js): they guard no code of the knob's.
     expect(code.filter((l) => /ABLATE|CAP_TIMING|0x5A5A5A5A|\b[ab]0\b/.test(l))).toEqual([
       '#define PEARL_AMD_CAP_TIMING 0x800u    // a PEARL_AMD_ABLATE build: timing only, never mines',
-      '    !(defined(PEARL_AMD_ABLATE) && PEARL_AMD_ABLATE) && !(defined(PEARL_AMD_W12_WR) && PEARL_AMD_W12_WR != 4)',
+      '    !(defined(PEARL_AMD_ABLATE) && PEARL_AMD_ABLATE)',
+      '    !(defined(PEARL_AMD_ABLATE) && PEARL_AMD_ABLATE) && '
+        + '!(defined(PEARL_AMD_W12_WR) && PEARL_AMD_W12_WR != 4 && PEARL_AMD_W12_WR != 8)',
       '#ifndef PEARL_AMD_ABLATE',
       '#define PEARL_AMD_ABLATE 0',
     ]);
@@ -117,7 +119,12 @@ describe('the ablation knob (PEARL_AMD_ABLATE)', () => {
     expect(slabStep(rel)).toContain('        pearl_amd_mma_step<P>(acc, a, b);\n      }\n    }\n');
     expect(slabStep(rel)).toContain([
       '    if (s + 1 < slabs) { PEARL_AMD_STORER(B ^ 1, pre2[B ^ 1]) }   // slab s + 1, loaded a step ago',
-      '#if PEARL_AMD_PFX',
+      '#if PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)',
+      '    // PEARL_AMD_W64KS (above): the signal came after the slab\'s last WMMA. Only that fold signals, so any other in',
+      '    // the same code keeps the whole barrier: a wait with no signal never ends.',
+      '    if constexpr (kKD) __builtin_amdgcn_s_barrier_wait(-1);',
+      '    else __syncthreads();',
+      '#elif PEARL_AMD_PFX',
       KD_NOTE,
       LDS_BARRIER,
       '#else',
@@ -135,14 +142,23 @@ describe('the ablation knob (PEARL_AMD_ABLATE)', () => {
     const code = (t) => t.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
     const base = slabStep(ablated(FOLD, 0));
     const step = slabStep(ablated(FOLD, 2));
-    expect(code(step)).not.toMatch(/__syncthreads\(\)|pearl_amd_lds_barrier\(\)|s_barrier/);
+    // The barriers inside a slab are the 512x256 block's (PEARL_AMD_W64KS, PEARL_AMD_W64KM), which an ablation build
+    // never has (amdW64k.test.js).
+    const inSlab = /#if PEARL_AMD_W64K[SM]\n {16}if \(g0 \+ i \+ 1 == [\s\S]*?\n#endif\n/g;
+    expect(code(step).match(inSlab)).toHaveLength(2);
+    expect(code(step).replace(inSlab, '')).not.toMatch(/__syncthreads\(\)|pearl_amd_lds_barrier\(\)|s_barrier/);
     expect(step).toContain('P::load_a(aBase');
     // On a GPU, the pair each barrier puts round its s_barrier: PFX's LDS-only pair, else
     // __syncthreads()'s, which is for every address space. HIP-CPU has neither.
     const pair = (scope) => ['RELEASE', 'ACQUIRE']
       .map((o) => '    __builtin_amdgcn_fence(__ATOMIC_' + o + ', "workgroup"' + scope + ');').join('\n');
-    expect(code(base)).toContain('#if PEARL_AMD_PFX\n' + LDS_BARRIER + '\n#else\n    __syncthreads();\n#endif\n');
-    expect(code(step)).toBe(code(base).replace('#if PEARL_AMD_PFX\n' + LDS_BARRIER + '\n#else\n    __syncthreads();\n#endif\n',
+    // PEARL_AMD_W64KS's wait comes first; it is 0 in an ablation build (amdW64k.test.js).
+    const barrier = '#if PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)\n'
+      + '    if constexpr (kKD) __builtin_amdgcn_s_barrier_wait(-1);\n'
+      + '    else __syncthreads();\n'
+      + '#elif PEARL_AMD_PFX\n' + LDS_BARRIER + '\n#else\n    __syncthreads();\n#endif\n';
+    expect(code(base)).toContain(barrier);
+    expect(code(step)).toBe(code(base).replace(barrier,
       ['#if !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)', '#if PEARL_AMD_PFX', pair(', "local"'), '#else', pair(''),
         '#endif', '#endif', ''].join('\n')));
     expect(slice(FOLD, 'void pearl_amd_lds_barrier() {', '\n}\n')).toContain([
@@ -437,7 +453,7 @@ describe('PEARL_OPERAND_FILL', () => {
 
 describe('the fold test\'s miner operands', () => {
   it('takes int8, the default and the same draws as before, or miner, and nothing else', () => {
-    expect(FOLDTEST).toContain('//   pearl_amd_foldtest [m=256] [cols=512] [seed=1] [reps=1] [check=1] [fold|all] [k] [int8|miner]');
+    expect(FOLDTEST).toContain('//   pearl_amd_foldtest [m=512] [cols=512] [seed=1] [reps=1] [check=1] [fold|all] [k] [int8|miner]');
     expect(FOLDTEST).toContain('const bool miner = argc > 8 && strcmp(argv[8], "miner") == 0;');
     expect(FOLDTEST).toContain('if (argc > 8 && !miner && strcmp(argv[8], "int8") != 0) {');
     expect(FOLDTEST).toContain([

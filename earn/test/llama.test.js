@@ -676,10 +676,16 @@ describe('isOutOfMemory', () => {
 describe('a model with its own llama.cpp build', () => {
   const qwen4 = LLM.tiers.find((m) => m.server);
   const own = LLM.servers[qwen4.server];
+  // Every shipped model names a build now; one that names none gets the default.
+  const plain = Object.assign({}, LLM.model, { server: undefined });
+
+  test('every shipped model runs on the newest build, b13146', () => {
+    for (const m of [LLM.model, ...LLM.tiers]) expect(modelServer(m)).toBe(LLM.servers.b13146);
+  });
 
   test('modelServer finds the build a model names, else null', () => {
     expect(modelServer(qwen4)).toBe(own);
-    expect(modelServer(LLM.model)).toBeNull();
+    expect(modelServer(plain)).toBeNull();
     expect(modelServer({ server: 'b1' })).toBeNull();
     expect(modelServer()).toBeNull();
   });
@@ -689,30 +695,30 @@ describe('a model with its own llama.cpp build', () => {
     expect(resolveServerUrl('linux', 'x64', qwen4)).toBe(own.serverUrl.linux);
     expect(resolveServerUrl('darwin', 'x64', qwen4)).toBe(own.serverUrl['darwin-x64']);
     expect(resolveServerUrl('sunos', 'x64', qwen4)).toBe(own.serverUrl.linux);
-    expect(resolveServerUrl('win32', 'x64', LLM.model)).toBe(LLM.serverUrl.win32);
+    expect(resolveServerUrl('win32', 'x64', plain)).toBe(LLM.serverUrl.win32);
   });
 
   test('its Linux CUDA build is ours, from this version\'s release, and its Windows one llama.cpp\'s', () => {
     expect(cudaServerUrl('0.8.0', 'linux', qwen4))
-      .toBe('https://github.com/super3/llmjob/releases/download/v0.8.0/llama-b12969-bin-ubuntu-cuda-12.8-x64.tar.gz');
+      .toBe('https://github.com/super3/llmjob/releases/download/v0.8.0/llama-b13146-bin-ubuntu-cuda-12.8-x64.tar.gz');
     expect(cudaServerUrl('0.8.0', 'win32', qwen4)).toBe(own.cudaServer.win32.url);
     expect(cudaServerRuntime('win32', qwen4)).toBe(own.cudaServer.win32.runtime);
     expect(cudaServerRuntime('linux', qwen4)).toBeNull();
-    expect(cudaServerUrl('0.8.0', 'linux', LLM.model)).toBe(cudaServerUrl('0.8.0', 'linux'));
+    expect(cudaServerUrl('0.8.0', 'linux', plain)).toBe(cudaServerUrl('0.8.0', 'linux'));
   });
 
   test('unpacks into folders of its own, so the default build stays', () => {
     expect(serverDirs(qwen4)).toEqual({ vulkan: own.dir, cuda: own.cudaServer.dir });
-    expect(serverDirs(LLM.model)).toEqual({ vulkan: '', cuda: LLM.cudaServer.dir });
+    expect(serverDirs(plain)).toEqual({ vulkan: '', cuda: LLM.cudaServer.dir });
     expect(own.dir).not.toBe(own.cudaServer.dir);
   });
 
-  test('every URL names its tag, b12969', () => {
+  test('every URL names its tag, b13146', () => {
     const urls = [...Object.values(own.serverUrl), own.cudaServer.win32.url, own.cudaServer.win32.runtime.url];
-    for (const u of urls) expect(u).toMatch(/^https:\/\/github\.com\/ggml-org\/llama\.cpp\/releases\/download\/b12969\//);
-    expect(own.cudaServer.asset).toBe('llama-b12969-bin-ubuntu-cuda-12.8-x64.tar.gz');
-    expect(own.dir).toContain('b12969');
-    expect(own.cudaServer.dir).toContain('b12969');
+    for (const u of urls) expect(u).toMatch(/^https:\/\/github\.com\/ggml-org\/llama\.cpp\/releases\/download\/b13146\//);
+    expect(own.cudaServer.asset).toBe('llama-b13146-bin-ubuntu-cuda-12.8-x64.tar.gz');
+    expect(own.dir).toContain('b13146');
+    expect(own.cudaServer.dir).toContain('b13146');
   });
 });
 

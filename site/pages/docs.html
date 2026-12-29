@@ -194,7 +194,7 @@ client = OpenAI(
 )
 
 resp = client.chat.completions.create(
-    model="qwen/qwen3.8-27b",
+    model="qwen/qwen3.8-27b",  # hosted model: Public keys only
     messages=[
         {"role": "user", "content": "Explain PPLNS in two sentences."}
     ],
@@ -215,7 +215,7 @@ const client = new OpenAI({
 });
 
 const resp = await client.chat.completions.create({
-  model: "qwen/qwen3.8-27b",
+  model: "qwen/qwen3.8-27b", // hosted model: Public keys only
   messages: [
     { role: "user", content: "Explain PPLNS in two sentences." },
   ],
@@ -223,6 +223,15 @@ const resp = await client.chat.completions.create({
 
 console.log(resp.choices[0].message.content);</code></pre>
         </div>
+      </div>
+
+      <div class="note warn">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+        <span>The Python and Node.js examples name <code class="ic">qwen/qwen3.8-27b</code>, LLMJob's
+          hosted model. Only a <b>Public</b> key can use it. With a <b>Private</b> key, set
+          <code class="ic">model</code> to one your own machine runs —
+          <a href="#list-models">GET /v1/models</a> lists them — or the request is refused with
+          <span class="status">403</span>.</span>
       </div>
 
       <p>The response is an ordinary OpenAI <code class="ic">chat.completion</code> object:</p>
@@ -469,7 +478,7 @@ data: [DONE]</code></pre>
         <div class="code">
           <div class="code-head"><span class="lang">python</span><button class="copy">copy</button></div>
 <pre><code>stream = client.chat.completions.create(
-    model="qwen/qwen3.8-27b",
+    model="qwen/qwen3.8-27b",  # hosted model: Public keys only
     messages=[{"role": "user", "content": "Count to five."}],
     stream=True,
 )
@@ -493,7 +502,8 @@ for chunk in stream:
     <section class="doc" id="list-models">
       <h2>Listing models</h2>
       <p><code class="ic">GET /v1/models</code> returns the models your key can reach, in OpenAI's
-        list shape. A private key sees only the network model, because that is all it may use.</p>
+        list shape. A private key sees only the models its owner's machines run, because that is all it
+        may use. The hosted model is the one marked <code class="ic">"owned_by": "llmjob-hosted"</code>.</p>
       <div class="code">
         <div class="code-head"><span class="lang">bash</span><button class="copy">copy</button></div>
 <pre><code>curl {{apiBaseProd}}/v1/models \
@@ -596,8 +606,8 @@ for chunk in stream:
             <tr><td><span class="status">402</span></td><td><span class="m">quota_exhausted</span></td>
               <td>The hosted models' free allowance is spent. Use the node network.</td></tr>
             <tr><td><span class="status">403</span></td><td><span class="m">permission_error</span></td>
-              <td>A private key asked for a hosted model. Switch the key to public, or drop the
-                <span class="m">model</span> field.</td></tr>
+              <td>A private key asked for a hosted model. Use a model your own machine runs (the
+                error lists them), or switch the key to public.</td></tr>
             <tr><td><span class="status">404</span></td><td><span class="m">target_node_error</span></td>
               <td>The node named in <span class="m">X-LLMJob-Node</span> is offline or unknown.</td></tr>
             <tr><td><span class="status">502</span></td><td><span class="m">node_error</span> / <span class="m">upstream_error</span></td>

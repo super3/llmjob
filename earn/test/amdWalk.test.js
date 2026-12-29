@@ -50,12 +50,12 @@ for (const m of between(FOLD, '#if PEARL_AMD_WALK && !defined(PEARL_AMD_WALK_W)\
   SHAPES[m[1]] = { W: Number(m[2]), H: Number(m[3]), SW: Number(m[4]), SH: Number(m[5]) };
 }
 
-// The cards each shape is for: WGPs and the fold's blocks a WGP holds (per: 2 of RDNA 4's 256x256 blocks of 16 waves,
-// PEARL_AMD_W12_WR=4; 3 of RDNA 3's 128x256), the A' tile's rows (bm), shader arrays, and the batch's column tiles at
+// The cards each shape is for: WGPs and the fold's blocks a WGP holds (per: 1 of RDNA 4's 512x256 blocks of 16 waves,
+// PEARL_AMD_W12_WR=8; 3 of RDNA 3's 128x256), the A' tile's rows (bm), shader arrays, and the batch's column tiles at
 // the card's default width (amd_col_batch: 128 column offsets on gfx1100 and gfx1101, 256 elsewhere; 16 a tile).
 const CARDS = {
-  gfx1201: { card: 'RX 9070 XT', wgps: 32, per: 2, bm: 256, arrays: 8, cols: 16 },
-  gfx1200: { card: 'RX 9060 XT', wgps: 16, per: 2, bm: 256, arrays: 4, cols: 16 },
+  gfx1201: { card: 'RX 9070 XT', wgps: 32, per: 1, bm: 512, arrays: 8, cols: 16 },
+  gfx1200: { card: 'RX 9060 XT', wgps: 16, per: 1, bm: 512, arrays: 4, cols: 16 },
   gfx1100: { card: 'RX 7900 XTX', wgps: 48, per: 3, bm: 128, arrays: 12, cols: 8 },
   gfx1101: { card: 'RX 7800 XT', wgps: 30, per: 3, bm: 128, arrays: 6, cols: 8 },
 };
@@ -122,7 +122,7 @@ describe('the supertile walk (PEARL_AMD_WALK)', () => {
     expect(FOLD).toContain('#ifndef PEARL_AMD_WALK_SH\n#define PEARL_AMD_WALK_SH PEARL_AMD_WALK_H\n#endif\n');
     // With no strips either (PEARL_AMD_STRIP: gfx1100 and gfx1101 alone have them).
     const off = preprocess(FOLD, { PEARL_AMD_WALK_ON: 0, PEARL_AMD_STRIP_ON: 0 });
-    expect(off).toContain('  const int wr = wave / P::kWC, wc = wave % P::kWC;\n'
+    expect(off).toContain('  const int wr = wave / P::kWC, wc = wave % P::kWC;\n#endif\n'
       + '  const uint32_t tileRow = blockIdx.y * (uint32_t)BM;   // first A\' row of the tile\n'
       + '  const uint32_t tileCol = blockIdx.x * (uint32_t)BN;   // first column, within the batch\n');
     expect(off).not.toContain('pearl_amd_walk(blockIdx');
@@ -151,10 +151,11 @@ describe('the supertile walk (PEARL_AMD_WALK)', () => {
       gfx1100: { W: 8, H: 18, SW: 2, SH: 6 },
       gfx1101: { W: 8, H: 12, SW: 4, SH: 4 },
     });
-    for (const [arch, { wgps, per, arrays, cols }] of Object.entries(CARDS)) {
+    for (const [arch, { wgps, per, bm, arrays, cols }] of Object.entries(CARDS)) {
       const { W, H, SW, SH } = SHAPES[arch];
-      const held = per * wgps;
-      // One supertile is about the blocks the card holds at once: the same, or under one more row of tiles.
+      // One supertile is about the blocks the card holds at once: the same, or under one more row of tiles. On RDNA 4
+      // it is two such sets. It was sized for the 256x256 block, two a WGP, and half as many 512-row tiles raced level.
+      const held = per * wgps * (bm === 512 ? 2 : 1);
       expect([arch, W * H >= held && W * H < held + W]).toEqual([arch, true]);
       expect([arch, cols % W, W % SW, H % SH]).toEqual([arch, 0, 0, 0]);
       // A sub-tile a shader array.
@@ -209,7 +210,7 @@ describe('the supertile walk (PEARL_AMD_WALK)', () => {
   });
 
   it('puts the blocks a card holds at once on fewer bytes past the L2 than the release, on RDNA 4', () => {
-    // Each group of as many blocks as the card holds, in launch order, reads A' tiles of bm x k bytes (256 rows on
+    // Each group of as many blocks as the card holds, in launch order, reads A' tiles of bm x k bytes (512 rows on
     // RDNA 4) and B' tiles of 256 x k: what the L2 fetches for the group when the blocks run in step, in units of
     // 128 x k. Counted for the first supertile row's groups, over m / bm row tiles.
     const release = (bx, by) => [bx, by];
@@ -227,14 +228,14 @@ describe('the supertile walk (PEARL_AMD_WALK)', () => {
     }
     expect(got).toEqual({
       gfx1201: {
-        release: ["16 B' + 4 A' tiles, 40 units", "16 B' + 4 A' tiles, 40 units"],
-        walk1: ["8 B' + 8 A' tiles, 32 units", "8 B' + 8 A' tiles, 32 units"],
-        walk2: ["8 B' + 8 A' tiles, 32 units", "8 B' + 8 A' tiles, 32 units"],
+        release: ["16 B' + 2 A' tiles, 40 units", "16 B' + 2 A' tiles, 40 units"],
+        walk1: ["8 B' + 4 A' tiles, 32 units", "8 B' + 4 A' tiles, 32 units"],
+        walk2: ["8 B' + 4 A' tiles, 32 units", "8 B' + 4 A' tiles, 32 units"],
       },
       gfx1200: {
-        release: ["16 B' + 2 A' tiles, 36 units", "16 B' + 2 A' tiles, 36 units"],
-        walk1: ["4 B' + 8 A' tiles, 24 units", "4 B' + 8 A' tiles, 24 units"],
-        walk2: ["4 B' + 8 A' tiles, 24 units", "4 B' + 8 A' tiles, 24 units"],
+        release: ["16 B' + 1 A' tiles, 36 units", "16 B' + 1 A' tiles, 36 units"],
+        walk1: ["4 B' + 4 A' tiles, 24 units", "4 B' + 4 A' tiles, 24 units"],
+        walk2: ["4 B' + 4 A' tiles, 24 units", "4 B' + 4 A' tiles, 24 units"],
       },
     });
     // A supertile row reads each A' tile in turn in its supertiles, then goes on: every A' tile is first read in

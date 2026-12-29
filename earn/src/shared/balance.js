@@ -105,7 +105,7 @@ function parseBalance(json, priceUsd, opts) {
 
 // The pool's own price for its coin. HeroMiners' /api/stats carries it in USD as
 // pool.price.usd, a string. The Monero balance uses it for its dollar figure;
-// the Pearl balance uses prlscan's price instead (ECON_API).
+// the Pearl balance uses the live economics' price (ECON_API).
 function buildPoolStatsUrl(base) {
   return (base || POOL_BASE) + '/api/stats';
 }
@@ -141,25 +141,62 @@ function parseKryptexBalance(json, priceUsd) {
   return { pending, paid, earned, usd };
 }
 
-// What the address has received on chain, from prlscan's address record:
-// GET /v1/addresses/{address} → {"external_received_grains": …, …}, in grains
-// (1e-8 PRL). HeroMiners' 18 Nov 2026 relaunch wiped its `paid` totals, so the
-// pool alone now reports 0 for addresses it has paid for weeks. The chain still
-// has every payout. "External" leaves out the address paying itself.
-const CHAIN_API = 'https://api.prlscan.com/v1/addresses/';
+// What the address has received on chain, from Pearl's official explorer
+// (Blockbook, no key), in grains (1e-8 PRL). HeroMiners' 18 Nov 2026 relaunch
+// wiped its `paid` totals, so the pool alone now reports 0 for addresses it has
+// paid for weeks. The chain still has every payout.
+//
+// The explorer's totalReceived also counts change an address paid back to
+// itself: on one address it read double. So an address that has spent gets a
+// second read, of its spending transactions only (filter=inputs), and what
+// those paid back to it comes off the total.
+const CHAIN_API = 'https://blockbook.pearlresearch.ai/api/v2/address/';
 const GRAINS_PER_PRL = 1e8;
 
+const chainAddress = (address) => String(address == null ? '' : address).trim().toLowerCase();
+
 function buildChainAddressUrl(address) {
-  return CHAIN_API + encodeURIComponent(String(address == null ? '' : address).trim());
+  return CHAIN_API + encodeURIComponent(chainAddress(address)) + '?details=basic';
 }
 
-// PRL received, or null when the payload has no usable figure.
-function parseChainReceived(json) {
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
-  const v = json.external_received_grains;
-  if (v === null || v === undefined || v === '') return null;
-  const g = Number(v);
-  return Number.isFinite(g) && g >= 0 ? g / GRAINS_PER_PRL : null;
+// One page (100 transactions) of what the address has spent.
+function buildChainSpendsUrl(address, page) {
+  return CHAIN_API + encodeURIComponent(chainAddress(address)) + '?details=txs&filter=inputs&pageSize=100&page=' + page;
+}
+
+// { received, sent } in grains, or null when the payload has no usable figures.
+function parseChainTotals(json) {
+  if (!json || typeof json !== 'object') return null;
+  const grains = (v) => (v === null || v === undefined || v === '' ? NaN : Number(v));
+  const received = grains(json.totalReceived);
+  const sent = grains(json.totalSent);
+  return received >= 0 && sent >= 0 && Number.isFinite(received + sent) ? { received, sent } : null;
+}
+
+// What one page of spending transactions paid back to the address: { txs, more },
+// txs a list of [txid, grains]. Unconfirmed ones are left out, as they are of
+// totalReceived. Null when unusable.
+function parseSelfPaid(json, address) {
+  if (!json || typeof json !== 'object') return null;
+  const list = json.transactions === undefined ? [] : json.transactions;
+  if (!Array.isArray(list)) return null;
+  const a = chainAddress(address);
+  const txs = [];
+  for (const tx of list) {
+    if (!tx || !Array.isArray(tx.vout)) return null;
+    if (!(Number(tx.confirmations) > 0)) continue;
+    let back = 0;
+    for (const out of tx.vout) {
+      if (!out || !Array.isArray(out.addresses) || !out.addresses.includes(a)) continue;
+      const v = Number(out.value);
+      if (!(v >= 0)) return null;
+      back += v;
+    }
+    txs.push([tx.txid, back]);
+  }
+  // A filtered list's page count is -1 while there may be more.
+  const pages = Number(json.totalPages);
+  return { txs, more: pages > Number(json.page) || (pages < 0 && list.length > 0) };
 }
 
 // A HeroMiners balance with its lifetime paid raised to what the chain shows
@@ -198,6 +235,7 @@ function sumBalances(a, b, priceUsd) {
 
 module.exports = {
   POOL_BASE, COIN_UNITS, buildBalanceUrl, parseBalance, buildPoolStatsUrl, parsePoolPriceUsd,
-  buildKryptexBalanceUrl, parseKryptexBalance, buildChainAddressUrl, parseChainReceived, withChainPaid,
+  buildKryptexBalanceUrl, parseKryptexBalance, buildChainAddressUrl, buildChainSpendsUrl, parseChainTotals, parseSelfPaid,
+  GRAINS_PER_PRL, withChainPaid,
   OLD_POOL_BASE, sumBalances,
 };

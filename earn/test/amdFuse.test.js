@@ -100,7 +100,7 @@ describe('the fused-hash switch (PEARL_AMD_FUSE)', () => {
   it('says where the card hashes in the fold\'s description, which the "mining on GPU" line shows', () => {
     const name = slice(HOST, 'extern "C" const char *pearl_host_fold_name(void *handle) {', '\n}\n');
     expect(name).toContain('const bool fused = ctx->fuse && kFolds[ctx->fold].cap != PEARL_AMD_CAP_REF;');
-    expect(name).toContain('kFolds[ctx->fold].text, fused ? "hash in the fold" : "hash in its own kernel"');
+    expect(name).toContain('fold_text(ctx, kFolds[ctx->fold]), fused ? "hash in the fold" : "hash in its own kernel"');
     // The table's texts no longer say it, so a card without it reads as it did.
     expect(slice(HOST, 'const FoldInfo kFolds[] = {', '\n};\n')).not.toContain('hash in');
   });
@@ -258,6 +258,50 @@ describe('the fused fold\'s gather, run as JS', () => {
   });
 });
 
+// PEARL_AMD_QMAP's wave order, as JS: the A' row and B' column of waves a block's wave w folds.
+function qmap() {
+  const fn = (n) => new Function('w', 'return ' + new RegExp(`#define PEARL_AMD_QMAP_${n}\\(w\\) (.*)\n`).exec(FOLD)[1] + ';');
+  return { qwr: fn('WR'), qwc: fn('WC') };
+}
+
+describe('PEARL_AMD_QMAP, run as JS', () => {
+  it('gives the 16 waves of a 512x256 block the 16 tiles, each once', () => {
+    const { qwr, qwc } = qmap();
+    const seen = new Set([...Array(16).keys()].map((w) => qwr(w) * 4 + qwc(w)));
+    expect([...seen].sort((a, b) => a - b)).toEqual([...Array(16).keys()]);
+  });
+
+  it('has each CU fold two rows of A\' waves by all four B\' columns, 32 KB of lines a slab', () => {
+    // The waves go to SIMDs 0, 2, 1, 3 in turn, and a CU is SIMDs 0 and 2, or 1 and 3: two waves to one, two to the
+    // other. A wave's operands a slab: 128 rows of A' and 64 of B' by 64 bytes.
+    const cu = (w) => (w >> 1) & 1;
+    const lines = (wr, wc) => [0, 1].map((c) => {
+      const ws = [...Array(16).keys()].filter((w) => cu(w) === c);
+      return new Set(ws.map(wr)).size * 128 * 64 + new Set(ws.map(wc)).size * 64 * 64;
+    });
+    const { qwr, qwc } = qmap();
+    expect(lines(qwr, qwc)).toEqual([32768, 32768]);
+    expect(lines((w) => w >> 2, (w) => w & 3)).toEqual([40960, 40960]);   // the plain order
+  });
+
+  it('works out a wave\'s place from its number, and again after the slab loop rather than keep it', () => {
+    expect(FOLD).toContain('#if PEARL_AMD_QMAP\n'
+      + '  // PEARL_AMD_QMAP (above), in the 16-wave fold: another fold in the same code has fewer waves a block.\n'
+      + '  const int wr = kW64 ? PEARL_AMD_QMAP_WR(wave) : wave / P::kWC;\n'
+      + '  const int wc = kW64 ? PEARL_AMD_QMAP_WC(wave) : wave % P::kWC;\n'
+      + '#else\n  const int wr = wave / P::kWC, wc = wave % P::kWC;\n#endif\n');
+    // The asm keeps the compiler from seeing it is the same number: it would hold two registers across the loop.
+    expect(slice(FOLD, '    // PEARL_AMD_REG2 (above): the lane\'s region is rows', '    return;\n  }\n#endif')).toContain(
+      '#if PEARL_AMD_QMAP\n'
+      + '    // The wave\'s place again, from the thread\'s number: kept from the top of the fold, its two registers would be\n'
+      + '    // spilled across the slab loop.\n'
+      + '    int te = t;\n    asm volatile("" : "+v"(te));\n'
+      + '    const int wr = PEARL_AMD_QMAP_WR(te / W), wc = PEARL_AMD_QMAP_WC(te / W);\n#endif\n');
+    expect(FOLD).toContain('#ifndef PEARL_AMD_QMAP\n#define PEARL_AMD_QMAP (PEARL_AMD_W12_WR == 8)\n#endif\n');
+    expect(FOLD).toContain('#if PEARL_AMD_QMAP && PEARL_AMD_W12_WR != 8 && (defined(__gfx1200__) || defined(__gfx1201__))\n#error');
+  });
+});
+
 describe('the fused fold\'s REG2 gather (RDNA 4), run as JS', () => {
   const f = at(FOLD, 1);
   const block = fusedReg2(f);
@@ -274,7 +318,9 @@ describe('the fused fold\'s REG2 gather (RDNA 4), run as JS', () => {
     // A wave holds W / 2 regions: 16 in wave32, 32 in the wave64 fold (PEARL_AMD_W64), whose rows are its own.
     expect(block).toContain(
       'const int gw = (int)(g / (uint32_t)(W / 2)), gl = 2 * (int)(g % (uint32_t)(W / 2));');
-    expect(block).toContain('const int gwr = gw / P::kWC, gwc = gw % P::kWC;');
+    expect(block).toContain('#if PEARL_AMD_QMAP\n'
+      + '      const int gwr = PEARL_AMD_QMAP_WR(gw), gwc = PEARL_AMD_QMAP_WC(gw);\n'
+      + '#else\n      const int gwr = gw / P::kWC, gwc = gw % P::kWC;\n#endif\n');
     expect(block).toContain(
       '      const uint32_t rowIdx = kW64 ? 4u * ((tileRow + (uint32_t)(gwr * WM)) / 128u) + 2u * (uint32_t)((gl >> 4) & 1)\n'
       + '                                         + (uint32_t)(gl >> 5)\n'
@@ -308,10 +354,13 @@ describe('the fused fold\'s REG2 gather (RDNA 4), run as JS', () => {
   });
 
   it('gives each region\'s hashing thread every word once, in the store path\'s place and number', () => {
-    // The wave32 fold (16 waves of 64 x 64), and the wave64 fold (PEARL_AMD_W64: waves of 128 x 64) at its 256x256
-    // block of 8 waves and its 128x256 block of 4 (PEARL_AMD_W12_WR 4 and 2).
+    // The wave32 fold (16 waves of 64 x 64), and the wave64 fold (PEARL_AMD_W64: waves of 128 x 64) at its 512x256
+    // block of 16 waves in PEARL_AMD_QMAP's order, its 256x256 block of 8 and its 128x256 block of 4
+    // (PEARL_AMD_W12_WR 8, 4 and 2).
     const rowsValid = 4096;
-    for (const [W, WR, WM, kW64] of [[32, 4, 64, false], [64, 2, 128, true], [64, 1, 128, true]]) {
+    const { qwr, qwc } = qmap();
+    for (const [W, WR, WM, kW64, mapped] of [[32, 4, 64, false], [64, 4, 128, true, true], [64, 2, 128, true], [64, 1, 128, true]]) {
+      const wrOf = (w) => (mapped ? qwr(w) : Math.floor(w / 4)), wcOf = (w) => (mapped ? qwc(w) : w % 4);
       const WC = 4, WN = 64, T = W * WR * WC;
       // rowIdx as the fold has it, in the store path (wr, lane) and in the gather (gwr, gl).
       const rowOf = (tileRow, wr, lane) => (kW64
@@ -322,7 +371,7 @@ describe('the fused fold\'s REG2 gather (RDNA 4), run as JS', () => {
           // Where the store path puts LDS word sQ[p * T + t]: region number and word index.
           const owner = new Map();
           for (let t = 0; t < T; t++) {
-            const wave = Math.floor(t / W), lane = t % W, wr = Math.floor(wave / WC), wc = wave % WC;
+            const wave = Math.floor(t / W), lane = t % W, wr = wrOf(wave), wc = wcOf(wave);
             const rowIdx = rowOf(tileRow, wr, lane);
             const colIdx = 8 * Math.floor((tileCol + wc * WN) / 64) + ((lane >> 1) & 7);
             if (kW64) {
@@ -339,7 +388,7 @@ describe('the fused fold\'s REG2 gather (RDNA 4), run as JS', () => {
           }
           const seen = new Map();
           for (let g = 0; g < T / 2; g++) {
-            const gw = Math.floor(g / (W / 2)), gl = 2 * (g % (W / 2)), gwr = Math.floor(gw / WC), gwc = gw % WC;
+            const gw = Math.floor(g / (W / 2)), gl = 2 * (g % (W / 2)), gwr = wrOf(gw), gwc = wcOf(gw);
             const rowIdx = rowOf(tileRow, gwr, gl);
             const colIdx = 8 * Math.floor((tileCol + gwc * WN) / 64) + ((gl >> 1) & 7);
             const n = colIdx * rowsValid + rowIdx;

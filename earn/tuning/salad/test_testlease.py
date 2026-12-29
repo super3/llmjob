@@ -75,8 +75,10 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         os.environ["SALAD_LOCKS_DIR"] = self.dir
+        self.racewatch, tl.RACEWATCH_DIR = tl.RACEWATCH_DIR, os.path.join(self.dir, "no-watch-here")
 
     def tearDown(self):
+        tl.RACEWATCH_DIR = self.racewatch
         del os.environ["SALAD_LOCKS_DIR"]
         shutil.rmtree(self.dir, ignore_errors=True)
 
@@ -122,7 +124,11 @@ class TestLease(Base):
     def test_names(self):
         self.assertEqual(tl.parse_name("t5-q4nv30-3090-1"), (5, "q4nv30", "3090", 1))
         self.assertEqual(tl.parse_name("t9-amd-7900xtx-42"), (9, "amd", "7900xtx", 42))
-        for bad in ("t4-a-3090-1", "t10-a-3090-1", "t5-a-3090-0", "t5-a-3090", "t5-a-b-c-3090-1", "biz-rtx3090-1",
+        for s in tl.SLOTS:                               # every slot a lock can have is one a name can carry
+            self.assertEqual(tl.parse_name(f"t{s}-a-3090-1"), (s, "a", "3090", 1))
+            self.assertEqual(tl.parse_prefix(f"t{s}-a-"), (s, "a"))
+        self.assertEqual((tl.SLOTS[0], tl.SLOTS[-1], len(tl.SLOTS)), (5, 44, 40))
+        for bad in ("t4-a-3090-1", "t45-a-3090-1", "t05-a-3090-1", "t100-a-3090-1", "t5-a-3090-0", "t5-a-3090", "t5-a-b-c-3090-1", "biz-rtx3090-1",
                     "nvtest-rtx3090", "t5-A-3090-1", "t5-a-3090-100", ""):
             self.assertIsNone(tl.parse_name(bad), bad)
 
@@ -435,6 +441,36 @@ class TestApprovals(Base):
             tl.main(["extend", "--group", self.G, "--hours", "5", "--reason", "soak"])
         self.assertIn("message the coordinator", out.getvalue())
         self.assertFalse(os.path.exists(tl.approval_path(self.G)))
+
+
+class TestRaceWatch(Base):
+    """No lock on the PC that keeps the dashboard while its race watch isn't running."""
+
+    def setUp(self):
+        super().setUp()
+        tl.RACEWATCH_DIR = os.path.join(self.dir, "racewatch")
+        os.mkdir(tl.RACEWATCH_DIR)
+
+    def beat(self, text):
+        with open(os.path.join(tl.RACEWATCH_DIR, "beat.json"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def take(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            tl.main(["take", "--agent", "q4nv30"])
+
+    def test_refuses_without_a_live_watch(self):
+        for text in (None, "", "{}", "[]", '{"t": null}', json.dumps({"t": tl.now_s() - tl.RACEWATCH_STALE_SECS - 5})):
+            if text is not None:
+                self.beat(text)
+            with self.assertRaisesRegex(SystemExit, "race watch isn't running"):
+                self.take()
+            self.assertIsNone(tl.read_lease(5))
+
+    def test_takes_with_a_live_watch(self):
+        self.beat(json.dumps({"t": tl.now_s() - 60}))
+        self.take()
+        self.assertEqual(tl.read_lease(5)["agent"], "q4nv30")
 
 
 class TestCli(Base):

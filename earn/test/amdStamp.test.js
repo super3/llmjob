@@ -96,7 +96,7 @@ describe('the clock-stamp switch (PEARL_AMD_STAMP)', () => {
       '#define PEARL_AMD_CAP_STAMP 0x1000u    // a PEARL_AMD_STAMP build: clock stamps (pearl_amd_stamps); TIMING too',
       // A stamp build keeps RDNA 4's 128x256 block of 8 waves (PEARL_AMD_W12_WR=2): its records are 8 waves a block.
       '#if (defined(PEARL_AMD_RDNA4_SET) && !PEARL_AMD_RDNA4_SET) || (defined(PEARL_AMD_STAMP) && PEARL_AMD_STAMP)',
-      // PEARL_AMD_W64K's default reads the switch too, to stay off in a stamp build (amdW64k.test.js).
+      // The 512x256 block's default comes after that line. PEARL_AMD_W64K's default reads the switch too, to stay off in a stamp build (amdW64k.test.js).
       '    !(defined(PEARL_AMD_RDNA4_SET) && !PEARL_AMD_RDNA4_SET) && !(defined(PEARL_AMD_STAMP) && PEARL_AMD_STAMP) && \\',
       '#ifndef PEARL_AMD_STAMP',
       '#define PEARL_AMD_STAMP 0',
@@ -109,10 +109,15 @@ describe('the clock-stamp switch (PEARL_AMD_STAMP)', () => {
       '                  nx[i] = g0 + G < P::kMT ? ga_load(s, g0 + G + i) : ga_load(s + 1u, i);',
       '                for (int i = 0; i < G; i++) kdQ[i] = nx[i];',
     ]);
-    // The slab barrier is the release's: the LDS-only barrier under PFX, else __syncthreads(). PEARL_AMD_W64KD
-    // (opt-in) can leave PFX's out; kKD is false in every fold but the wave64 fold with a 64-byte slab.
+    // The slab barrier is the release's: the wait of PEARL_AMD_W64KS's split barrier in the 512x256 block, else the
+    // LDS-only barrier under PFX, else __syncthreads(). PEARL_AMD_W64KD (opt-in) can leave PFX's out; kKD is false in every fold but the wave64 fold with a 64-byte slab.
     expect(slabStep(rel).endsWith('    if (s + 1 < slabs) { PEARL_AMD_STORER(B ^ 1, pre2[B ^ 1]) }   // slab s + 1, loaded a step ago\n'
-      + '#if PEARL_AMD_PFX\n'
+      + '#if PEARL_AMD_W64KS && !PEARL_AMD_EMU && defined(__HIP_DEVICE_COMPILE__)\n'
+      + '    // PEARL_AMD_W64KS (above): the signal came after the slab\'s last WMMA. Only that fold signals, so any other in\n'
+      + '    // the same code keeps the whole barrier: a wait with no signal never ends.\n'
+      + '    if constexpr (kKD) __builtin_amdgcn_s_barrier_wait(-1);\n'
+      + '    else __syncthreads();\n'
+      + '#elif PEARL_AMD_PFX\n'
       + '    // W64KD=1: no slab barrier; =3: only at a chunk\'s end (place 3), and in the last chunk\'s slabs.\n'
       + '    if constexpr (!(kKD && (PEARL_AMD_W64KD == 1 || (PEARL_AMD_W64KD == 3 && J == 2)))) pearl_amd_lds_barrier();\n'
       + '#else\n    __syncthreads();\n#endif\n  };\n')).toBe(true);
@@ -216,7 +221,9 @@ describe('the stamps in the fold', () => {
         '    stamp_barrier();']);
       expect(code(stampBarrier(pass(sw))).slice(0, 2)).toEqual(['auto stamp_barrier = [&]() {',
         '    const uint32_t cm = pearl_amd_cycles();']);
-      expect(code(t).filter((l) => /barrier|__syncthreads|fence/.test(l))).toEqual(['    stamp_barrier();']);
+      // (Apart from the 512x256 block's own, PEARL_AMD_W64KS and PEARL_AMD_W64KM: a stamp build's block is 128x256.)
+      const inSlab = /#if PEARL_AMD_W64K[SM]\n {16}if \(g0 \+ i \+ 1 == [\s\S]*?\n#endif\n/g;
+      expect(code(t.replace(inSlab, '')).filter((l) => /barrier|__syncthreads|fence/.test(l))).toEqual(['    stamp_barrier();']);
     }
     // Defined once, before the step, after the loop's start is read.
     const b = pass(gfx12);
@@ -409,8 +416,8 @@ describe('the fold test\'s stamps argument', () => {
     expect(refuse).toBeLessThan(main.indexOf('std::vector<int8_t> A('));
     // Room for every wave of a launch: the grid the matrix folds launch, 8 waves a block of 256 at wave32.
     expect(main).toContain('const size_t stampBlocks = (size_t)(cols / PEARL_AMD_BN) * (m / PEARL_AMD_BM);');
-    // (wmma12's rows are PEARL_AMD_W12_BM, which a stamp build keeps at PEARL_AMD_BM.)
-    expect(main).toContain('const dim3 grid = f.tall ? dim3(cols / PEARL_AMD_BN, m / (f.cap == PEARL_AMD_CAP_WMMA12 ? PEARL_AMD_W12_BM : PEARL_AMD_BM))');
+    // (wmma12's rows are g_bm12, which a stamp build keeps at PEARL_AMD_BM.)
+    expect(main).toContain('const dim3 grid = f.tall ? dim3(cols / PEARL_AMD_BN, m / (f.cap == PEARL_AMD_CAP_WMMA12 ? g_bm12 : (uint32_t)PEARL_AMD_BM))');
     expect(main).toContain('const size_t stampWords = stampBlocks * (PEARL_AMD_THREADS / 32u) * PEARL_AMD_STAMP_WORDS;');
     expect(main).toContain('hipDeviceGetAttribute(&wallKhz, hipDeviceAttributeWallClockRate, 0)');
     // Set after the check launch, cleared after the timed ones, then the last launch's stamps are written.
@@ -439,7 +446,9 @@ describe('the AMD host with a stamp build', () => {
     expect(create).toContain('HIP_OK(hipMemcpyToSymbol(HIP_SYMBOL(pearl_amd_stamps), &ctx->dStamps, sizeof ctx->dStamps),');
     // The same grid the fold is launched with.
     expect(submit).toContain('const uint32_t batchCols = ctx->colBatch * PEARL_COLS_COUNT;');
-    expect(submit).toContain('const dim3 grid(batchCols / f.bn / ctx->strips, ctx->profile.m / f.bm, ctx->strips), block(f.threads);');
+    expect(submit).toContain('const dim3 grid(batchCols / f.bn / ctx->strips, ctx->profile.m / fbm, ctx->strips), block(fold_threads(ctx, f));');
+    // fbm is the table's bm here: a stamp build has no 512-row block (PEARL_AMD_CAP_TALL; amdW64k.test.js).
+    expect(submit).toContain('const uint32_t fbm = fold_bm(ctx, f);');
     const destroy = slice(host, 'extern "C" void pearl_host_destroy(void *handle) {', '\n}\n');
     const unset = destroy.indexOf('hipMemcpyToSymbol(HIP_SYMBOL(pearl_amd_stamps), &none, sizeof none);');
     expect(unset).toBeGreaterThan(destroy.indexOf('hipDeviceSynchronize();'));

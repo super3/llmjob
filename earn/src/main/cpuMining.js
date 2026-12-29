@@ -32,6 +32,7 @@ function createCpuMining({ send, xmrEngine, onGaveUp, inSession }) {
   let cpuMiner = null;
   let cpuError = null;     // why the CPU miner last stopped, for the Mine tab
   let cpuFacts = null;     // read once: CPUs, cgroup limit, memory, L3
+  let held = false;        // held while the local LLM answers a prompt (shared/cpuHold)
 
   // Where this install's RandomX worker is, or null: a build without one (macOS
   // has none), or an antivirus removed it.
@@ -91,6 +92,8 @@ function createCpuMining({ send, xmrEngine, onGaveUp, inSession }) {
       }
     });
     cpuMiner = engine;
+    // A miner that starts during a prompt starts held.
+    engine.hold(held);
     if (threads.reason) say('info', threads.reason);
     engine.start({
       address: String(settings.xmrAddress).trim(),
@@ -111,6 +114,13 @@ function createCpuMining({ send, xmrEngine, onGaveUp, inSession }) {
     sendCpu();
   }
 
+  // Hold hashing while the local LLM answers a prompt, or let it go. Returns
+  // whether a running miner was held or let go (shared/cpuHold logs only then).
+  function hold(on) {
+    held = !!on;
+    return !!cpuMiner && cpuMiner.hold(held) && cpuMiner.isRunning();
+  }
+
   // The CPU line on the Mine tab, or null when CPU mining is not running.
   function view() {
     if (!cpuMiner && !cpuError) return null;
@@ -129,7 +139,7 @@ function createCpuMining({ send, xmrEngine, onGaveUp, inSession }) {
   }
 
   return {
-    start, stop, running, view, plan, workerPath,
+    start, stop, running, view, plan, workerPath, hold,
     // The engine while one runs, for the board's CPU hashrate (hostStats).
     engine: () => cpuMiner,
   };
