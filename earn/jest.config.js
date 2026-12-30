@@ -30,6 +30,9 @@ module.exports = {
     'src/main/nodeClient.js', 'src/main/llmLaunch.js',
     // Where models live and how they download (#336): both shells use them.
     'src/main/modelDirs.js', 'src/main/modelDownload.js',
+    // Rented containers (issue #318): the runner and its real docker, cosign
+    // and server side. They start and stop containers on an owner's card.
+    'src/main/rentalRunner.js', 'src/main/rentalHost.js',
     // Our own Pearl miner: the protocol/lifecycle half. The CUDA core it
     // drives lives in earn/native and is not measurable here — which is
     // exactly why the JS side is held to the full gate.
